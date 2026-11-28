@@ -42,7 +42,13 @@ Describe 'SFX configuration and binary jointly prove secure random staging' {
         { & $script:Gate } | Should -Throw
     }
     It 'rejects an old patched binary that lacks the unique staging implementation' {
-        $r = Test-QtSfxStubBinary -Path $script:OldStub
+        (Test-QtSfxStubBinary -Path $script:OldStub).Ok | Should -BeTrue
+        $legacy = Join-Path $TestDrive 'legacy.sfx'
+        $bytes = [IO.File]::ReadAllBytes($script:OldStub)
+        $wide = [Text.Encoding]::Unicode.GetString($bytes)
+        foreach ($hit in [regex]::Matches($wide, 'QTRADE_UNIQUE_STAGE_V1')) { $bytes[2 * $hit.Index] = 0 }
+        [IO.File]::WriteAllBytes($legacy, $bytes)
+        $r = Test-QtSfxStubBinary -Path $legacy
         $r.Ok | Should -BeFalse
         ($r.Problems -join ' ') | Should -Match 'QTRADE_UNIQUE_STAGE_V1'
     }

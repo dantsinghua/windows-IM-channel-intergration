@@ -9,6 +9,7 @@ export default defineConfig({
   },
   test: {
     globals: true,
+    setupFiles: ['./tests/support/render-page-sections.ts'],
     environment: 'jsdom',
     include: ['tests/unit/**/*.spec.ts'],
   },

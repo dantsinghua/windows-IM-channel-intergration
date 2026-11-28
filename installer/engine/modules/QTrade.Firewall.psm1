@@ -5,9 +5,7 @@
 #requires -Version 5.1
 Set-StrictMode -Version Latest
 
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Native.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Log.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.WinAgent.psm1') -DisableNameChecking
+. (Join-Path $PSScriptRoot 'QtPart-ModuleImports.ps1') 'Native' 'Log' 'WinAgent'
 
 # docs/04 §2.6.3 的固定规则名
 $script:QtFirewallRuleNames = @('QTrade-WinAgent-17610-from-WSL', 'QTrade-Agent-17600-LAN')

@@ -1,6 +1,5 @@
 """企点 APK 的可信缓存与获取；仅使用配置的预期 SHA256，不从下载结果建立信任。"""
 from __future__ import annotations
-
 import asyncio
 import contextlib
 import hashlib

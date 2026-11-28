@@ -10,7 +10,6 @@
 3. 正文占位符转义:``text/html`` 份做 HTML 转义,``text/plain`` 份剥控制字符。
 """
 from __future__ import annotations
-
 import html as _html
 import re
 from email.message import EmailMessage

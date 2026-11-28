@@ -42,9 +42,9 @@ def test_init_db_fresh_creates_parent_dir_and_schema(tmp_path):
     assert os.stat(db.parent).st_mode & 0o777 == 0o750
     s = Store(str(db)).open()
     try:
-        assert s.schema_version() == 3
+        assert s.schema_version() == 5
         rows = s.con.execute("SELECT version, name, checksum FROM schema_version").fetchall()
-        assert [r["version"] for r in rows] == [1,2,3] and rows[0]["name"] == "0001_baseline_docs02_v0.4.6"
+        assert [r["version"] for r in rows] == [1,2,3, 4, 5] and rows[0]["name"] == "0001_baseline_docs02_v0.4.6"
         assert rows[0]["checksum"] == hashlib.sha256(open(store_mod.SCHEMA_PATH, encoding="utf-8").read().encode()).hexdigest()
         assert rows[1]['name']=='0002_native_identity_epoch'
         migration=os.path.join(store_mod.MIGRATIONS_DIR,'0002_native_identity_epoch.sql')
@@ -129,29 +129,29 @@ def test_init_db_applies_pending_migrations(tmp_path, monkeypatch):
 
     mig = tmp_path / "migrations"
     mig.mkdir()
-    sql = "CREATE TABLE demo_0004 (id INTEGER PRIMARY KEY) STRICT;\nCREATE INDEX ix_demo_0004 ON demo_0004(id);"
-    (mig / "0004_demo.sql").write_text(sql, encoding="utf-8")
-    for name in ('0002_native_identity_epoch.sql', '0003_message_reply.sql'):
+    sql = "CREATE TABLE demo_0006 (id INTEGER PRIMARY KEY) STRICT;\nCREATE INDEX ix_demo_0006 ON demo_0006(id);"
+    (mig / "0006_demo.sql").write_text(sql, encoding="utf-8")
+    for name in ('0002_native_identity_epoch.sql', '0003_message_reply.sql', "0004_mail_delivery_obligation.sql", "0005_qidian_action.sql"):
         current=os.path.join(store_mod.MIGRATIONS_DIR,name)
         (mig/name).write_bytes(open(current,'rb').read())
     (mig / "0001_baseline_docs02_v0.4.6.sql").write_text("SELECT 1;", encoding="utf-8")   # 基线编号不当迁移重跑
     monkeypatch.setattr(store_mod, "MIGRATIONS_DIR", str(mig))
-    assert store_mod.code_schema_version() == 4
+    assert store_mod.code_schema_version() == 6
 
     assert init_db(AgentConfig(), db) == EXIT_OK
 
     s = Store(db).open()
     try:
-        assert s.schema_version() == 4
-        row = s.con.execute("SELECT name, checksum FROM schema_version WHERE version=4").fetchone()
-        assert row["name"] == "0004_demo" and row["checksum"] == hashlib.sha256(sql.encode()).hexdigest()
-        assert s.con.execute("SELECT COUNT(*) FROM sqlite_master WHERE name='demo_0004'").fetchone()[0] == 1
+        assert s.schema_version() == 6
+        row = s.con.execute("SELECT name, checksum FROM schema_version WHERE version=6").fetchone()
+        assert row["name"] == "0006_demo" and row["checksum"] == hashlib.sha256(sql.encode()).hexdigest()
+        assert s.con.execute("SELECT COUNT(*) FROM sqlite_master WHERE name='demo_0006'").fetchone()[0] == 1
     finally:
         s.close()
     assert init_db(AgentConfig(), db) == EXIT_OK                            # 迁完再跑仍幂等
     s = Store(db).open()
     try:
-        assert s.con.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 4
+        assert s.con.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 6
     finally:
         s.close()
 
@@ -197,8 +197,8 @@ def test_normal_open_after_init_db_creates_nothing(tmp_path):
     n = table_count(db)
     s = Store(db).open()                                                   # = AgentApp.open() 的第一步
     try:
-        assert s.schema_version() == 3
-        assert s.con.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 3
+        assert s.schema_version() == 5
+        assert s.con.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 5
         assert s.con.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0] == n
         assert s.con.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'seq.%'").fetchone()[0] == 3
     finally:
@@ -212,7 +212,7 @@ def test_init_db_on_db_created_by_normal_startup(tmp_path):
     assert init_db(AgentConfig(), db) == EXIT_OK
     s = Store(db).open()
     try:
-        assert s.con.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 3
+        assert s.con.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 5
     finally:
         s.close()
 

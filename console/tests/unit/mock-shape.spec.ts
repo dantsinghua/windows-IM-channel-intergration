@@ -15,7 +15,7 @@
  * 改 mock 或改类型,这条测试会先红:这是刻意的闸门。
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readExportedTypeSource } from '../support/exported-type-source'
 import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -30,7 +30,7 @@ let child: ChildProcess | null = null
 
 /* ───────────────── 从 types.ts 反解 interface 的顶层键集 ───────────────── */
 
-const TYPES_SRC = readFileSync(resolve(REPO_CONSOLE, 'src/api/types.ts'), 'utf8')
+const TYPES_SRC = readExportedTypeSource(resolve(REPO_CONSOLE, 'src/api/types.ts'))
 
 interface IfaceInfo {
   keys: Set<string>

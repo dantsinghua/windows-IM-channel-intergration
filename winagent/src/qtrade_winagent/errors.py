@@ -7,7 +7,6 @@
 - HTTP 状态映射逐字照 00 §10。
 """
 from __future__ import annotations
-
 from typing import Any, Optional
 
 # 00 §10 + 02 §3.6:WinAgent 侧用到的码(值域与 Agent 侧同一张表)

@@ -22,7 +22,6 @@
 缺了它网络翻转彻底丢失 —— 所以任何影响 ``net_state``/子网/代理/VPN 的变化都必须 ``bump_seq()``。
 """
 from __future__ import annotations
-
 import asyncio
 import ipaddress
 import time
@@ -37,6 +36,7 @@ from .db import Db
 from .errors import INVALID_ARGS, TARGET_NOT_FOUND, WaError
 from .ids import run_id as new_run_id
 from .logfmt import get_logger
+from .probe_records import ProbeRecords
 
 log = get_logger("netprobe")
 
@@ -98,7 +98,7 @@ class NetState:
     listen: tuple[str, ...] = ("127.0.0.1",)
 
 
-class NetProbe:
+class NetProbe(ProbeRecords):
     def __init__(self, db: Db, net: NetBackend, firewall: FirewallBackend, probe: ProbeBackend,
                  net_cfg: NetConfig, probe_cfg: ProbeConfig, alerts: AlertBuffer, *,
                  svc_exe: str, port: int = 17610, agent_port: int = 17600,
@@ -126,19 +126,15 @@ class NetProbe:
         for a in self._net.adapters():
             if not a.up or not a.is_virtual:
                 continue
-            if any(p.lower() in a.description.lower() or p.lower() in a.name.lower() for p in self._ncfg.vpn_adapter_patterns):
-                out.append(a)
-                continue
-            if a.has_default_route or any(_prefix_len(p) <= 16 for p in a.route_prefixes):
+            matches = any(p.lower() in a.description.lower() or p.lower() in a.name.lower() for p in self._ncfg.vpn_adapter_patterns)
+            if matches or a.has_default_route or any(_prefix_len(p) <= 16 for p in a.route_prefixes):
                 out.append(a)
         return out
 
     def _proxy_active(self) -> bool:
         """04 §2.6.6:**机器级/策略级**才算系统代理;仅 HKCU 的用户级 WinINET **不算**。"""
         p = self._net.proxy()
-        if p.winhttp:
-            return True
-        if p.pac:
+        if p.winhttp or p.pac:
             return True
         wi = p.wininet_user or {}
         return bool(wi.get("ProxyEnable") == 1 and p.policy_per_user == 0)
@@ -150,22 +146,17 @@ class NetProbe:
         proxy = await asyncio.to_thread(self._proxy_active)
         if not has_default_route:
             return "OFFLINE"
-        reachable = False
         for hp in self._ncfg.reachability_probe:
             host, _, port = hp.partition(":")
             step = await self._probe.tcp(host, int(port or 443), float(self._ncfg.reachability_timeout_s))
             if step.ok:
-                reachable = True
                 break
-        if not reachable and not proxy:              # 有路由但出不去 = 离线;有代理时不能这么判(直连本来就该失败)
-            return "OFFLINE"
-        if vpn and proxy:
-            return "VPN_ACTIVE_WITH_PROXY"
+        else:
+            if not proxy:                           # 有路由但出不去 = 离线;有代理时不能这么判(直连本来就该失败)
+                return "OFFLINE"
         if vpn:
-            return "VPN_ACTIVE"
-        if proxy:
-            return "SYSTEM_PROXY"
-        return "DIRECT"
+            return "VPN_ACTIVE_WITH_PROXY" if proxy else "VPN_ACTIVE"
+        return "SYSTEM_PROXY" if proxy else "DIRECT"
 
     def bump_seq(self) -> int:
         """R3-5:任何影响网络状态的变化都要递增 ``seq`` —— Agent 轮询 ``seq`` 变化才会重跑探测。"""
@@ -255,8 +246,7 @@ class NetProbe:
         result: dict[str, Any] = {"desired": list(want), "actual": list(actual), "ok": ok, "rebind": []}
         if not ok:
             result["rebind"] = [a for a in want if a not in actual]
-            fw = self.firewall_ensure()
-            result["firewall"] = fw
+            result["firewall"] = self.firewall_ensure()
             self.bump_seq()
             self._alerts.firing(A.WSL_SUBNET_CHANGED, subject="host",
                                 evidence={"wsl_subnet": changed_subnet, "listen": list(want)})
@@ -316,32 +306,8 @@ class NetProbe:
     # ---------------------------------------------------------------- #14 / #15 / #16 探测
     async def probe_one(self, spec: ProbeTargetSpec) -> dict[str, Any]:
         """逐级探测,失败即停,记录到达的最深一级(04 §2.8.1)。"""
-        level, result, latency, detail = "none", "OK", 0, None
-        step = await self._probe.dns(spec.host, float(self._pcfg.dns_timeout_s))
-        latency += step.latency_ms
-        if not step.ok:
-            return _row(spec, "none", step.result or "DNS_FAIL", latency, step.detail)
-        level = "dns"
-        if spec.port is not None:
-            step = await self._probe.tcp(spec.host, spec.port, float(self._pcfg.tcp_timeout_s))
-            latency += step.latency_ms
-            if not step.ok:
-                return _row(spec, level, step.result or "TCP_TIMEOUT", latency, step.detail)
-            level = "tcp"
-        if spec.tls:
-            step = await self._probe.tls(spec.host, spec.port or 443, float(self._pcfg.tls_timeout_s))
-            latency += step.latency_ms
-            if not step.ok:
-                return _row(spec, level, step.result or "TLS_FAIL", latency, step.detail)
-            level = "tls"
-        if spec.http_path:
-            url = f"{'https' if spec.tls else 'http'}://{spec.host}:{spec.port}{spec.http_path}"
-            step = await self._probe.http("GET", url, float(self._pcfg.http_timeout_s))
-            latency += step.latency_ms
-            if not step.ok:
-                return _row(spec, level, step.result or "HTTP_5XX", latency, step.detail)
-            level = "http"
-        return _row(spec, level, result, latency, detail)
+        outcome = await self._probe_outcome(spec)
+        return _row(spec, *outcome)
 
     async def probe_run(self, specs: list[ProbeTargetSpec], *, trigger: str, run_id: Optional[str] = None,
                         detail_prefix: str = "") -> str:
@@ -361,171 +327,6 @@ class NetProbe:
             rows.append(await self.probe_one(spec))
         self.write_results(rid, rows, trigger=trigger)
         return rid
-
-    def write_results(self, run_id: str, rows: list[dict[str, Any]], *, trigger: str) -> int:
-        """落 ``probe_results``;#16 ``PUT /wa/v1/probes``(Agent 回写 WSL/容器侧)也走本函数。"""
-        now = self._clock()
-        ns = self.state.net_state
-        n = 0
-        with self._db.tx() as con:
-            for r in rows:
-                if r["target"] not in PROBE_TARGETS or r["side"] not in SIDES or r["result"] not in RESULTS \
-                        or r["level_reached"] not in LEVELS:
-                    raise WaError(INVALID_ARGS, f"探测结果字段不在枚举内:{r}", reason="bad_enum")
-                con.execute(
-                    "INSERT INTO probe_results(run_id, ts_ms, trigger, target, side, host, port, level_reached, result, "
-                    "latency_ms, net_state, detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (run_id, r.get("ts_ms") or now, trigger, r["target"], r["side"], r["host"], r.get("port"),
-                     r["level_reached"], r["result"], r.get("latency_ms"), ns, (r.get("detail") or None)))
-                n += 1
-        return n
-
-    def read_results(self, *, run_id: Optional[str] = None, latest: bool = False) -> list[dict[str, Any]]:
-        """#15 ``GET /wa/v1/probes?run_id=`` 或 ``?latest=1``。"""
-        if run_id:
-            return self._db.query("SELECT * FROM probe_results WHERE run_id=? ORDER BY id", (run_id,))
-        if latest:
-            row = self._db.one("SELECT run_id FROM probe_results ORDER BY ts_ms DESC, id DESC LIMIT 1")
-            return self._db.query("SELECT * FROM probe_results WHERE run_id=? ORDER BY id", (row["run_id"],)) if row else []
-        return self._db.query("SELECT * FROM probe_results ORDER BY ts_ms DESC LIMIT 200")
-
-    # ---------------------------------------------------------------- C-1 实测采样(04 §2.8.4 / §3.4)
-    async def sample_connections(self, *, pid_names: tuple[str, ...], duration_s: Optional[int] = None) -> dict[str, Any]:
-        """``POST /wa/v1/probe {mode:'sample', pid_names:[…], duration_s}``:Windows 侧按进程名采远端连接。
-
-        返回 ``{rows:[{pid_name, ip, port, samples, hostname?, resolved_by}]}`` —— **不落库**(04 §3.4 逐字):
-        落库由 Agent 聚合三侧后经 ``PUT /wa/v1/probes {kind:'observed'}`` 一次写入,
-        两侧各写一遍会把 ``hits`` 算成两倍。
-        **只记 IP:port 与域名,不记任何载荷**(04 §2.8.4「安全」);``sample`` 不产生 ``probe_result``(§2.8.5)。
-        """
-        dur = min(int(duration_s or self._pcfg.sample_duration_s), 30)     # 上限 30
-        conns = await self._probe.connections(pid_names, dur)
-        rows = [{"pid_name": c.get("pid_name"), "ip": c["ip"], "port": int(c["port"]),
-                 "samples": int(c.get("samples") or 1), "hostname": c.get("hostname"),
-                 "resolved_by": c.get("resolved_by") or ("cache" if c.get("hostname") else "none"),
-                 "channel": c.get("channel"), "account_id": c.get("account_id"), "proto": c.get("proto", "tcp")}
-                for c in conns]
-        return {"sampled_at": self._clock(), "duration_s": dur, "rows": rows}
-
-    # ---------------------------------------------------------------- #16 PUT /probes {kind:'observed'}
-    def write_observed(self, rows: list[dict[str, Any]]) -> int:
-        """Agent 回写实测采样候选(04 §3.4 ``PUT /probes {kind:"observed", rows}``)。
-
-        按 02 §3.2 的唯一索引 ``(COALESCE(account_id,''), remote_ip, remote_port, proto)`` upsert:
-        新行写 ``first_seen_ms``,老行推 ``last_seen_ms`` 并 ``hits += samples``;
-        ``remote_host`` 只在新值非空时覆盖(域名会变解析,采不到时不要把已有的抹掉)。
-        **``adopted_ms`` 不在本入口写** —— 采纳是 ``adopt()`` 的事。
-        """
-        now = self._clock()
-        n = 0
-        with self._db.tx() as con:
-            for r in rows:
-                ch = r.get("channel")
-                proto = str(r.get("proto") or "tcp")
-                side = str(r.get("side") or "windows")
-                if ch is not None and ch not in OBSERVED_CHANNELS:
-                    raise WaError(INVALID_ARGS, f"channel 必须是 {OBSERVED_CHANNELS} 之一或 null", reason="bad_enum")
-                if proto not in OBSERVED_PROTOS or side not in SIDES:
-                    raise WaError(INVALID_ARGS, "proto/side 不在 02 §3.2 的 CHECK 枚举内", reason="bad_enum")
-                ip = r.get("remote_ip") or r.get("ip")
-                port = r.get("remote_port") if r.get("remote_port") is not None else r.get("port")
-                if not ip or port is None:
-                    raise WaError(INVALID_ARGS, "每行必须带 remote_ip/ip 与 remote_port/port", reason="missing_field")
-                host = r.get("remote_host") or r.get("hostname")
-                hits = int(r.get("hits") or r.get("samples") or 1)
-                con.execute(
-                    "INSERT INTO probe_targets_observed(account_id, channel, remote_host, remote_ip, remote_port, proto, "
-                    "side, first_seen_ms, last_seen_ms, hits) VALUES (?,?,?,?,?,?,?,?,?,?) "
-                    "ON CONFLICT(COALESCE(account_id,''), remote_ip, remote_port, proto) DO UPDATE SET "
-                    "last_seen_ms=excluded.last_seen_ms, hits=probe_targets_observed.hits+excluded.hits, "
-                    "channel=COALESCE(excluded.channel, probe_targets_observed.channel), "
-                    "side=excluded.side, "
-                    "remote_host=COALESCE(excluded.remote_host, probe_targets_observed.remote_host)",
-                    (r.get("account_id"), ch, host, str(ip), int(port), proto, side, now, now, hits))
-                n += 1
-        return n
-
-    # ---------------------------------------------------------------- #15 GET /probes?kind=observed
-    def read_observed(self, *, since: Optional[int] = None, limit: int = 200, channel: Optional[str] = None,
-                      adopted: Optional[bool] = None) -> list[dict[str, Any]]:
-        """读 ``probe_targets_observed``(``P-ENV`` 实测采样面板与「有 N 个新候选」角标)。
-
-        行**原样带 ``id``** —— 它就是 ``#76b`` 的 ``observed_ids`` 用的稳定 id(整合裁决 (ch));
-        另派生 ``in_config``(= 该行是否已在 ``settings.probe.targets`` 里),04 §2.8.4 的返回体要它来默认只勾新增项。
-        """
-        sql = "SELECT * FROM probe_targets_observed WHERE 1=1"
-        params: list[Any] = []
-        if since is not None:
-            sql, _ = sql + " AND last_seen_ms >= ?", params.append(since)
-        if channel:
-            sql, _ = sql + " AND channel = ?", params.append(channel)
-        if adopted is True:
-            sql += " AND adopted_ms IS NOT NULL"
-        elif adopted is False:
-            sql += " AND adopted_ms IS NULL"
-        sql += " ORDER BY last_seen_ms DESC, id DESC LIMIT ?"
-        params.append(max(1, min(int(limit), 2000)))
-        rows = self._db.query(sql, tuple(params))
-        in_config = set(self.probe_targets())
-        for r in rows:
-            r["in_config"] = f"{r['remote_host'] or r['remote_ip']}:{int(r['remote_port'])}" in in_config
-        return rows
-
-    # ---------------------------------------------------------------- PUT /probes/adopt(#76b 的 WinAgent 半)
-    def probe_targets(self) -> list[str]:
-        """``settings['probe.targets']`` —— 正式探测目标(02 §3.2 settings 键注释)。没采纳过就是空表。
-
-        元素格式 **``"host:port"``**,与 04 §2.8.4 写进 ``[probe] *_hosts`` 的元素格式一致
-        (那边逐字是 ``["msfxg.3g.qq.com:8080", …]``),这样 ``targets`` 与配置项之间不用再翻译一层。
-        """
-        return list(self._db.get_setting(SETTING_PROBE_TARGETS) or [])
-
-    def adopt(self, observed_ids: list[int], *, actor: str = "agent") -> dict[str, Any]:
-        """把选中的实测采样行采纳为正式探测目标(02 #76b 的 WinAgent 半;签名按整合裁决 (ci))。
-
-        语义(04 §2.8.4「写入配置」逐字「**替换整表不追加**,让用户能删旧项」):
-        ``observed_ids`` 是**采纳后的全集**,不是增量 —— 不在里面的已采纳行会被**取消采纳**(``adopted_ms`` 置回 NULL)。
-        返回 ``{adopted:[行 id…], adopted_rows:[…], targets:["host:port"…], hosts_by_channel:{*_hosts}}``;
-        ``adopted``/``targets`` 两个键的形状对齐 02 #76b 的 ``{adopted:[…], targets:[…]}``,
-        ``adopted_rows``/``hosts_by_channel`` 是附加的便利键(前者给面板渲染,后者是 04 §2.8.4 的 ``*_hosts`` 形状)。
-        **「写入后立即按新表跑一轮 `probe(trigger=manual)`」是 Agent 侧 `#76b` 的编排,不在本端点里做**
-        (本端点只负责 winagent.db 这一半,保持幂等可重试)。
-        """
-        ids = [int(i) for i in observed_ids]
-        if len(set(ids)) != len(ids):
-            raise WaError(INVALID_ARGS, "observed_ids 有重复", reason="duplicate_ids")
-        found = self._db.query(
-            "SELECT * FROM probe_targets_observed WHERE id IN (%s)" % (",".join("?" * len(ids)) or "NULL"), tuple(ids)) if ids else []
-        missing = sorted(set(ids) - {int(r["id"]) for r in found})
-        if missing:
-            raise WaError(TARGET_NOT_FOUND, f"observed_ids 里有不存在的行:{missing}", reason="observed_id_not_found")
-        now = self._clock()
-        with self._db.tx() as con:
-            # ① 不在本次集合里的已采纳行 → 取消采纳(替换整表不追加)
-            if ids:
-                con.execute("UPDATE probe_targets_observed SET adopted_ms=NULL "
-                            "WHERE adopted_ms IS NOT NULL AND id NOT IN (%s)" % ",".join("?" * len(ids)), tuple(ids))
-            else:
-                con.execute("UPDATE probe_targets_observed SET adopted_ms=NULL WHERE adopted_ms IS NOT NULL")
-            # ② 本次集合里未采纳的 → 写 adopted_ms(已采纳的不刷新时刻,和 error_since_ms 同款幂等护栏)
-            for i in ids:
-                con.execute("UPDATE probe_targets_observed SET adopted_ms=? WHERE id=? AND adopted_ms IS NULL", (now, i))
-        rows = self._db.query(
-            "SELECT * FROM probe_targets_observed WHERE adopted_ms IS NOT NULL ORDER BY id") if ids else []
-        targets: list[str] = []
-        hosts: dict[str, list[str]] = {v: [] for v in HOSTS_KEY_BY_CHANNEL.values()}
-        for r in rows:
-            hp = f"{r['remote_host'] or r['remote_ip']}:{int(r['remote_port'])}"
-            if hp not in targets:                                   # 同一 host:port 可能被多个账号各采到一行
-                targets.append(hp)
-            key = HOSTS_KEY_BY_CHANNEL.get(r["channel"] or "")
-            if key and hp not in hosts[key]:
-                hosts[key].append(hp)
-        self._db.put_setting(SETTING_PROBE_TARGETS, targets, updated_by=actor)
-        # ``adopted`` 回**行 id 数组**(与 ``observed_ids`` 同一维度,也与 Agent 侧 FakeWinAgent 的形状一致);
-        # 完整行放 ``adopted_rows``,给 ``P-ENV`` 面板直接渲染,不用再拉一次 ``?kind=observed``。
-        return {"adopted": [int(r["id"]) for r in rows], "adopted_rows": rows,
-                "targets": targets, "hosts_by_channel": hosts}
 
 
 def _row(spec: ProbeTargetSpec, level: str, result: str, latency_ms: int, detail: Optional[str]) -> dict[str, Any]:

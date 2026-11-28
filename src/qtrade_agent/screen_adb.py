@@ -6,12 +6,15 @@
 全部异步(``asyncio.create_subprocess_exec``),不在事件循环里同步跑 subprocess。
 """
 from __future__ import annotations
-
 import asyncio
 import base64
 import logging
 import shlex
 from typing import Any, Optional, Protocol
+
+
+class InputRejected(RuntimeError):
+    """The device returned an explicit rejection of a control input."""
 
 log = logging.getLogger("qtrade.screen.adb")
 
@@ -159,9 +162,9 @@ async def adb_input(adb: AdbRunner, serial: str, msg: dict[str, Any]) -> dict[st
             return {"ok": True, "skipped": "empty_text"}
         if needs_ime(text):
             # R6-99:``input text`` 对非 ASCII 直接 NullPointerException ⇒ 走 ADBKeyboard 广播
-            rc, out = await ime_input_text(adb, serial, text)
+            rc, _ = await ime_input_text(adb, serial, text)
             if rc != 0:
-                raise RuntimeError(f"ADBKeyboard 广播失败 rc={rc}: {out.decode('utf-8', 'replace')[:200]}")
+                raise InputRejected(f"ADBKeyboard 广播失败 rc={rc}")
             return {"ok": True, "via": "ime"}
         argv = ["input", "text", text]                   # shlex.join 里逐参数 shlex.quote
     else:

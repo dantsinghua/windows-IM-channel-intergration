@@ -7,6 +7,7 @@
  * 因此:**`op`/`code`/`trace_id` 一律在客户端本地过滤**,并在界面上标明「本地筛选」。
  */
 import { defineStore } from 'pinia'
+import { useLoadState } from './load-state'
 import { computed, ref } from 'vue'
 import { auditApi } from '@/api/client'
 import { auditDetail, type AuditRow } from '@/api/types'
@@ -22,8 +23,7 @@ export const useAuditStore = defineStore('audit', () => {
   const filter = ref<Record<string, string | undefined>>({})
   const rawRows = ref<AuditRow[]>([])
   const nextCursor = ref<string | null>(null)
-  const loading = ref(false)
-  const error = ref<string | null>(null)
+  const { loading, error, runLoad } = useLoadState()
   const traceRows = ref<AuditRow[]>([])
 
   const rows = computed(() => {
@@ -42,26 +42,19 @@ export const useAuditStore = defineStore('audit', () => {
   /** 本地筛掉的行数 —— 界面据此提示「本地筛选」而不是让人以为服务端筛过了 */
   const localFilteredOut = computed(() => rawRows.value.length - rows.value.length)
 
-  async function load(more = false): Promise<void> {
-    loading.value = true
-    error.value = null
-    try {
-      const r = await auditApi.list({
-        kind: kind.value,
-        account_id: filter.value.account_id,
-        actor: filter.value.actor,
-        since: filter.value.since,
-        until: filter.value.until,
-        limit: 50,
-        cursor: more ? nextCursor.value ?? undefined : undefined,
-      })
-      rawRows.value = more ? [...rawRows.value, ...r.items] : r.items
-      nextCursor.value = r.nextCursor
-    } catch (e) {
-      error.value = e instanceof Error ? e.message : String(e)
-    } finally {
-      loading.value = false
-    }
+  function load(more = false): Promise<void> {
+    return runLoad(() => auditApi.list({
+      kind: kind.value,
+      account_id: filter.value.account_id,
+      actor: filter.value.actor,
+      since: filter.value.since,
+      until: filter.value.until,
+      limit: 50,
+      cursor: more ? nextCursor.value ?? undefined : undefined,
+    }), page => {
+      rawRows.value = more ? [...rawRows.value, ...page.items] : page.items
+      nextCursor.value = page.nextCursor
+    })
   }
 
   /** trace 抽屉:服务端无 `trace_id` 过滤 ⇒ 拉最近一窗再本地筛(01 §4 `qt-log-trace-drawer`) */

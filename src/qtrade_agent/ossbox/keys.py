@@ -13,7 +13,6 @@
 非法对象名抛异常，不返回 False。
 """
 from __future__ import annotations
-
 import re
 
 _CONSUMERS = frozenset({"deposit", "xunjia"})

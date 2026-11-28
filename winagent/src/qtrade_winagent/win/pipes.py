@@ -7,7 +7,6 @@
 - 服务端用可取消的 OVERLAPPED I/O;用户端同步 I/O 在线程执行,不阻塞事件循环。
 """
 from __future__ import annotations
-
 import asyncio
 import json
 from typing import Any, Optional

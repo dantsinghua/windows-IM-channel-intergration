@@ -1,15 +1,13 @@
 """Build an immutable release; all workstation locations come from LocalContext."""
 from __future__ import annotations
-
 import json
 import os
 import shutil
-import subprocess
 import sys
 import zipfile
 from pathlib import Path
 
-from common import digest, fingerprint, manifest, save, verify
+from common import digest, fingerprint, manifest, run_build, save, verify
 from context import LocalContext, load_context
 
 REPO = Path(__file__).resolve().parents[2]
@@ -18,17 +16,10 @@ NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 def command(cmd, log: Path, cwd: Path | None = None, timeout: int = 900) -> None:
     log.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with log.open("wb") as output:
-            result = subprocess.run([str(arg) for arg in cmd], cwd=cwd, stdout=output,
-                                    stderr=subprocess.STDOUT, timeout=timeout, creationflags=NO_WINDOW)
-    except FileNotFoundError:
-        raise RuntimeError("BUILD_TOOL_MISSING: " + str(cmd[0])) from None
+        run_build(cmd, log, cwd, timeout, stringify=True, creationflags=NO_WINDOW)
     except PermissionError:
         raise RuntimeError("BUILD_TOOL_ACCESS_DENIED: " + str(cmd[0])) from None
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("BUILD_STEP_TIMEOUT: " + str(log)) from None
-    if result.returncode:
-        raise RuntimeError(f"BUILD_STEP_FAILED: exit={result.returncode}; log={log}")
+
 
 def merge_native(sources: list[Path], target: Path) -> None:
     target.mkdir(parents=True, exist_ok=False)
@@ -55,6 +46,7 @@ def merge_native(sources: list[Path], target: Path) -> None:
                 for name, data in sorted((right | left).items()):
                     output.writestr(name, data)
 
+
 def stock_electron(version: str, context: LocalContext) -> Path:
     if version != "33.4.11":
         raise RuntimeError("ELECTRON_VERSION_UNREVIEWED: update the pinned archive contract")
@@ -73,13 +65,12 @@ def stock_electron(version: str, context: LocalContext) -> Path:
         raise RuntimeError("ELECTRON_EXTRACTION_INCOMPLETE: inspect " + str(root))
     root.mkdir(parents=True)
     with zipfile.ZipFile(archive) as zipped:
-        for name in zipped.namelist():
-            path = Path(name)
-            if path.is_absolute() or ".." in path.parts:
-                raise RuntimeError("ELECTRON_ARCHIVE_UNSAFE_PATH")
+        if any(p.is_absolute() or ".." in p.parts for p in map(Path, zipped.namelist())):
+            raise RuntimeError("ELECTRON_ARCHIVE_UNSAFE_PATH")
         zipped.extractall(root)
     save(record, {str(path.relative_to(root)): digest(path) for path in root.rglob("*") if path.is_file()})
     return root / "electron.exe"
+
 
 def prepare(progress=None, context: LocalContext | None = None) -> dict:
     context = context or load_context()

@@ -8,7 +8,6 @@
 - ``VERSION_MISMATCH`` ⇒ 退出并提示整包升级(两者随同一安装包升级)。
 """
 from __future__ import annotations
-
 import argparse
 import asyncio
 import ntpath
@@ -21,7 +20,7 @@ from . import __version__
 from .config import WinAgentConfig, load as load_cfg
 from .errors import BUSY, FORBIDDEN, VERSION_MISMATCH, WaError
 from .logfmt import get_logger
-from .main_svc import DEFAULT_ROOT, contain, expand, read_toml, setup_logging, validate_install_sid
+from .startup import DEFAULT_ROOT, contain, expand, read_toml, setup_logging, validate_install_sid
 from .pipe import BUSY_RETRY_S
 from .user import UserAgent
 
@@ -60,6 +59,7 @@ def build_user_agent(cfg: WinAgentConfig, *, session_id: str, user_sid: str, roo
 
 
 async def run_forever(ua: UserAgent) -> int:
+    reader = None
     try:
         while True:
             try:
@@ -87,11 +87,19 @@ async def run_forever(ua: UserAgent) -> int:
                 await asyncio.sleep(5)
                 continue
             log.info("会话代理已上线", extra={"op": "pipe.hello", "code": "OK", "kv": {"ipc": welcome.get("ipc_version")}})
-            await ua.run()
+            reader = asyncio.create_task(ua.run(), name="ua-connected-run")
+            await asyncio.shield(reader)
             log.warning("与服务的管道断开,5s 后重连", extra={"op": "pipe.hello", "code": "DISCONNECTED"})
             await asyncio.sleep(5)
     finally:
-        await ua.stop()
+        while True:
+            report = await ua.stop()
+            if not report or not report.get("cleanup_pending") or report.get("handoff_acked"):
+                break
+            log.warning("Cleanup handoff pending; retaining user process and ownership")
+            await asyncio.sleep(1)
+        if reader is not None:
+            await asyncio.gather(reader, return_exceptions=True)
 
 
 def current_user_sid() -> str:

@@ -40,18 +40,12 @@ export function setupRedirect(
   to: { path: string; name?: unknown; query: Record<string, unknown> },
   gate: { done: boolean },
 ): { path: string } | null {
-  if (gate.done) return null
-  if (to.path === '/setup') return null
+  if (gate.done || to.path === '/setup') return null
   if (to.name === 'P-ACCT-NEW' && to.query.from === 'setup') return null
   return { path: '/setup' }
 }
 
 export function installGuards(isSetupDone: () => boolean): void {
-  router.beforeEach((to) => {
-    const target = setupRedirect(
-      { path: to.path, name: to.name, query: to.query as Record<string, unknown> },
-      { done: isSetupDone() },
-    )
-    return target ?? true
-  })
+  router.beforeEach(({ path, name, query }) =>
+    setupRedirect({ path, name, query }, { done: isSetupDone() }) ?? true)
 }

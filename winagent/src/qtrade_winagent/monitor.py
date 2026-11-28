@@ -14,7 +14,6 @@
   失败后再试 WSL IP 那一路,``127.0.0.1`` 不通而 WSL IP 通 ⇒ H15 而不是 H01。
 """
 from __future__ import annotations
-
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
@@ -25,6 +24,7 @@ from .backends import ProbeBackend, SysBackend
 from .config import MonitorConfig
 from .db import Db
 from .logfmt import get_logger
+from .monitor_samples import HealthSamples
 
 log = get_logger("monitor")
 
@@ -67,7 +67,7 @@ class MonitorState:
     temp_volume: Optional[dict[str, Any]] = None        # R6-118:会话代理上报的最近一次 {subject, free_bytes, ts_ms}
 
 
-class Monitor:
+class Monitor(HealthSamples):
     def __init__(self, db: Db, sys: SysBackend, alerts: AlertBuffer, cfg: MonitorConfig, *,
                  probe: Optional[ProbeBackend] = None, disks: Optional[list[DiskTarget]] = None,
                  clock: Callable[[], int] = lambda: int(time.time() * 1000)):
@@ -82,24 +82,6 @@ class Monitor:
         self._host_cache: Optional[tuple[int, dict[str, float]]] = None      # (采样时刻 ms, host 段)
 
     # ---------------------------------------------------------------- 落库
-    def write_sample(self, *, resolution: str, scope: str, subject: str, ts_ms: Optional[int] = None,
-                     agg_max: Optional[dict[str, Any]] = None, **metrics: Any) -> None:
-        """写一行 ``health_samples``(02 §3.2 列集;``extra_json`` 收纳不在固定列里的量)。"""
-        import json
-        cols = ("cpu_pct", "mem_mb", "mem_anon_mb", "mem_max_mb", "disk_free_mb", "disk_total_mb",
-                "net_rx_kbps", "net_tx_kbps")
-        vals = {c: metrics.pop(c, None) for c in cols}
-        with self._db.tx() as con:
-            con.execute(
-                "INSERT INTO health_samples(ts_ms, resolution, scope, subject, cpu_pct, mem_mb, mem_anon_mb, mem_max_mb, "
-                "disk_free_mb, disk_total_mb, net_rx_kbps, net_tx_kbps, extra_json, agg_max_json) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (ts_ms if ts_ms is not None else self._clock(), resolution, scope, subject,
-                 vals["cpu_pct"], vals["mem_mb"], vals["mem_anon_mb"], vals["mem_max_mb"], vals["disk_free_mb"],
-                 vals["disk_total_mb"], vals["net_rx_kbps"], vals["net_tx_kbps"],
-                 json.dumps(metrics, ensure_ascii=False),
-                 json.dumps(agg_max, ensure_ascii=False) if agg_max is not None else None))
-
     # ---------------------------------------------------------------- 采样
     def sample_fast(self) -> None:
         """10s 项:S1 CPU、S2 内存、S4 网络吞吐、S5 vmmem、S6 微信/chatlog/控制台、S13 锁屏。"""
@@ -135,76 +117,34 @@ class Monitor:
     def aggregate(self, *, now_ms: Optional[int] = None) -> dict[str, int]:
         """raw → ``1m``、``1m`` → ``1h``,各取 avg 入固定列、max 入 ``agg_max_json``(02 §3.2 ``agg_max_json`` 用途)。"""
         now = self._clock() if now_ms is None else now_ms
-        made = {"1m": self._roll("raw", "1m", MINUTE_MS, now), "1h": self._roll("1m", "1h", HOUR_MS, now)}
-        return made
-
-    def _roll(self, src: str, dst: str, span_ms: int, now: int) -> int:
-        """把 ``src`` 里**已经过完的整窗**聚合成一行 ``dst``;已存在同窗同 (scope,subject) 的行不重复做。"""
-        import json
-        boundary = (now // span_ms) * span_ms
-        rows = self._db.query(
-            "SELECT scope, subject, (ts_ms / ?) AS bucket, "
-            "AVG(cpu_pct) a_cpu, MAX(cpu_pct) m_cpu, AVG(mem_mb) a_mem, MAX(mem_mb) m_mem, "
-            "AVG(disk_free_mb) a_df, MIN(disk_free_mb) m_df, AVG(disk_total_mb) a_dt, "
-            "AVG(net_rx_kbps) a_rx, MAX(net_rx_kbps) m_rx, AVG(net_tx_kbps) a_tx, MAX(net_tx_kbps) m_tx "
-            "FROM health_samples WHERE resolution=? AND ts_ms < ? GROUP BY scope, subject, bucket",
-            (span_ms, src, boundary))
-        n = 0
-        for r in rows:
-            ts = int(r["bucket"]) * span_ms
-            if self._db.one("SELECT id FROM health_samples WHERE resolution=? AND scope=? AND subject=? AND ts_ms=?",
-                            (dst, r["scope"], r["subject"], ts)):
-                continue
-            with self._db.tx() as con:
-                con.execute(
-                    "INSERT INTO health_samples(ts_ms, resolution, scope, subject, cpu_pct, mem_mb, disk_free_mb, "
-                    "disk_total_mb, net_rx_kbps, net_tx_kbps, extra_json, agg_max_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (ts, dst, r["scope"], r["subject"], r["a_cpu"], r["a_mem"], r["a_df"], r["a_dt"], r["a_rx"], r["a_tx"],
-                     "{}", json.dumps({"cpu_pct": r["m_cpu"], "mem_mb": r["m_mem"], "disk_free_mb_min": r["m_df"],
-                                       "net_rx_kbps": r["m_rx"], "net_tx_kbps": r["m_tx"]}, ensure_ascii=False)))
-            n += 1
-        return n
+        return {"1m": self._roll("raw", "1m", MINUTE_MS, now), "1h": self._roll("1m", "1h", HOUR_MS, now)}
 
     # ---------------------------------------------------------------- #5 GET /wa/v1/metrics
-    def metrics(self, *, scope: Optional[str] = None, subject: Optional[str] = None, since: Optional[int] = None,
-                until: Optional[int] = None, resolution: str = "raw", limit: int = 2000) -> list[dict[str, Any]]:
-        import json
-        sql = "SELECT * FROM health_samples WHERE resolution=?"
-        params: list[Any] = [resolution]
-        for col, val in (("scope", scope), ("subject", subject)):
-            if val:
-                sql, _ = sql + f" AND {col}=?", params.append(val)
-        if since is not None:
-            sql, _ = sql + " AND ts_ms >= ?", params.append(since)
-        if until is not None:
-            sql, _ = sql + " AND ts_ms <= ?", params.append(until)
-        sql += " ORDER BY ts_ms ASC LIMIT ?"
-        params.append(max(1, min(int(limit), 20000)))
-        out = []
-        for r in self._db.query(sql, tuple(params)):
-            r["extra"] = json.loads(r.pop("extra_json") or "{}")
-            r["agg_max"] = json.loads(r.pop("agg_max_json") or "null")
-            out.append(r)
-        return out
-
     # ---------------------------------------------------------------- 健康项(04 §2.3)
+    def _report_check(self, key, ok, code, subject, failure_evidence):
+        if ok:
+            self._alerts.resolve(code, subject=subject)
+        else:
+            self._alerts.firing(code, subject=subject, evidence=failure_evidence())
+        self.state.checks[key] = ok
+        return ok
+
     async def check_agent_api(self, *, loopback_url: str, wsl_url: Optional[str]) -> dict[str, Any]:
         """H01 + H15。**不带 Bearer**(C-33);两路都试,只有两路都失败才计入 ``agent_fail_streak``。"""
         assert self._probe is not None, "check_agent_api 需要 ProbeBackend"
         lo = await self._probe.http("GET", loopback_url, 2.0)
         wsl = await self._probe.http("GET", wsl_url, 2.0) if wsl_url else None
         self.state.agent_reachable_via = "loopback" if lo.ok else ("wsl_ip" if (wsl and wsl.ok) else None)
-        if lo.ok:
+        if lo.ok or (wsl is not None and wsl.ok):
             self.state.agent_fail_streak = 0
             self._alerts.resolve(A.H01_AGENT_API_DOWN, subject="host")
-            self._alerts.resolve(A.H15_LOCALHOST_FORWARD_LOST, subject="host")
-        elif wsl is not None and wsl.ok:
-            # 127.0.0.1 不通而 WSL IP 通 ⇒ 端口转发失效(睡眠唤醒后常见),是 H15 不是 H01
-            self.state.agent_fail_streak = 0
-            self._alerts.resolve(A.H01_AGENT_API_DOWN, subject="host")
-            self._alerts.firing(A.H15_LOCALHOST_FORWARD_LOST, subject="host",
-                                evidence={"loopback": lo.result, "wsl_ip_ok": True},
-                                hint_actions=["wsl_restart_when_convenient"])
+            if lo.ok:
+                self._alerts.resolve(A.H15_LOCALHOST_FORWARD_LOST, subject="host")
+            else:
+                # 127.0.0.1 不通而 WSL IP 通 ⇒ 端口转发失效(睡眠唤醒后常见),是 H15 不是 H01
+                self._alerts.firing(A.H15_LOCALHOST_FORWARD_LOST, subject="host",
+                                    evidence={"loopback": lo.result, "wsl_ip_ok": True},
+                                    hint_actions=["wsl_restart_when_convenient"])
         else:
             self.state.agent_fail_streak += 1
             if self.state.agent_fail_streak >= FAIL_STREAK_CRIT:
@@ -218,12 +158,8 @@ class Monitor:
         """H11:会话锁屏 / keep-awake 请求丢失 ⇒ warn(微信账号同时 ``degraded(SCREEN_LOCKED)``,由 Agent 侧处理)。"""
         locked = self._sys.session_locked()
         policy = self._sys.policy_lockscreen()
-        if locked:
-            self._alerts.firing(A.H11_SESSION_LOCKED, subject="host",
-                                evidence={"locked": True, "policy_inactivity_timeout_s": policy})
-        else:
-            self._alerts.resolve(A.H11_SESSION_LOCKED, subject="host")
-        self.state.checks["H11"] = not locked
+        self._report_check("H11", not locked, A.H11_SESSION_LOCKED, "host",
+                           lambda: {"locked": True, "policy_inactivity_timeout_s": policy})
         return locked
 
     def check_pending_reboot(self) -> bool:
@@ -240,14 +176,8 @@ class Monitor:
 
     def check_bind(self, *, expected: set[str], actual: set[str]) -> bool:
         """H16:vEthernet 地址与监听集合不一致 ⇒ crit + 自愈重绑(重绑动作在 ``netprobe``)。"""
-        ok = expected == actual
-        if ok:
-            self._alerts.resolve(A.H16_WINAGENT_BIND_MISMATCH, subject="host")
-        else:
-            self._alerts.firing(A.H16_WINAGENT_BIND_MISMATCH, subject="host",
-                                evidence={"expected": sorted(expected), "actual": sorted(actual)})
-        self.state.checks["H16"] = ok
-        return ok
+        return self._report_check("H16", expected == actual, A.H16_WINAGENT_BIND_MISMATCH, "host",
+                                  lambda: {"expected": sorted(expected), "actual": sorted(actual)})
 
     def check_wechat_version(self, *, exe_path: str, recorded: Optional[str], update_pkg_present: bool) -> dict[str, Any]:
         """H20:``Weixin.exe`` 文件版本 vs ``wechat_install.version``(R6-13:安装级真值在 ``wechat_install``,不是 per-wxid)。
@@ -271,25 +201,13 @@ class Monitor:
 
     def check_chatlog(self, *, account_id: str, http_ok: bool) -> bool:
         """H09:chatlog ``GET /api/v1/session?limit=1`` 非 200 或超时 3s ⇒ crit(``subject=account:<wxNN>``)。"""
-        subject = f"account:{account_id}"
-        if http_ok:
-            self._alerts.resolve(A.H09_CHATLOG_DOWN, subject=subject)
-        else:
-            self._alerts.firing(A.H09_CHATLOG_DOWN, subject=subject, evidence={"http_ok": False})
-        self.state.checks["H09"] = http_ok
-        return http_ok
+        return self._report_check("H09", http_ok, A.H09_CHATLOG_DOWN, f"account:{account_id}",
+                                  lambda: {"http_ok": False})
 
     def check_wechat_process(self, *, account_id: str, process_exists: bool, window_exists: bool) -> bool:
         """H10:进程无 / 窗口无 ⇒ crit。**只拉起进程、不自动重登**(D-2);拉起动作在 ``wechat`` 模块。"""
-        subject = f"account:{account_id}"
-        ok = process_exists and window_exists
-        if ok:
-            self._alerts.resolve(A.H10_WECHAT_PROCESS_MISSING, subject=subject)
-        else:
-            self._alerts.firing(A.H10_WECHAT_PROCESS_MISSING, subject=subject,
-                                evidence={"process": process_exists, "window": window_exists})
-        self.state.checks["H10"] = ok
-        return ok
+        return self._report_check("H10", process_exists and window_exists, A.H10_WECHAT_PROCESS_MISSING,
+                                  f"account:{account_id}", lambda: {"process": process_exists, "window": window_exists})
 
     def check_disks(self, *, wechat_data_path: Optional[str] = None, vhdx_size_mb: Optional[float] = None,
                     ext4_used_mb: Optional[float] = None) -> dict[str, Any]:
@@ -307,10 +225,9 @@ class Monitor:
             if t.product_level:
                 product_free.append((t.key, free, total))
         level = "ok"
-        worst = min(product_free, key=lambda x: x[1]) if product_free else None
-        if worst is not None:
-            free = worst[1]
-            pct = (free / worst[2] * 100) if worst[2] else 100.0
+        partition, free, total = min(product_free, key=lambda x: x[1], default=(None, None, None))
+        if product_free:
+            pct = (free / total * 100) if total else 100.0
             if free < self._cfg.disk_critical_mb or pct < self._cfg.disk_crit_pct:
                 level = "critical"
             elif free < self._cfg.disk_high_mb:
@@ -322,9 +239,8 @@ class Monitor:
         else:
             # 04 §2.3 H12:severity 随水位(warn/warn/crit);payload 必带 free_mb/db_size_mb/media_size_mb(00 §11.11 ③)
             self._alerts.firing(A.H12_DISK_LOW, subject="host", severity="crit" if level == "critical" else "warn",
-                                evidence={"level": level, "partition": worst[0] if worst else None,
-                                          "free_mb": worst[1] if worst else None, "db_size_mb": None,
-                                          "media_size_mb": None},
+                                evidence={"level": level, "partition": partition, "free_mb": free,
+                                          "db_size_mb": None, "media_size_mb": None},
                                 hint_actions=["open_env", "run_cleanup"])
         wechat_free = None
         if wechat_data_path and not self._sys.path_exists(wechat_data_path):
@@ -348,8 +264,7 @@ class Monitor:
             else:
                 self._alerts.resolve(A.H23_VHDX_GROWTH, subject="host")
         self.state.checks["H12"] = level == "ok"
-        return {"level": level, "worst": worst[0] if worst else None,
-                "free_mb": worst[1] if worst else None, "wechat_free_mb": wechat_free}
+        return {"level": level, "worst": partition, "free_mb": free, "wechat_free_mb": wechat_free}
 
     def check_temp_volume(self, *, volume: Any, free_bytes: Any) -> Optional[bool]:
         """R6-118 ``WINAGENT_TEMP_DISK_LOW``(04 §2.3):会话代理采样的 ``%TEMP%`` 卷空闲 < 阈值 ⇒ warn,下一次 ≥ 阈值即 resolved。
@@ -377,11 +292,7 @@ class Monitor:
 
     # ---------------------------------------------------------------- #2 health 的 host 段
     def _host_from(self, mem: dict[str, float], procs: dict[str, Any]) -> dict[str, float]:
-        vm = 0.0
-        for n in VMMEM_NAMES:
-            if n in procs:
-                vm = procs[n].rss_mb
-                break
+        vm = next((procs[n].rss_mb for n in VMMEM_NAMES if n in procs), 0.0)
         wechat_mb = sum(procs[n].rss_mb for n in WECHAT_PROCESS_NAMES if n in procs)
         chatlog = procs.get("chatlog.exe")
         return {"total_mb": mem["total_mb"], "available_mb": mem["available_mb"], "wsl_vm_mb": vm,

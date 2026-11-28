@@ -49,6 +49,15 @@ function Get-QtPortablePayloadIssues {
         if($file.Extension -notin @('.toml','.conf','.ini','.pth','.ps1','.psm1','.cmd')){continue}
         if($file.Length -gt 1MB){$issues.Add('PAYLOAD_CONFIG_TOO_LARGE:'+$relative);continue}
         $text=[IO.File]::ReadAllText($file.FullName)
+        if ($file.Extension -in @('.ps1','.psm1')) {
+            $pattern = 'Join-Path \$PSScriptRoot ''((?:modules\\)?QtPart-[a-zA-Z0-9-]+\.ps1)'''
+            foreach ($match in [regex]::Matches($text, $pattern)) {
+                $needed = Join-Path $file.DirectoryName $match.Groups[1].Value
+                $name = $needed.Substring($root.Length).Replace('\','/')
+                if (-not (Test-Path -LiteralPath $needed -PathType Leaf)) { $issues.Add('PAYLOAD_DEPENDENCY_MISSING:'+$name) }
+                elseif ((Get-Item -LiteralPath $needed).Length -eq 0) { $issues.Add('PAYLOAD_DEPENDENCY_EMPTY:'+$name) }
+            }
+        }
         if($text -match '(?i)([a-z]:[\\/]+Users[\\/]+|/home/[A-Za-z0-9_.-]+/|/mnt/[a-z]/Users/)'){
             $issues.Add('PAYLOAD_WORKSTATION_PATH:'+$relative)
         }

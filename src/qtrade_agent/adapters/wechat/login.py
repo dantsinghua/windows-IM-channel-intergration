@@ -21,13 +21,13 @@
   把刚分配的行标 `merged_into` + `deleted_ms` 软删(永不复用),改用 409 带回的 id。
 """
 from __future__ import annotations
-
 import asyncio
 import logging
 from typing import Any, Awaitable, Callable, Optional
 
 from ...api.auth import ApiError
 from ...config import AgentConfig
+from .account_merge import WechatAccountMerge
 from .client import WeChatCallFailed, WeChatNotReady, WeChatWinAgent
 
 log = logging.getLogger("qtrade.adapters.wechat.login")
@@ -49,16 +49,14 @@ PROMPTS = {
 }
 
 
-class WechatLoginFlow:
+class WechatLoginFlow(WechatAccountMerge):
     """一次登录尝试(一个 ``login_session_id``)的全程编排;返回终态 ``'running'|'degraded'|'stopped'|'error'``。"""
 
     def __init__(self, *, store, client: WeChatWinAgent, slot, cfg: AgentConfig,
                  transition: Callable[..., dict[str, Any]], clock: Callable[[], int],
                  sleep: Optional[Callable[[float], Awaitable[None]]] = None,
                  status_interval_s: float = STATUS_INTERVAL_S, bind_retry_max: Optional[int] = None):
-        self._store = store
-        self._client = client
-        self._slot = slot
+        self._store, self._client, self._slot = store, client, slot
         self.cfg = cfg
         self._transition = transition
         self._clock = clock
@@ -101,9 +99,7 @@ class WechatLoginFlow:
 
         last_code: Optional[str] = None
         bound_to: Optional[str] = None                 # 已 bind 成功的最终 account_id(合并时可能是老 id)
-        bind_attempts = 0
-        idle_streak = 0
-        session_restarts = 0
+        bind_attempts = idle_streak = session_restarts = 0
         while True:
             if self._clock() > deadline:
                 # 会话代理不可达 / 人一直没扫:超 qr_max_wait_s 转 stopped、释放 pending(05 §2.4.2.1「断连期间的规则」)
@@ -271,60 +267,17 @@ class WechatLoginFlow:
         except WeChatNotReady as e:
             raise _BindRetry(f"bind 时会话代理不在线:{e.reason}") from e
         except WeChatCallFailed as e:
-            if e.status == 409:
-                # 该 wxid 已绑别的 account_id:以 winagent.db 为准,把本行软删并改用 409 带回的 id(两库唯一一处「从表反向修主表」)
-                other = str(e.body.get("account_id") or "")
-                if not other:
-                    raise _BindRetry("bind 409 未带 account_id") from e
-                final_id = self._adopt_winagent_id(aid, wxid, other)
-                self._store.insert_audit(kind="system", transport="system", actor="system:wechat_login", action="account.wechat_bind_conflict",
-                                         account_id=final_id, result_code="OK", detail={"wxid": wxid, "temp_id": aid, "winagent_id": other},
-                                         now_ms=self._clock())
-                return final_id
-            raise _BindRetry(f"bind 失败 status={e.status}") from e
+            if e.status != 409:
+                raise _BindRetry(f"bind 失败 status={e.status}") from e
+            # 该 wxid 已绑别的 account_id:以 winagent.db 为准,把本行软删并改用 409 带回的 id(两库唯一一处「从表反向修主表」)
+            other = str(e.body.get("account_id") or "")
+            if not other:
+                raise _BindRetry("bind 409 未带 account_id") from e
+            final_id = self._adopt_winagent_id(aid, wxid, other)
+            self._store.insert_audit(kind="system", transport="system", actor="system:wechat_login", action="account.wechat_bind_conflict",
+                                     account_id=final_id, result_code="OK", detail={"wxid": wxid, "temp_id": aid, "winagent_id": other},
+                                     now_ms=self._clock())
         return final_id
-
-    def _backfill_or_merge(self, aid: str, wxid: str, nickname: Optional[Any]) -> str:
-        """05 §2.4.2.1 第 3 步:按 wxid 命中判定 —— a) 新 wxid ⇒ 回填;b) 命中老档案 ⇒ 合并到老 id(临时行软删、永不复用)。
-
-        幂等:先查 `wxid` 再回填/合并,重复进入不产生第二条墓碑。"""
-        now = self._clock()
-        row = self._store.get_account_full(aid) or {}
-        if row.get("merged_into"):
-            return str(row["merged_into"])
-        if row.get("wxid") == wxid:
-            return aid
-        old = self._store.con.execute(
-            "SELECT id FROM accounts WHERE wxid=? AND deleted_ms IS NULL AND merged_into IS NULL AND id<>?", (wxid, aid)).fetchone()
-        if old is None:
-            with self._store._tx() as c:              # handoff:建议收进 store.wechat_backfill_wxid()(与 02 §2.6 规范 SQL 同形)
-                c.execute("UPDATE accounts SET wxid=?, self_uid=?, updated_ms=? WHERE id=?", (wxid, wxid, now, aid))
-            if nickname:
-                self._store.con.execute("UPDATE accounts SET self_nick=?, updated_ms=? WHERE id=?", (str(nickname), now, aid))
-            return aid
-        return self._merge_into(aid, str(old["id"]), wxid, now)
-
-    def _adopt_winagent_id(self, aid: str, wxid: str, winagent_id: str) -> str:
-        """bind 409 分支:`accounts` 无此 id 时按该 id **重建**一行(`state='created'`、`wxid` 已填),再把临时行合并过去。"""
-        now = self._clock()
-        template = None
-        if self._store.get_account_full(winagent_id) is None:
-            row = self._store.get_account_full(aid) or {}
-            template = {"label": row.get("label") or winagent_id, "quota_mb": row.get("quota_mb") or 1536}
-        return self._merge_into(aid, winagent_id, wxid, now, create_template=template)
-
-    def _merge_into(self, temp_id: str, old_id: str, wxid: str, now: int,
-                    create_template: Optional[dict[str, Any]] = None) -> str:
-        """合并墓碑:临时行 `merged_into=<老 id>` + `deleted_ms`(软删、`account_id` 永不复用),槽位 `pending` 改指老 id。
-
-        ⚠️ 语句顺序不可调,被两条库约束夹住:① ``ux_accounts_wxid`` 是「未软删且未合并」的部分唯一索引 ⇒
-        **必须先给临时行落 `deleted_ms`** 才能把同一个 `wxid` 落到老行/重建行上;② ``merged_into REFERENCES accounts(id)``
-        ⇒ **老行必须已经存在** 才能写 `merged_into`。故顺序 = 软删临时行 → 重建老行(如缺)→ 写墓碑指针 → 回填老行 → 槽位改指。
-        该事务已收进 ``store.wechat_merge_account``(语句顺序同上),本处只转调并补审计。"""
-        self._store.wechat_merge_account(temp_id, old_id, wxid, create_template=create_template, now_ms=now)
-        self._store.insert_audit(kind="system", transport="system", actor="system:wechat_login", action="account.wechat_merge",
-                                 account_id=old_id, result_code="OK", detail={"merged_from": temp_id, "wxid": wxid}, now_ms=now)
-        return old_id
 
     # ------------------------------------------------------------------ 终态
     async def _ready(self, aid: str, ls: str, st: dict[str, Any], *, existing: bool = False) -> str:
@@ -342,16 +295,13 @@ class WechatLoginFlow:
     async def _key_failed(self, aid: str, ls: str, st: dict[str, Any]) -> str:
         """05 §2.4.7:只拿到一把 / 全 DLL 失败 ⇒ 整轮作废、`degraded(KEY_FAIL)`、**失败即同步释放 pending**、不进 bind。"""
         err = (st.get("key") or {}).get("error")
-        if st.get("state_code") == "WAIT_UI_TREE":
-            # 05 §2.4.3 ④:仪式轮次用尽仍不可见 ⇒ degraded(WAIT_UI_TREE)「再做一次仪式」,**不是**取钥失败;
-            # 此前统一判 KEY_FAIL,向导引导用户去「重新取钥 / 重装微信」,方向全错。
-            await self._slot.release_pending(aid, reason="ui_tree", actor="system:wechat_login")
-            self._transition(aid, "degraded", state_code="WAIT_UI_TREE",
-                             state_reason="讲述人仪式后微信界面仍不可自动化,请再做一次仪式", login_session_id=ls)
-            return "degraded"
-        await self._slot.release_pending(aid, reason="key_fail", actor="system:wechat_login")
-        self._transition(aid, "degraded", state_code="KEY_FAIL",
-                         state_reason=f"取钥失败({err or '两钥未同轮落盘'}),读写都拒", login_session_id=ls)
+        # 05 §2.4.3 ④:仪式轮次用尽仍不可见 ⇒ degraded(WAIT_UI_TREE)「再做一次仪式」,**不是**取钥失败;
+        # 此前统一判 KEY_FAIL,向导引导用户去「重新取钥 / 重装微信」,方向全错。
+        ui_tree = st.get("state_code") == "WAIT_UI_TREE"
+        cause, code = ("ui_tree", "WAIT_UI_TREE") if ui_tree else ("key_fail", "KEY_FAIL")
+        await self._slot.release_pending(aid, reason=cause, actor="system:wechat_login")
+        message = "讲述人仪式后微信界面仍不可自动化,请再做一次仪式" if ui_tree else f"取钥失败({err or '两钥未同轮落盘'}),读写都拒"
+        self._transition(aid, "degraded", state_code=code, state_reason=message, login_session_id=ls)
         return "degraded"
 
     async def _fail_stopped(self, aid: str, ls: str, reason: str) -> str:

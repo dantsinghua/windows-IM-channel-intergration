@@ -3,10 +3,7 @@
 #requires -Version 5.1
 Set-StrictMode -Version Latest
 
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Native.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Exit.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.State.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Log.psm1') -DisableNameChecking
+. (Join-Path $PSScriptRoot 'QtPart-ModuleImports.ps1') 'Native' 'Exit' 'State' 'Log'
 
 # 🔴 R6-38:manifest 里 kernel 的 coredump_l2 值恒为 "D",其它值 CI 构建失败(docs/03 §2.2.1 / §2.6.9)
 $script:QtCoredumpL2Required = 'D'
@@ -25,10 +22,7 @@ function Expand-QtPayloadPath {
         `dest` 缺省时 = <暂存根>\<path>。
     #>
     [CmdletBinding()][OutputType([string])]
-    param(
-        [Parameter(Mandatory)] $File,
-        [Parameter(Mandatory)][string] $StageRoot
-    )
+    param([Parameter(Mandatory)] $File, [Parameter(Mandatory)][string] $StageRoot)
     $dest = ''
     if (Test-QtHasProperty -Object $File -Name 'dest') { $dest = [string]$File.dest }
     if ([string]::IsNullOrWhiteSpace($dest) -or $dest -like '*…*') {

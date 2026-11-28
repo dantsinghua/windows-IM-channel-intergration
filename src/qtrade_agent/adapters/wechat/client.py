@@ -12,12 +12,11 @@
 ``WinAgentClient(transport=...)``),开发容器里一律用它,**绝不碰真 WinAgent / 真微信**(SKILL §4 禁区)。
 """
 from __future__ import annotations
-
+from typing import Any, Optional
+from ...winagent_client import WinAgentClient, WinAgentUnavailable
 import json
 import time
-from typing import Any, Optional
-
-from ...winagent_client import WinAgentClient, WinAgentUnavailable
+from urllib.parse import parse_qsl
 
 # 02 §2.5 超时表:微信端点走「通用」一档;send 另按 confirm_timeout_ms 放宽(它要等 WinAgent 侧读回)
 WECHAT_TIMEOUT_S = 5.0
@@ -35,16 +34,13 @@ WECHAT_READ_TIMEOUT_S = 35.0            # R6-111: > svc wechat_read_scan(30s) + 
 # #33 GET /wa/v1/wechat/login/status 的相位枚举(以 05 为准,R3-3;identified 是两钥取钥流程的枢纽相位)
 PHASES = ("idle", "narrator", "qrcode", "identified", "keytry", "ready", "key_failed")
 
-
 def _not_ready_from_body(parsed: Optional[dict[str, Any]]) -> WeChatNotReady:
     """503 里如果写明了没有微信或多开微信，保留这条原因。不要一律改写成会话代理离线。"""
     err = (parsed or {}).get("error") if isinstance(parsed, dict) else None
     err = err if isinstance(err, dict) else {}
     reason = str(err.get("reason") or "")
     message = str(err.get("message") or "")
-    if reason.startswith("wechat_"):
-        return WeChatNotReady(reason, message)
-    return WeChatNotReady("user_agent_offline", message)
+    return WeChatNotReady(reason if reason.startswith("wechat_") else "user_agent_offline", message)
 
 
 class WeChatNotReady(Exception):
@@ -76,10 +72,7 @@ class WeChatWinAgent:
     # ------------------------------------------------------------------ 内部
     async def _call(self, method: str, path: str, *, body: Optional[dict[str, Any]] = None, retry: bool = False,
                     timeout_s: Optional[float] = None) -> dict[str, Any]:
-        try:
-            status, parsed = await self._wa.request(method, path, json=body, timeout_s=timeout_s or self._timeout_s, retry=retry)
-        except WinAgentUnavailable as e:
-            raise WeChatNotReady("winagent_unreachable", e.detail) from e
+        status, parsed = await self._request(method, path, timeout_s, json=body, retry=retry)
         if status == 503:
             raise _not_ready_from_body(parsed)
         if status >= 400:
@@ -89,15 +82,18 @@ class WeChatWinAgent:
     async def _raw(self, method: str, path: str, *, timeout_s: Optional[float] = None) -> bytes:
         """二进制端点(#40 media / #42 screenshot):走 ``WinAgentClient.request(..., raw=True)``(总控已补),
         回 ``(status, headers, bytes)``,不经 JSON 解析。"""
-        try:
-            status, _rh, raw = await self._wa.request(method, path, timeout_s=timeout_s or self._timeout_s, raw=True)
-        except WinAgentUnavailable as e:
-            raise WeChatNotReady("winagent_unreachable", e.detail) from e
+        status, _rh, raw = await self._request(method, path, timeout_s, raw=True)
         if status == 503:
             raise WeChatNotReady("user_agent_offline")
         if status >= 400:
             raise WeChatCallFailed(status, None, path)
         return raw
+
+    async def _request(self, method, path, timeout_s, **options):
+        try:
+            return await self._wa.request(method, path, timeout_s=timeout_s or self._timeout_s, **options)
+        except WinAgentUnavailable as e:
+            raise WeChatNotReady("winagent_unreachable", e.detail) from e
 
     # ------------------------------------------------------------------ 只读(1 次重试)
     async def status(self) -> dict[str, Any]:
@@ -128,25 +124,13 @@ class WeChatWinAgent:
         取窗 ``start = cursor − lookback_overlap_s`` 在 **WinAgent 侧**做(06 §2.9.1:该参数在 winagent.toml ``[wechat]``,不在 Agent 册),
         重叠窗必然重复取到边界几条 —— 全靠去重键 ``(account_id, ext_msg_id="{talker}:{seq}")`` 挡(06 §2.9.2)。
         """
-        q = []
-        if talker:
-            q.append("talker=" + _q(talker))
-        if since_seq is not None:
-            q.append(f"since_seq={int(since_seq)}")
-        if limit is not None:
-            q.append(f"limit={int(limit)}")
-        path = "/wa/v1/wechat/read" + ("?" + "&".join(q) if q else "")
+        path = _query("/wa/v1/wechat/read", talker=_q(talker) if talker else None, since_seq=since_seq, limit=limit)
         body = await self._call("GET", path, retry=False, timeout_s=WECHAT_READ_TIMEOUT_S)
         return list(body.get("data") or body.get("messages") or [])
 
     async def sessions(self, *, keyword: Optional[str] = None, limit: Optional[int] = None) -> list[dict[str, Any]]:
         """#41:``ChatlogClient.list_chatrooms`` + 联系人。"""
-        q = []
-        if keyword:
-            q.append("keyword=" + _q(keyword))
-        if limit is not None:
-            q.append(f"limit={int(limit)}")
-        path = "/wa/v1/wechat/sessions" + ("?" + "&".join(q) if q else "")
+        path = _query("/wa/v1/wechat/sessions", keyword=_q(keyword) if keyword else None, limit=limit)
         body = await self._call("GET", path, retry=True)
         return list(body.get("data") or body.get("sessions") or [])
 
@@ -161,16 +145,14 @@ class WeChatWinAgent:
     # ------------------------------------------------------------------ 写类(不重试)
     async def login_start(self, *, account_id: Optional[str] = None, login_session_id: Optional[str] = None) -> dict[str, Any]:
         """#31:拉起微信 + chatlog + 试钥(多 DLL 轮试)+ 讲述人仪式 → ``202 {login_session_id}``。"""
-        body: dict[str, Any] = {}
-        if account_id:
-            body["account_id"] = account_id
-        if login_session_id:
-            body["login_session_id"] = login_session_id
+        fields = {"account_id": account_id, "login_session_id": login_session_id}
+        body = {key: value for key, value in fields.items() if value}
         return await self._call("POST", "/wa/v1/wechat/login/start", body=body, timeout_s=WECHAT_LOGIN_START_TIMEOUT_S)
 
-    async def login_cancel(self) -> dict[str, Any]:
+    async def login_cancel(self, *, login_session_id: Optional[str] = None) -> dict[str, Any]:
         """#32:取消登录会话(扫码超时/用户放弃);**微信已登进去的不登出**(05 §2.4.2.1 失败回滚原则)。"""
-        return await self._call("POST", "/wa/v1/wechat/login/cancel", body={}, timeout_s=WECHAT_STATE_TIMEOUT_S)
+        body = {"login_session_id": login_session_id} if login_session_id is not None else {}
+        return await self._call("POST", "/wa/v1/wechat/login/cancel", body=body, timeout_s=WECHAT_STATE_TIMEOUT_S)
 
     async def bind(self, wxid: str, account_id: str) -> dict[str, Any]:
         """#33c:把取钥读到的 ``wxid`` 绑到 Agent 已建的 ``wxNN``(05 §2.4.2.1 第 4 步);同 ``wxid`` 重绑幂等,
@@ -202,6 +184,11 @@ def _q(s: str) -> str:
     return quote(s, safe="")
 
 
+def _query(path: str, **fields) -> str:
+    encoded = [f"{key}={int(value) if key in ('since_seq', 'limit') else value}"
+               for key, value in fields.items() if value is not None]
+    return path + ("?" + "&".join(encoded) if encoded else "")
+
 # ---------------------------------------------------------------------- 假实现(开发容器唯一允许的 WinAgent)
 class FakeWeChatWinAgent:
     """传输层假 WinAgent(只认 ``/wa/v1/wechat/*``,其余路径委托给 ``winagent_client.FakeWinAgent``)。
@@ -214,8 +201,7 @@ class FakeWeChatWinAgent:
         from ...winagent_client import FakeWinAgent
         self._base = FakeWinAgent(token=token, version=version)
         self._base.wechat_enabled = True
-        self.token = token
-        self.version = version
+        self.token, self.version = token, version
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
         self.offline = False                   # True ⇒ 每次请求抛 OSError(WinAgent 不可达)
         self.fail_next = 0                     # 接下来 N 次微信请求抛 OSError(测「只读重试一次 / 写不重试」)
@@ -247,9 +233,7 @@ class FakeWeChatWinAgent:
         self.next_seq = 1
         self.session_rows: list[dict[str, Any]] = []
         self.screenshot_png = b"\x89PNG\r\n\x1a\n-fake"
-        self.logout_calls = 0
-        self.key_retry_calls = 0
-        self.cancel_calls = 0
+        self.logout_calls = self.key_retry_calls = self.cancel_calls = 0
 
     # -- 传输层协议(与 FakeWinAgent.__call__ 同签名)
     async def __call__(self, method: str, url: str, headers: dict[str, str], body: Optional[bytes], timeout_s: float):
@@ -263,14 +247,13 @@ class FakeWeChatWinAgent:
         if self.fail_next > 0:
             self.fail_next -= 1
             raise OSError("transient")
-        hit = path.split("?", 1)[0]
-        if self.fail_paths.get(hit, 0) > 0:
-            self.fail_paths[hit] -= 1
-            raise OSError(f"transient on {hit}")
+        bare = path.split("?", 1)[0]
+        if self.fail_paths.get(bare, 0) > 0:
+            self.fail_paths[bare] -= 1
+            raise OSError(f"transient on {bare}")
         rh = {"X-WA-Version": self.version, "Content-Type": "application/json"}
         if headers.get("Authorization") != f"Bearer {self.token}":
             return 401, rh, b'{"ok":false,"code":"UNAUTHORIZED"}'
-        bare = path.split("?", 1)[0]
         query = _parse_query(path)
         # §3.6 表头:执行体 `user` 的端点在会话代理不在线时一律 503(#28 status 的执行体也是 user,故不例外;
         # 辨别「会话代理在不在」走 #2 `GET /wa/v1/health` 的 `user_agent` 布尔,02 §2.4.1)
@@ -318,8 +301,7 @@ class FakeWeChatWinAgent:
             return 200, rh, _j({"ok": True, "wxid": wxid, "account_id": aid})
         if bare == "/wa/v1/wechat/logout" and method == "POST":
             self.logout_calls += 1
-            self.wechat["logged_in"] = False
-            self.wechat["running"] = False
+            self.wechat["logged_in"] = self.wechat["running"] = False
             return 202, rh, _j({"ok": True})
         if bare == "/wa/v1/wechat/key/retry" and method == "POST":
             self.key_retry_calls += 1
@@ -369,7 +351,4 @@ def _j(o: Any) -> bytes:
 
 
 def _parse_query(path: str) -> dict[str, str]:
-    if "?" not in path:
-        return {}
-    from urllib.parse import parse_qsl
-    return dict(parse_qsl(path.split("?", 1)[1]))
+    return dict(parse_qsl(path.partition("?")[2]))

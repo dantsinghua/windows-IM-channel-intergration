@@ -116,6 +116,7 @@ async def _sender_not_wired(acct: Account, native_id: str, text: str) -> bool:
 class AgentApp:
     def __init__(self, cfg: AgentConfig, *, db_path: Optional[str] = None, clock: Callable[[], int] = lambda: int(time.time() * 1000),
                  sender: Optional[SendFn] = None, maindb_factory: Optional[Callable[[str, Account], MainDb]] = None,
+                 qidian_private_commit=None,
                  wsl_gateway: Optional[str] = None, containers: Optional[ContainerBackend] = None, adb: Optional[AdbBackend] = None,
                  vault: Optional[Vault] = None, winagent_transport: Optional[Transport] = None, winagent_base_url: Optional[str] = None,
                  winagent_token: Optional[str] = None, fs: Optional[Fs] = None, login_fn: Optional[LoginFn] = None,
@@ -140,6 +141,7 @@ class AgentApp:
         self.health = Health(clock=clock)
         self.scheduler = Scheduler(clock=clock)
         self._sender = sender          # None ⇒ open() 按后端真假决定装 QidianUi 还是 _sender_not_wired
+        self._qidian_private_commit = qidian_private_commit
         self._maindb_factory = maindb_factory
         self._containers = containers
         self._adb = adb
@@ -177,6 +179,7 @@ class AgentApp:
         self._wsl_env_reader_arg = wsl_env_reader
         self._wechat_next_due: dict[str, int] = {}
         self.jobs: dict[str, asyncio.Task] = {}      # 00 §11.21 [JOB]:在跑的作业 task,#108 取消时要真的 cancel
+        self._blocking_tasks: set[asyncio.Task] = set()
         self.adapters: dict = {}
         self.bus: Bus
         self.poller: QidianPoller
@@ -213,6 +216,11 @@ class AgentApp:
         self._recovery_task: Optional[asyncio.Task] = None
         self._collector_retry_at: Optional[float] = None
         self._collector_retry_delay = 5.0
+        self._stop_task: Optional[asyncio.Task] = None
+        self._stop_phase = "RUNNING"
+        self._stop_pending: list[dict] = []
+        self._stop_errors: list[dict] = []
+        self._stop_started_at = 0.0
 
     # ------------------------------------------------------------------ 装配
     def open(self) -> "AgentApp":
@@ -271,8 +279,9 @@ class AgentApp:
         # `on_self_uid` / `on_default_profile` 都是「执行层报事实 → AccountService 落库/迁移」的单向通道;
         # lambda 延迟取 self.accounts —— 它在本行之后才建(装配顺序:适配器 → accounts)。
         self.qidian_ui = QidianUi(adb=adb_backend, store=self.store, alerts=self.alerts, clock=self.clock,
+                                  private_commit=self._qidian_private_commit,
                                   on_default_profile=lambda aid, ver: self.accounts.note_default_profile(aid, ver))
-        sender = self._sender or (self.qidian_ui.send if real_backend else _sender_not_wired)
+        sender = self._sender or (self.qidian_ui.send if real_backend or callable(self.qidian_ui.private_commit) else _sender_not_wired)
         login_fn = self._login_fn or (
             self.qidian_ui.login_fn(on_self_uid=lambda aid, uid: self.accounts.note_self_uid(aid, uid))
             if real_backend else None)
@@ -340,6 +349,10 @@ class AgentApp:
         self.mail = MailService(self.store, self.cfg.mail, clock=self.clock, alerts=self.alerts, secret_of=self._mail_secret,
                                 imap_factory=self._imap_factory or self._real_imap, pop3_factory=self._pop3_factory or self._real_pop3,
                                 smtp_factory=self._smtp_factory or self._real_smtp, disk_state=lambda: self.maintenance.level)
+        self.store.delivery_media_dir = self.media.media_dir
+        self.store.delivery_messages_days = self.cfg.retention.messages_days
+        self.store.delivery_media_days = self.cfg.retention.media_days
+        self.events.on_committed = self._observe_committed_message
         self.scheduler.register("qidian_poll_all", self.cfg.qidian.poll_interval_s, self.qidian_poll_all)
         self.scheduler.register("qidian_login_probe", 5, self.accounts.probe_manual_logins)
         self.scheduler.register("qq_login_probe", 1, self.accounts.poll_qq_logins)
@@ -356,6 +369,7 @@ class AgentApp:
         self.scheduler.register("health_napcat", H08_INTERVAL_S, self.qqhealth.check)                                          # 04 H08,每 15 s
         self.scheduler.register("health_wechat", self.cfg.wechat_adapter.poll_interval_s, self.healthloop.check_wechat)        # 05 §2.5.4 两条
         self.scheduler.register("wechat_slot_reaper", self.cfg.wechat.slot_reaper_interval_s, self.wechat_slot.reap)           # 02 §2.2.5 ②
+        self.scheduler.register("wechat_cancel_retry", 5, self.accounts.retry_wechat_cancellations)
         self.scheduler.register("wechat_poll_all", 1, self.wechat_poll_all)                                                    # 节拍由 poller 自报
         self.scheduler.register("webhook_dispatch", WEBHOOK_TICK_S, self.webhooks.tick)                                        # 02 §2.2.7
         self.scheduler.register("disk_watermark", DISK_TICK_S, self.disk_tick)                                                 # §2.8.8
@@ -502,6 +516,11 @@ class AgentApp:
         finally:
             self.webhooks.fanout(ignore_filters=ignore, **kw)
 
+    def _observe_committed_message(self, **kw) -> None:
+        host = getattr(self, 'xunjia_v22_host', None)
+        if host is not None:
+            host.observe(**kw)
+
     async def _qq_login_required(self, account_id: str, state_code: str) -> None:
         """Record an observed H08 outage without starting a login attempt."""
         row = self.store.get_account_full(account_id)
@@ -628,6 +647,27 @@ class AgentApp:
         log.info("实测采样回写 %d/%d 行(sampled_at=%s)", written, len(rows), out.get("sampled_at"))
         return {"sampled_at": out.get("sampled_at"), "duration_s": out.get("duration_s"), "rows": rows, "written": written}
 
+    async def run_blocking(self, fn, /, *args, **kwargs):
+        """Own one synchronous I/O call until it exits, even if its waiter cancels."""
+        task = asyncio.create_task(asyncio.to_thread(fn, *args, **kwargs),
+                                   name=f"blocking:{getattr(fn, '__name__', 'call')}")
+        self._blocking_tasks.add(task)
+        cancelled = False
+        try:
+            while True:
+                try:
+                    return await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    cancelled = True
+                    if task.done():
+                        return task.result()
+        finally:
+            self._blocking_tasks.discard(task)
+            if cancelled:
+                if task.done() and not task.cancelled() and task.exception() is not None:
+                    log.warning("Cancelled blocking operation finished with %s", type(task.exception()).__name__)
+                raise asyncio.CancelledError
+
     def spawn_job(self, job_id: str, kind: str, body: Callable[[], Awaitable[dict[str, Any]]]) -> asyncio.Task:
         """把一个作业体挂成 task 并登记进 ``self.jobs``(#108 取消时要能真的 cancel 它)。
 
@@ -670,7 +710,7 @@ class AgentApp:
         返回 **True = 确实 cancel 了一个在跑的 task**(库里的状态与 ``job`` 事件由作业体收尾时写,调用方不要重复发);
         **False = 没有在跑的 task**(队列里还没起、或纯同步作业),此时只改库、``job`` 事件由调用方发。
         """
-        t = self.jobs.pop(job_id, None)
+        t = self.jobs.get(job_id)
         if t is not None and not t.done():
             t.cancel()
             await self._await_quietly(t, f"job {job_id}")
@@ -694,7 +734,7 @@ class AgentApp:
                 tf.add(src, arcname=f"{account_id}/data")
             return os.path.getsize(path)
 
-        size = await asyncio.to_thread(pack)
+        size = await self.run_blocking(pack)
         self.store.insert_audit(kind="system", transport="system", actor="system:export", action="account.export_identity",
                                 account_id=account_id, result_code="OK", detail={"job_id": job_id, "bytes": size},
                                 now_ms=self.clock())
@@ -739,7 +779,8 @@ class AgentApp:
         return {"serial": serial, "stream_port": port, "forward_rebuilt": forwarded, "stream_restarted": False}
 
     async def cleanup_job_body(self) -> dict[str, Any]:
-        rep = await asyncio.to_thread(self.maintenance.cleanup_once)
+        await self.run_blocking(self.mail.expire_delivery)
+        rep = await self.run_blocking(self.maintenance.cleanup_once)
         return {"freed_mb": rep.freed_mb, "deleted": rep.deleted, "files_removed": rep.files_removed,
                 "retention_days": rep.retention_days, "errors": rep.errors}
 
@@ -759,13 +800,14 @@ class AgentApp:
         return {"scope": "account", "account_id": account_id, "channel": channel, "quota_mb": value, "evidence": evidence}
 
     async def cleanup_job(self) -> None:
-        rep = await asyncio.to_thread(self.maintenance.cleanup_once)
+        await self.run_blocking(self.mail.expire_delivery)
+        rep = await self.run_blocking(self.maintenance.cleanup_once)
         log.info("保留期清理完成:释放 %.1f MB,删除 %s", rep.freed_mb, rep.deleted)
-        await asyncio.to_thread(self.maintenance.incremental_vacuum)
+        await self.run_blocking(self.maintenance.incremental_vacuum)
 
     async def backup_job(self) -> None:
-        path = await asyncio.to_thread(self.maintenance.backup_once)
-        n = await asyncio.to_thread(self.maintenance.prune_backups)
+        path = await self.run_blocking(self.maintenance.backup_once)
+        n = await self.run_blocking(self.maintenance.prune_backups)
         log.info("在线备份完成:%s(清理旧备份 %d 份)", path, n)
 
     async def mail_inbound_tick(self) -> None:
@@ -902,10 +944,19 @@ class AgentApp:
 
     # ------------------------------------------------------------------ 生命周期
     async def start(self, *, recover: bool = True) -> None:
+        stop_task = self._stop_task
+        if stop_task is not None and self._stop_phase != "STOPPED":
+            raise RuntimeError("agent_stopping")
         async with _app_lock(self, "_lifecycle_lock"):
+            if self._stop_task is not stop_task:
+                raise RuntimeError("agent_stopping")
             if not self._started:
+                self._stop_task = None
+                self._stop_phase = "RUNNING"
                 self._collector_stopping = False
                 await self._configure_xunjia_v22()
+                if self._collector_stopping:
+                    raise RuntimeError("agent_stopping")
                 await self.scheduler.start()
                 self._started = True
                 self._recovery_enabled = recover
@@ -1195,6 +1246,11 @@ class AgentApp:
         try:
             if self.xunjia_v22_host is not None and not isinstance(self.xunjia_v22_host,InstitutionCollectorHost):
                 raise ValueError("legacy_host_requires_explicit_migration")
+            if self.xunjia_v22_host is not None:
+                # An unconfigured host is a failed attempt, never a reusable
+                # configuration snapshot. Retain it until its cleanup succeeds.
+                await self.xunjia_v22_host.stop()
+                self.xunjia_v22_host = None
             if self.xunjia_v22_host is None:
                 self.xunjia_v22_host=await InstitutionCollectorHost.from_settings(
                     self.collector_reporting_settings,store=self.store,bus=self.bus,loop=asyncio.get_running_loop(),
@@ -1204,12 +1260,15 @@ class AgentApp:
                     media_provider=self._xunjia_institution_media,
                     capture_refresher=self._capture_wechat_media_refresher,
                     clock=lambda:self.clock()/1000)
+            if getattr(self, "_collector_stopping", False):
+                return  # Keep the late factory result owned for shutdown only.
             await self.xunjia_v22_host.start()
             self._collector_configured = True
             self.oss_start_error=""
             self._collector_retry_at = None
             self._collector_retry_delay = 5.0
         except Exception as exc:
+            self._collector_configured = False
             self.oss_start_error=getattr(exc,"reason","institution_collector_configuration_unavailable")
             self.collector_reporting_settings.state="error"
             retryable = isinstance(exc, (OSError, TimeoutError)) or self.oss_start_error == "vault_unavailable"
@@ -1221,12 +1280,42 @@ class AgentApp:
                 self._collector_retry_at = None
             log.error("Institution collector unavailable")
 
-    async def stop(self) -> None:
-        """与 ``open``/``start`` 对称地收:先停计时(不再起新轮)→ 停投递器/工作流 → 断适配器连接 → 关总线 → 关库。"""
+    async def stop(self, *, wait_s: float = 125.0) -> dict:
+        """Budget only the caller's wait; the owned shutdown keeps dependencies."""
+        task = self._stop_task
+        if task is None or (task.done() and (task.cancelled() or task.exception() is not None)):
+            self.drained = True
+            self._collector_stopping = True
+            self._stop_phase = "STOP_REQUESTED"
+            self._stop_pending = [{"owner": "app", "kind": "shutdown", "identity": "agent"}]
+            self._stop_errors = []
+            self._stop_started_at = time.monotonic()
+            if getattr(self, "bus", None) is not None:
+                self.bus.request_stop()
+            task = self._stop_task = asyncio.create_task(self._stop_managed(), name="agent-stop")
+            # Observe a late failure even when every caller has left its wait.
+            task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=wait_s)
+        except asyncio.TimeoutError:
+            if task.done():
+                task.result()
+        return {"phase": self._stop_phase, "quiescent": self._stop_phase in ("QUIESCENT", "CLOSING", "STOPPED"),
+                "pending": [dict(item) for item in self._stop_pending],
+                "errors": [dict(item) for item in self._stop_errors],
+                "elapsed_s": time.monotonic() - self._stop_started_at}
+
+    async def _stop_managed(self) -> None:
         async with _app_lock(self, "_lifecycle_lock"):
-            await self._stop_locked()
+            try:
+                await self._stop_locked()
+            except Exception as exc:
+                self._stop_errors = [{"owner": self._stop_pending[0]["owner"] if self._stop_pending else "app",
+                                      "code": type(exc).__name__}]
+                raise
 
     async def _stop_locked(self) -> None:
+        self._stop_phase = "DRAINING"
         self._collector_stopping = True
         self._recovery_enabled = False
         self._recovery_waiting = False
@@ -1236,18 +1325,40 @@ class AgentApp:
             await asyncio.gather(self._recovery_task, return_exceptions=True)
             self._recovery_task = None
         if self._started:
+            self._stop_pending = [{"owner": "scheduler", "kind": "runner", "identity": "scheduler"}]
             await self.scheduler.stop()
             self._started = False
+        while pending := [t for t in self.jobs.values() if not t.done()]:
+            self._stop_pending = [{"owner": "jobs", "kind": "task", "identity": t.get_name()} for t in pending]
+            await asyncio.gather(*(asyncio.shield(t) for t in pending), return_exceptions=True)
+        self._stop_pending = [{"owner": "accounts", "kind": "task", "identity": "account-actions"}]
+        await self.accounts.wait_quiescent()
+        while self._blocking_tasks:
+            self._stop_pending = [{"owner": "jobs", "kind": "thread", "identity": t.get_name()}
+                                  for t in self._blocking_tasks]
+            await asyncio.wait(tuple(self._blocking_tasks))
+            # Let owners collect results and register the next I/O in their
+            # already admitted sequence before rechecking the registry.
+            await asyncio.sleep(0)
         async with _app_lock(self, "_collector_lock"):
             host = getattr(self, "xunjia_v22_host", None)
             self._collector_configured = False
             if host is not None:
+                self._stop_pending = [{"owner": "collector", "kind": "shutdown",
+                                       "identity": str(getattr(host, "workbench", "collector"))}]
                 await host.stop()
             self.xunjia_v22_host = None
         await self._stop_quietly(self.webhooks.stop(), "webhook 投递器")
         for run_id, t in list(getattr(self.workflows, "tasks", {}).items()):
             t.cancel()
             await self._await_quietly(t, f"workflow run {run_id}")
+        if getattr(self, "bus", None) is not None:
+            self._stop_pending = [{"owner": "bus", "kind": "execution", "identity": "bus"}]
+            await self.bus.wait_quiescent()
+            self._stop_phase = "CLOSING"
+            await self.bus.close()
+        self._stop_phase = "CLOSING"
+        self._stop_pending = [{"owner": "app", "kind": "close", "identity": "adapters-store"}]
         ad = self.adapters.get("qq")
         if ad is not None:
             await self._stop_quietly(ad.close(), "QQ OneBot 连接")
@@ -1258,9 +1369,9 @@ class AgentApp:
         sb = getattr(self, "stream_backend", None)
         if sb is not None and hasattr(sb, "aclose"):
             await self._stop_quietly(sb.aclose(), "画面流(scrcpy-server)")
-        if getattr(self, "bus", None) is not None:
-            await self.bus.close()
         self.store.close()
+        self._stop_pending = []
+        self._stop_phase = "STOPPED"
 
     @staticmethod
     async def _stop_quietly(coro, what: str) -> None:

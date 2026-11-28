@@ -5,6 +5,7 @@ import pytest
 from qtrade_agent.adapters.qidian.ui import QidianUi, SendOutcome, load_profiles
 from qtrade_agent.adapters.qidian.adapter import QidianAdapter
 from qtrade_agent.models import Command
+from tests.test_qidian_private_direct_identity import navigation_commands
 from tests.test_qidian_ui import PKG, Clk, acct, node, tree
 from tests.test_qidian_verified_search_title import VerifiedTitleAdb, SessionNames, UID, NAME, BODY
 
@@ -15,6 +16,8 @@ class MessagesAdb(VerifiedTitleAdb):
         self.fg=("other.app/Other" if foreign else f"{PKG}/com.tencent.mobileqq.activity.SplashActivity")
         self.duplicate=duplicate;self.tab_text=tab_text;self.heading=heading
     async def shell(self, serial, cmd):
+        if getattr(self, "_profile_page", ""):
+            return await super().shell(serial, cmd)
         if cmd.startswith("am start"):
             self.cmds.append(cmd);return ""
         if cmd == "input keyevent 4":
@@ -45,7 +48,7 @@ async def test_messages_home_reaches_verified_contacts_search_then_sends_once(re
     assert adb.sent==[BODY]
     assert adb.cmds.count("input tap 250 1140")==1
     assert adb.typed==[UID,BODY]
-    assert adb.cmds.count("input keyevent 4")==int(retained)
+    assert navigation_commands(adb, searches=1, proofs=2).count("input keyevent 4")==int(retained)
 
 @pytest.mark.parametrize("options",[{"duplicate":True},{"tab_text":"工作台"},{"heading":"其他页面"},{"foreign":True}])
 async def test_unverified_contacts_navigation_never_types_or_sends(options):
@@ -73,6 +76,8 @@ class KeyboardChatAdb(MessagesAdb):
     """Observed native BACK hides the keyboard, while the toolbar returns home."""
     def __init__(self):super().__init__(retained=True);self.keyboard=True
     async def shell(self,serial,cmd):
+        if getattr(self, "_profile_page", ""):
+            return await super().shell(serial, cmd)
         if cmd=="input keyevent 4" and self.keyboard:
             self.cmds.append(cmd);self.keyboard=False;return ""
         if cmd.startswith("uiautomator dump") and self.stage=="retained":
@@ -96,4 +101,4 @@ async def test_chat_toolbar_back_does_not_get_consumed_by_visible_keyboard(repea
         assert result.ok,result
     assert adb.sent==[BODY]*repeats
     assert adb.cmds.count("input tap 56 93")==repeats
-    assert "input keyevent 4" not in adb.cmds
+    assert "input keyevent 4" not in navigation_commands(adb, searches=repeats, proofs=2 * repeats)

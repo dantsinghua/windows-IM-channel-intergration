@@ -7,14 +7,14 @@
 读回 = ``poll`` 的 ingest 合并,由 bus 在队列外等(bus/bus.py)。
 """
 from __future__ import annotations
-
 import asyncio
 from typing import Awaitable, Callable, Optional
 
 from ...models import Command, CommandError, CommandResult
+from ...bus import qidian_claim
 from ..base import Account
 from .poll import QidianAccountView, QidianPoller
-from .ui import SendOutcome
+from .ui import QidianUi, SendOutcome
 
 SendFn = Callable[[Account, str, str], Awaitable[bool | SendOutcome]]     # (acct, native_id, text) -> 点了发送键且发后对象校验通过
 ScreenshotFn = Callable[[str], Awaitable[bytes]]           # (account_id) -> 当前画面 PNG;取不到回 b""
@@ -29,9 +29,14 @@ class QidianAdapter:
     def __init__(self, poller: QidianPoller, *, sender: SendFn, store, screenshot_fn: Optional[ScreenshotFn] = None):
         self._poller = poller
         self._sender = sender
+        self._ui = getattr(sender, "__self__", None)
         self._store = store
         #: #33 截图执行体(真机由 ``main`` 装配成画面流后端的 screencap);缺省未接 ⇒ UNSUPPORTED
         self.screenshot_fn = screenshot_fn
+
+    @property
+    def atomic_private_available(self):
+        return isinstance(self._ui, QidianUi) and callable(self._ui.private_commit)
 
     @staticmethod
     def _view(acct: Account) -> QidianAccountView:
@@ -73,7 +78,10 @@ class QidianAdapter:
 
     async def send(self, acct: Account, cmd: Command) -> CommandResult:
         native_id = cmd.args["session"].split(":", 1)[1] if cmd.args["session"].startswith(acct.id + ":") else cmd.args["session"]
-        outcome = await self._sender(acct, native_id, cmd.args["text"])
+        if qidian_claim.trusted(cmd) and not isinstance(self._ui, QidianUi):
+            outcome = SendOutcome(False, reason="private_atomic_commit_unavailable")
+        else:
+            outcome = await self._sender(acct, native_id, cmd.args["text"])
         ok = outcome.ok if isinstance(outcome, SendOutcome) else outcome is True
         if not ok:
             if isinstance(outcome, SendOutcome):
@@ -84,7 +92,12 @@ class QidianAdapter:
                     error=CommandError("企点未执行发送：" + outcome.reason, reason=outcome.reason, retryable=False))
             return CommandResult(ok=False, code="SEND_FAILED", trace_id=cmd.trace_id or "", source="ui")
         # 点完即返回:确认由 bus 在队列外等 poll 的 ingest 合并
-        return CommandResult(ok=True, code="OK", trace_id=cmd.trace_id or "", source="qidian_db", data={"native_id": native_id})
+        data = {"native_id":native_id}
+        if qidian_claim.trusted(cmd) and isinstance(outcome, SendOutcome) and self.atomic_private_available:
+            if outcome.evidence.get("action_native_id") is not None:
+                data.update(action_native_id=outcome.evidence["action_native_id"],
+                            action_occurred_at=outcome.evidence.get("action_occurred_at"))
+        return CommandResult(ok=True, code="OK", trace_id=cmd.trace_id or "", source="qidian_db", data=data)
 
     async def confirm_probe(self, acct: Account, cmd: Command) -> bool:
         """幂等 SENDING 态复核(B-08):按同会话同 norm(text) 在窗内查已确认的出向行(被动 ingest 合并的结果),不主动 scrape。"""

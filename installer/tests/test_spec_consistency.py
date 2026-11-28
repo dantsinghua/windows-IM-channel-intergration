@@ -22,6 +22,10 @@ from pathlib import Path
 
 import pytest
 
+from test_i4_archive_behavior_20261102 import (
+    assert_archive_contract, i4_backend, run_archive_case,
+)
+
 INSTALLER_ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = INSTALLER_ROOT.parent
 DOC_03 = REPO_ROOT / "docs" / "03-安装引导与自动化配置.md"
@@ -381,12 +385,45 @@ def strip_comments(text: str) -> str:
     return "\n".join(kept)
 
 
+def _w1_legacy_inventory():
+    import hashlib
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    manifest = json.loads((root / "build" / "w1-legacy-scripts.json").read_bytes())
+    active = {
+        (directory + "/" + name).lower()
+        for directory, names in manifest.items()
+        for name in names
+    }
+    canonical = ("\n".join(sorted(active)) + "\n").encode("ascii")
+    assert hashlib.sha256(canonical).hexdigest() == "cd598f3bfa08cf72cd4a36b44062f31cb00ec6e26935a5647470892fe08027c0"
+    # The original consistency check also covered these five SFX scripts.
+    return active | {
+        "sfx-stub/build.ps1", "sfx-stub/fetch-sdk.ps1", "sfx-stub/probe-behaviour.ps1",
+        "sfx-stub/qtrade.sfxstub.psm1", "sfx-stub/verify-space-rule.ps1",
+    }
+
+
+def _w1_bytes_valid(script, legacy):
+    import codecs
+    from pathlib import Path
+
+    relative = script.resolve().relative_to(Path(__file__).resolve().parents[1]).as_posix().lower()
+    content = script.read_bytes()
+    if script.suffix.lower() not in (".ps1", ".psm1") or relative in legacy:
+        return content.startswith(codecs.BOM_UTF8)
+    return content.isascii()
+
+
 def test_all_scripts_are_utf8_with_bom() -> None:
     """🔴 W1:Windows PowerShell 5.1 把无 BOM 的 UTF-8 脚本按系统 ANSI(中文机=GBK)解析,
     中文注释里的字节会被当成引号 → ParserError,而且报错本身也是乱码。验收 M0-10。"""
+    legacy = _w1_legacy_inventory()
     files = _script_files()
     assert files, "一个脚本都没找到,路径不对"
-    bad = [str(p.relative_to(INSTALLER_ROOT)) for p in files if p.read_bytes()[:3] != b"\xef\xbb\xbf"]
+    bad = [str(p.relative_to(INSTALLER_ROOT)) for p in files if not _w1_bytes_valid(p, legacy)]
     assert not bad, f"以下文件不是 UTF-8 with BOM:{bad}"
 
 
@@ -693,12 +730,9 @@ def test_build_has_selfcheck_mode() -> None:
     assert "if ($SelfCheck) {" in b
 
 
-def test_build_verifies_archive_against_manifest() -> None:
-    """归档后必须复核「manifest 里每个非通配条目都能在归档里按原路径找到」——
-    7z 收到绝对路径时会把文件放进归档根目录,这种错位是**静默**的。"""
-    b = read(INSTALLER_ROOT / "build" / "build.ps1")
-    assert "归档 ↔ manifest 路径复核通过" in b
-    assert "Push-Location $StageDir" in b
+def test_build_verifies_archive_against_manifest(i4_backend) -> None:
+    """I4：真实参数/helper/listing 行为门，禁止退回源码字面串断言。"""
+    assert_archive_contract(run_archive_case(i4_backend))
 
 
 # ── 真编译踩出来的四条,做成守门 ───────────────────────────────────────────

@@ -7,13 +7,13 @@
 确认钥 ``vault://mail/hmac/confirm`` 在 v1 **只生成、只保管、无消费者**——approve 不用它签/验任何串,本模块因此完全不碰它。
 """
 from __future__ import annotations
-
 import json
 import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from .catalog import Catalog
+from .command_validation import stored_command_args
 from .codes import (ACCEPTED, AUDIT_CONFIRM_APPROVED, AUDIT_CONFIRM_ARGS_MISMATCH, AUDIT_CONFIRM_EXPIRED,
                     AUDIT_CONFIRM_REJECTED, CONFIRM_EXPIRED, CONFIRM_REQUIRED, OP_DENIED,
                     REASON_ARGS_TAMPERED, REASON_REJECTED)
@@ -107,11 +107,7 @@ class PendingConfirms:
         """R6-20:``rowcount==0`` 时——若该行仍 ``CONFIRM_REQUIRED`` 而时刻已过,端点**顺手**置 ``CONFIRM_EXPIRED`` 并记审计,不等 reaper。"""
         if self.ms.confirm_expire_one(inbox_id, now_ms=now):
             row = self.ms.inbox_get(inbox_id) or {}
-            self.store.insert_audit(kind="system", transport="http", actor=actor, action=AUDIT_CONFIRM_EXPIRED,
-                                    account_id=row.get("account_id"), result_code=CONFIRM_EXPIRED,
-                                    detail={"inbox_id": inbox_id, "op": row.get("op"),
-                                            "expires_at": row.get("confirm_expires_ms"),
-                                            "expired_by": "endpoint"}, now_ms=now)
+            self._audit_expiry(inbox_id, row, now, actor=actor, transport="http", expired_by="endpoint")
         return ConfirmOutcome(False, 409, CONFIRM_EXPIRED, "confirm_expired", inbox_id)
 
     # ------------------------------------------------------------------ reaper(02 §3.1 规范 SQL;每 60 s)
@@ -120,27 +116,24 @@ class PendingConfirms:
         now = self.clock()
         victims = self.ms.confirm_reaper(now_ms=now)
         for v in victims:
-            self.store.insert_audit(kind="system", transport="system", actor="system:scheduler",
-                                    action=AUDIT_CONFIRM_EXPIRED, account_id=v.get("account_id"),
-                                    result_code=CONFIRM_EXPIRED,
-                                    detail={"inbox_id": v["id"], "op": v.get("op"), "from_addr": v.get("from_addr"),
-                                            "expires_at": v.get("confirm_expires_ms"), "expired_by": "reaper"},
-                                    now_ms=now)
+            self._audit_expiry(v["id"], v, now, actor="system:scheduler", transport="system", expired_by="reaper")
         return len(victims)
+
+    def _audit_expiry(self, inbox_id, row, now, *, actor, transport, expired_by):
+        detail = {"inbox_id": inbox_id, "op": row.get("op")}
+        if expired_by == "reaper":
+            detail["from_addr"] = row.get("from_addr")
+        detail.update(expires_at=row.get("confirm_expires_ms"), expired_by=expired_by)
+        self.store.insert_audit(kind="system", transport=transport, actor=actor, action=AUDIT_CONFIRM_EXPIRED,
+                                account_id=row.get("account_id"), result_code=CONFIRM_EXPIRED, detail=detail, now_ms=now)
 
     # ------------------------------------------------------------------ 重解析(唯一的参数来源)
     def _rebuild(self, row: dict[str, Any]) -> tuple[Optional[PendingCommand], str]:
         """从 ``body_text`` 重走一遍解析 + 类型转型,得到与受理时**同一份** args 及其 digest。"""
-        pc = parse_command_body(row.get("body_text") or "", template=self.cfg.template_in,
-                                subject=row.get("subject") or "")
-        if not pc.ok:
+        rebuilt = stored_command_args(row, self.cfg.template_in, self.catalog, self.ingest, parse_command_body)
+        if rebuilt is None:
             return None, ""
-        cap = self.catalog.get(pc.op)
-        if cap is None:
-            return None, ""
-        args, err = self.ingest._coerce_args(cap, pc)
-        if err is not None:
-            return None, ""
+        pc, cap, args = rebuilt
         digest = args_digest(args)
         route = next((r for r in self.routes.routes if r.id == row.get("route_id")), None) \
             or self.routes.lookup(None, None)

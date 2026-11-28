@@ -27,6 +27,8 @@ export interface QtBridge {
   auth: {
     state(): Promise<'ok' | 'winagent_offline' | 'no_token'>
     refresh(): Promise<boolean>
+    refreshForReplay?(): Promise<number | false>
+    rejectReplay?(revision: number): Promise<'ok' | 'winagent_offline' | 'no_token'>
   }
   config: {
     read(): Promise<Record<string, Record<string, unknown>>>

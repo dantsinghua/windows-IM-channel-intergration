@@ -3,7 +3,8 @@
  * 🔴 `mail` 事件是**告警**不是数据变更(C-15):收到即重拉五块,另每 30s 定时重拉。
  */
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { useLoadState } from './load-state'
+import { ref, type Ref } from 'vue'
 import { mailApi } from '@/api/client'
 import type {
   MailCleanupRow, MailInboxDetail, MailInboxRow, MailOutboxRow, MailStatus, PendingConfirm,
@@ -26,24 +27,20 @@ export const useMailStore = defineStore('mail', () => {
   /** 发件的 C-42 游标 */
   const outboxCursor = ref<string | null>(null)
   const cleanupLog = ref<MailCleanupRow[]>([])
-  const loading = ref(false)
-  const error = ref<string | null>(null)
+  const { loading, error, runLoad } = useLoadState()
   /** 立即清理 60s 防重 */
   const cleanupLockedUntil = ref(0)
 
   let timer: ReturnType<typeof setInterval> | null = null
 
-  async function reloadAll(): Promise<void> {
-    loading.value = true
-    error.value = null
-    try {
-      const [st, pc, ib, ob, cl] = await Promise.all([
-        mailApi.status(),
-        mailApi.pendingConfirms(),
-        mailApi.inbox(inboxFilter.value),
-        mailApi.outbox(outboxFilter.value),
-        mailApi.cleanupLog(),
-      ])
+  function reloadAll(): Promise<void> {
+    return runLoad(() => Promise.all([
+      mailApi.status(),
+      mailApi.pendingConfirms(),
+      mailApi.inbox(inboxFilter.value),
+      mailApi.outbox(outboxFilter.value),
+      mailApi.cleanupLog(),
+    ] as const), ([st, pc, ib, ob, cl]) => {
       status.value = st
       pending.value = pc.items
       // 整页重拉 = 回到第一页,两条翻页线的游标一并重置(C-42)
@@ -52,35 +49,32 @@ export const useMailStore = defineStore('mail', () => {
       outbox.value = ob.items
       outboxCursor.value = ob.nextCursor
       cleanupLog.value = cl.items
-    } catch (e) {
-      error.value = e instanceof Error ? e.message : String(e)
-    } finally {
-      loading.value = false
-    }
+    })
   }
+
+  async function reloadStatus(): Promise<void> { status.value = await mailApi.status() }
 
   async function reloadPending(): Promise<void> {
     pending.value = (await mailApi.pendingConfirms()).items
   }
 
   /** `more=true` = 用游标续下一页并**追加**;否则按当前筛选从头拉并重置游标(C-42) */
-  async function reloadInbox(more = false): Promise<void> {
-    const r = await mailApi.inbox({
-      ...inboxFilter.value,
-      cursor: more ? inboxCursor.value ?? undefined : undefined,
-    })
-    inbox.value = more ? [...inbox.value, ...r.items] : r.items
-    inboxCursor.value = r.nextCursor
+  async function reloadPage<T>(
+    rows: Ref<T[]>, cursor: Ref<string | null>, filter: Record<string, unknown>, more: boolean,
+    load: (query: Record<string, unknown>) => Promise<{ items: T[]; nextCursor: string | null }>,
+  ): Promise<void> {
+    const page = await load({ ...filter, cursor: more ? cursor.value ?? undefined : undefined })
+    rows.value = more ? [...rows.value, ...page.items] : page.items
+    cursor.value = page.nextCursor
+  }
+
+  function reloadInbox(more = false): Promise<void> {
+    return reloadPage(inbox, inboxCursor, inboxFilter.value, more, q => mailApi.inbox(q))
   }
 
   /** 发件同款(#61 的 `limit/cursor` 与 `since/until` 都已铺开) */
-  async function reloadOutbox(more = false): Promise<void> {
-    const r = await mailApi.outbox({
-      ...outboxFilter.value,
-      cursor: more ? outboxCursor.value ?? undefined : undefined,
-    })
-    outbox.value = more ? [...outbox.value, ...r.items] : r.items
-    outboxCursor.value = r.nextCursor
+  function reloadOutbox(more = false): Promise<void> {
+    return reloadPage(outbox, outboxCursor, outboxFilter.value, more, q => mailApi.outbox(q))
   }
 
   function startPolling(): void {
@@ -111,7 +105,7 @@ export const useMailStore = defineStore('mail', () => {
   return {
     status, pending, inbox, inboxFilter, inboxCursor, inboxDetail,
     outbox, outboxFilter, outboxCursor, cleanupLog, loading, error, cleanupLockedUntil,
-    reloadAll, reloadPending, reloadInbox, reloadOutbox,
+    reloadStatus, reloadAll, reloadPending, reloadInbox, reloadOutbox,
     startPolling, stopPolling, bindEvents, cleanupLocked, lockCleanup,
   }
 })

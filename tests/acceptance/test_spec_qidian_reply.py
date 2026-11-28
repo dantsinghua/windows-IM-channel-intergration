@@ -949,28 +949,44 @@ class TestF_Storage:
         assert "reply_json" not in (REPO / "src/qtrade_agent/store/schema_agent.sql").read_text(encoding="utf-8")
         assert "reply_json" not in (REPO / "src/qtrade_agent/store/migrations/0002_native_identity_epoch.sql").read_text(encoding="utf-8")
 
-    def test_F2_migration_on_0001_0002_db_old_rows_null(self, tmp_path, clock):
+    def test_F2_migration_on_0001_0002_db_old_rows_null(self, tmp_path, clock, monkeypatch):
         """02 §3.3:在已有 0001+0002 的库上应用 0003 后老行 reply_json IS NULL;列带 json_valid 约束。
-        构造法:先正常建库并写一条老消息,再把库退回「未应用 0003」(删列 + 删 schema_version 里 0003 那行),重开触发迁移。"""
+        构造法:只提供原字节0002迁移创建合法v2库，写旧列，再用完整迁移目录升级。"""
+        from qtrade_agent.store import store as store_mod
+
+        old_dir = tmp_path / "migrations_v2"
+        old_dir.mkdir()
+        old_migration = Path(store_mod.MIGRATIONS_DIR) / "0002_native_identity_epoch.sql"
+        (old_dir / old_migration.name).write_bytes(old_migration.read_bytes())
         path = str(tmp_path / "old_agent.db")
-        s = Store(path, clock=clock).open()
-        s.ensure_account("qd01", "qidian", state="running", self_uid=SELF_UID)
-        old_id = s.ingest(Message("qd01", "qidian", Session("qd01", PEER_A, "private"), "in", "text", "升级前的老消息", clock(), "qidian_db",
-                                  ext_msg_id="qd:760001", dedup_kind="native", sender_id=PEER_A)).id
-        s.close()
-        con = sqlite3.connect(path)
-        v = [r for r in con.execute("SELECT version, name FROM schema_version") if "0003" in str(r[1])]
-        assert len(v) == 1, "schema_version 里应有且仅有一行 0003"
-        con.execute("ALTER TABLE messages DROP COLUMN reply_json")
-        con.execute("DELETE FROM schema_version WHERE version=?", (v[0][0],))
-        con.commit()
-        assert "reply_json" not in {r[1] for r in con.execute("PRAGMA table_info(messages)")}
-        con.close()
+        with monkeypatch.context() as m:
+            m.setattr(store_mod, "MIGRATIONS_DIR", str(old_dir))
+            s = Store(path, clock=clock).open()
+        try:
+            assert s.schema_version() == 2
+            assert "reply_json" not in {r[1] for r in s.con.execute("PRAGMA table_info(messages)")}
+            before = [tuple(r) for r in s.con.execute("SELECT version,name,checksum FROM schema_version ORDER BY version")]
+            assert [r[0] for r in before] == [1, 2]
+            s.ensure_account("qd01", "qidian", state="running", self_uid=SELF_UID)
+            old = Message("qd01", "qidian", Session("qd01", PEER_A, "private"), "in", "text", "升级前的老消息", clock(), "qidian_db",
+                          ext_msg_id="qd:760001", dedup_kind="native", sender_id=PEER_A)
+            old_id = "msg_old_760001"
+            with s._tx() as c:
+                s._upsert_session(c, old, clock())
+                c.execute("INSERT INTO messages(id,ext_msg_id,account_id,channel,session_id,dir,type,text,ts_ms,received_ms,source) "
+                          "VALUES (?,?,'qd01','qidian',?,'in','text',?,?,?,'qidian_db')",
+                          (old_id, old.ext_msg_id, old.session_id, old.text, clock(), clock()))
+        finally:
+            s.close()
         s2 = Store(path, clock=clock).open()
         try:
+            assert s2.schema_version() == store_mod.code_schema_version()
+            after = [tuple(r) for r in s2.con.execute("SELECT version,name,checksum FROM schema_version ORDER BY version")]
+            assert after[:2] == before
             assert "reply_json" in {r[1] for r in s2.con.execute("PRAGMA table_info(messages)")}
             assert s2.con.execute("SELECT reply_json FROM messages WHERE id=?", (old_id,)).fetchone()[0] is None
-            assert [r for r in s2.con.execute("SELECT name FROM schema_version") if "0003_message_reply" in str(r[0])]
+            assert [r for r in after if r[0] == 3] == [(3, "0003_message_reply", hashlib.sha256(
+                (Path(store_mod.MIGRATIONS_DIR) / "0003_message_reply.sql").read_bytes()).hexdigest())]
             with pytest.raises(sqlite3.IntegrityError):
                 s2.con.execute("UPDATE messages SET reply_json='{bad json' WHERE id=?", (old_id,))
         finally:

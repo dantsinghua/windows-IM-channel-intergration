@@ -22,6 +22,11 @@ activities:
   login: "(?i)login"                  # [实测] 冷启动脚本 check-login 即以此判「停在登录页」
   search: "(?i)SearchActivity"        # [实测] 实为 GroupSearchActivity
   card: "(?i)Card"                    # [实测] 好友名片页
+  private_chat: "^com[.]tencent[.]mobileqq[.]activity[.](ChatActivity|SplashActivity)$"
+  private_search: "^com[.]tencent[.]mobileqq[.]search[.]activity[.]GroupSearchActivity$"
+  private_settings: "^com[.]tencent[.]mobileqq[.]activity[.]ChatSettingActivity$"
+  private_card: "^com[.]tencent[.]qidian[.]card[.]QdCqqStandardCardActivity$"
+  private_web_card: "^com[.]tencent[.]mobileqq[.]activity[.]QidianCustomProfileCardActivity$"
   chat: "(?i)ChatActivity|SplashActivity"   # [推测] 聊天页 Activity 名未实测;留 SplashActivity 是因为企点把会话页也挂在它下面
   organization: "^com[.]tencent[.]qidian[.]org[.]activity[.]OrganizationActivity$"  # [实测 2026-10-20]
   organization_search: "^com[.]tencent[.]mobileqq[.]search[.]activity[.]ContactSearchComponentActivity$"  # [实测 2026-10-20]
@@ -51,6 +56,14 @@ nodes:
   card_identity:       {id: "com.tencent.qidian:id/account_uin"}                    # [推测] 名片页上的 uin/账号,发送前对象校验靠它
   card_send_msg:       {text_any: ["发消息", "发送消息"]}                          # [推测]
   chat_back:           {id: "com.tencent.qidian:id/ivTitleBtnLeft"}                # [实测 2026-10-22] 聊天工具栏返回消息页，不被键盘吞掉
+  # 6.9.7 原包：设置页以本次会话 curFriendUin 打开资料，专属 QQ 号控件独立于昵称。
+  private_settings_button: {id: "com.tencent.qidian:id/ivTitleBtnRightImage", desc_any: ["聊天设置"]}
+  private_search_input: {id: "com.tencent.qidian:id/et_search_keyword"}
+  private_profile_button: {id: "com.tencent.qidian:id/friendInfoCard", id_any: ["com.tencent.qidian:id/strangerProfilemessage"]}
+  private_card_uin: {id: "com.tencent.qidian:id/cqq_qq_num"}
+  # 11-26 现场：原生来源栏和 WebView 中头像旁的身份栏共同限定企业资料页。
+  private_web_frame: {id: "com.tencent.qidian:id/webview"}
+  private_web_origin: {id: "com.tencent.qidian:id/browser_url", text_any: ["网页由 www.qtrade.com.cn 提供"]}
   chat_message_list:   {id: "com.tencent.qidian:id/listView1"}                     # [实测 2026-10-22] 空输入时发送按钮隐藏
   chat_input_bar:      {id: "com.tencent.qidian:id/qdui_aio_inputbar"}
   chat_title:          {id: "com.tencent.qidian:id/title"}                          # [推测] 聊天页标题(= 闸门1/2 的判据)
@@ -70,6 +83,7 @@ timeouts:
   ui_settle_s: 0.5
   launch_s: 3.0
   search_s: 10.0       # 搜索结果出现的总预算，命中即继续
+  private_profile_load_s: 14.0
   dump_retries: 3
 
 # 输入后回读输入框、与待发文本逐字比对(参考实现 session.py 的做法);回读不上 ⇒ 不发。

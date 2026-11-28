@@ -14,7 +14,6 @@
 缺省补 ``DEFAULT_WEIGHT``,这样 05 §2.5.1「按已用次数最少随机」与 #24 的出参形状都成立。
 """
 from __future__ import annotations
-
 import json
 import logging
 import os

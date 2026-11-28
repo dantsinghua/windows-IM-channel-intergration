@@ -4,9 +4,8 @@
 通讯录、原图、接收范围、序号对账。缩略图和表情包两边都不形成调用。
 """
 from __future__ import annotations
-
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Any
 
 OPS = frozenset({
@@ -40,11 +39,7 @@ class ServiceCall:
 
     def effect(self) -> tuple[Any, ...]:
         """两种通道比的就是这个元组。相同则最终效果相同。"""
-        return (
-            self.op, self.channel, self.account_uid, self.kind, self.native_id,
-            self.targets, self.text, self.seq, self.seq_total, self.ext_msg_id,
-            self.image_kind, self.scope,
-        )
+        return tuple(getattr(self, field.name) for field in fields(ServiceCall))
 
 
 def _seq_pair(seq: Any, seq_total: Any) -> tuple[int | None, int | None]:
@@ -59,10 +54,7 @@ def _as_int(value: Any) -> int | None:
     if value in (None, ""):
         return None
     digits = re.sub(r"\D", "", str(value))
-    if not digits:
-        return None
-    number = int(digits)
-    return number or None
+    return int(digits or "0") or None
 
 
 def _targets(value: Any, native_id: str, op: str) -> tuple[str, ...]:
@@ -70,25 +62,15 @@ def _targets(value: Any, native_id: str, op: str) -> tuple[str, ...]:
         if not isinstance(value, (list, tuple)) or not value:
             raise ValueError("群发必须给出 targets")
         return tuple(str(item) for item in value if str(item) not in ("", "None"))
-    if native_id:
-        return (native_id,)
-    return ()
+    return (native_id,) if native_id else ()
 
 
 def _call(
     *,
-    op: str,
-    channel: str,
-    account_uid: str,
-    kind: str = "",
-    native_id: str = "",
-    targets: Any = None,
-    text: str = "",
-    seq: Any = None,
-    seq_total: Any = None,
-    ext_msg_id: str = "",
-    image_kind: str = "",
-    scope: Any = None,
+    op: str, channel: str, account_uid: str,
+    kind: str = "", native_id: str = "", targets: Any = None,
+    text: str = "", seq: Any = None, seq_total: Any = None,
+    ext_msg_id: str = "", image_kind: str = "", scope: Any = None,
 ) -> ServiceCall:
     if op == "send_text":
         op = "send_one"
@@ -118,52 +100,41 @@ def _call(
     )
 
 
-def from_oss(data: dict[str, Any]) -> ServiceCall | None:
-    """公网上报明文。``send_text`` 与单发相同。缩略图和表情包不形成调用。"""
+def _wire_call(data: dict[str, Any], *, mail: bool) -> ServiceCall | None:
     if not isinstance(data, dict):
-        raise ValueError("公网上报必须是映射")
-    image_kind = str(data.get("image_kind") or "")
+        raise ValueError("邮件字段必须是映射" if mail else "公网上报必须是映射")
+    image_kind = str((data.get("图片类型") if mail else "") or data.get("image_kind") or "")
     if image_kind in _SKIP_IMAGE:
         return None
-    session = data.get("session") if isinstance(data.get("session"), dict) else {}
-    return _call(
-        op=str(data.get("op") or "recv_message"),
-        channel=str(data.get("channel") or ""),
-        account_uid=str(data.get("account_uid") or ""),
-        kind=str(session.get("kind") or data.get("kind") or ""),
-        native_id=str(session.get("native_id") or data.get("native_id") or ""),
-        targets=data.get("targets"),
-        text=str(data.get("text") or ""),
-        seq=data.get("seq"),
-        seq_total=data.get("seq_total"),
-        ext_msg_id=str(data.get("ext_msg_id") or ""),
-        image_kind=image_kind,
-        scope=data.get("scope"),
-    )
+    if mail:
+        seq_text = data.get("消息序号") or data.get("seq")
+    else:
+        session = data.get("session") if isinstance(data.get("session"), dict) else {}
+    op = str(data.get("op") or "recv_message")
+    channel = str(data.get("channel") or ("wechat" if mail else ""))
+    if mail:
+        account = str(data.get("account_uid") or data.get("账号") or "")
+        kind = "group" if data.get("群聊") or data.get("kind") == "group" else str(data.get("kind") or "group")
+        native = str(data.get("native_id") or data.get("群聊") or "")
+    else:
+        account = str(data.get("account_uid") or "")
+        kind = str(session.get("kind") or data.get("kind") or "")
+        native = str(session.get("native_id") or data.get("native_id") or "")
+    return _call(op=op, channel=channel, account_uid=account, kind=kind, native_id=native,
+                 targets=data.get("targets"), text=str((data.get("文本消息内容") if mail else "") or data.get("text") or ""),
+                 seq=seq_text if mail else data.get("seq"), seq_total=data.get("seq_total"),
+                 ext_msg_id=str((data.get("消息ID") if mail else "") or data.get("ext_msg_id") or ""),
+                 image_kind=image_kind, scope=data.get("scope"))
+
+
+def from_oss(data: dict[str, Any]) -> ServiceCall | None:
+    """公网上报明文。``send_text`` 与单发相同。缩略图和表情包不形成调用。"""
+    return _wire_call(data, mail=False)
 
 
 def from_mail(fields: dict[str, Any]) -> ServiceCall | None:
     """邮件中转字段。消息序号 ``2/5`` 与公网上报的 seq、seq_total 同一含义。"""
-    if not isinstance(fields, dict):
-        raise ValueError("邮件字段必须是映射")
-    image_kind = str(fields.get("图片类型") or fields.get("image_kind") or "")
-    if image_kind in _SKIP_IMAGE:
-        return None
-    seq_text = fields.get("消息序号") or fields.get("seq")
-    return _call(
-        op=str(fields.get("op") or "recv_message"),
-        channel=str(fields.get("channel") or "wechat"),
-        account_uid=str(fields.get("account_uid") or fields.get("账号") or ""),
-        kind="group" if (fields.get("群聊") or fields.get("kind") == "group") else str(fields.get("kind") or "group"),
-        native_id=str(fields.get("native_id") or fields.get("群聊") or ""),
-        targets=fields.get("targets"),
-        text=str(fields.get("文本消息内容") or fields.get("text") or ""),
-        seq=seq_text,
-        seq_total=fields.get("seq_total"),
-        ext_msg_id=str(fields.get("消息ID") or fields.get("ext_msg_id") or ""),
-        image_kind=image_kind,
-        scope=fields.get("scope"),
-    )
+    return _wire_call(fields, mail=True)
 
 
 def equivalent(left: ServiceCall | None, right: ServiceCall | None) -> bool:

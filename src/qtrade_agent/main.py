@@ -4,7 +4,6 @@ uvicorn 单 worker、``ws="websockets"``(02 §2.2:不许 auto)。
 ``--init-db`` = 首启建库分支(03 §2.7.3 ②(d)):只建库 + 迁移到最新 + 写 ``schema_version`` 就退出。
 """
 from __future__ import annotations
-
 import argparse
 import logging
 import os
@@ -97,6 +96,14 @@ def load_config(path: str | None) -> AgentConfig:
         return AgentConfig.from_toml_dict(tomllib.load(f))
 
 
+async def _stop_until_complete(agent) -> None:
+    """Keep supervising the owned stop across per-call wait budgets."""
+    while True:
+        report = await agent.stop()
+        if report is None or report["phase"] == "STOPPED":
+            return
+
+
 def build(cfg: AgentConfig, db_path: str | None = None, config_path: str | None = None):
     from .app import AgentApp
     agent = AgentApp(cfg, db_path=db_path, config_path=config_path).open()
@@ -108,7 +115,7 @@ def build(cfg: AgentConfig, db_path: str | None = None, config_path: str | None 
         try:
             yield
         finally:
-            await agent.stop()
+            await _stop_until_complete(agent)
 
     api.router.lifespan_context = lifespan
     return agent, api
@@ -255,10 +262,8 @@ def main(argv: list[str] | None = None) -> int:
             控制台点了「停止 Agent」以后 uvicorn 还在服务、`/system/health` 照回 200,与 #83 的语义对不上。
             这里在生产入口把两步接起来:先 `stop()` 收干净,再让 uvicorn 退出监听循环(测试仍注入假钩子,不退进程)。
             """
-            try:
-                await agent.stop()
-            finally:
-                server.should_exit = True
+            await _stop_until_complete(agent)
+            server.should_exit = True
 
         agent.shutdown_hook = _graceful_shutdown
         server.run()

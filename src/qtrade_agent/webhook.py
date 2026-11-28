@@ -21,7 +21,6 @@ HTTP 走注入的 :class:`HttpClient` 协议:开发容器里一律注入 :class:
 真实现 :class:`UrllibHttp` 用标准库 ``urllib`` 在 ``asyncio.to_thread`` 里跑(00 §11.20 ⑦:阻塞 I/O 进线程池)。
 """
 from __future__ import annotations
-
 import asyncio
 import json
 import logging
@@ -29,12 +28,13 @@ import secrets
 import time
 import urllib.error
 import urllib.request
-from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Iterator, Optional, Protocol, Union
+from typing import Any, Awaitable, Callable, Optional, Protocol, Union
 
 from .events import iso8601
-from .hmac_inbound import canonical_string, signature_header, split_url
+# 薄封装:复用 ``Store`` 自己的事务与写锁(文件所有权约束:不往 ``store/`` 里加方法)。
+from .store.transactions import store_transaction as _tx  # noqa: SLF001 - 见 docstring
+from .hmac_inbound import canonical_string, signature_header, signing_secret_bytes, split_url
 
 log = logging.getLogger("qtrade.webhook")
 
@@ -54,7 +54,6 @@ class WebhookConfig:
     webhook_max_attempts: int = DEFAULT_MAX_ATTEMPTS
     webhook_backoff_ms: tuple[int, ...] = DEFAULT_BACKOFF_MS
     poll_interval_ms: int = 500                # §2.2.7「每 500ms」(字面量,非配置项)
-
 
 # ---------------------------------------------------------------- HTTP 客户端协议 + 两个实现
 @dataclass
@@ -119,15 +118,7 @@ class UrllibHttp:
 
 SecretProvider = Callable[[dict[str, Any]], Union[None, str, bytes, Awaitable[Optional[Union[str, bytes]]]]]
 
-
 # ---------------------------------------------------------------- 投递器
-@contextmanager
-def _tx(store) -> Iterator[Any]:
-    """薄封装:复用 ``Store`` 自己的事务与写锁(文件所有权约束:不往 ``store/`` 里加方法)。"""
-    with store._tx() as c:                     # noqa: SLF001 - 见 docstring
-        yield c
-
-
 class WebhookDispatcher:
     """``events_outbox`` → webhook 的投递器(02 §2.2.7)。
 
@@ -167,13 +158,18 @@ class WebhookDispatcher:
             items = json.loads(raw or '["*"]')
         except ValueError:
             items = ["*"]
-        if not isinstance(items, list) or "*" in items:
-            return True
-        if value is None:
-            return False
-        return value in items
+        return not isinstance(items, list) or "*" in items or (value is not None and value in items)
 
     # ------------------------------------------------------------ 扇出
+    @staticmethod
+    def fanout_in_tx(c, *, event_id, payload, targets, trace_id, now_ms):
+        for target in targets:
+            if (WebhookDispatcher._subscribed(target['events_json'], 'message')
+                    and WebhookDispatcher._subscribed(target['accounts_json'], payload['account_id'])):
+                c.execute("INSERT INTO events_outbox(event_id,target,event,ts_ms,trace_id,account_id,channel,payload_json) "
+                          "VALUES (?,?,'message',?,?,?,?,?)", (event_id, TARGET_PREFIX + target['id'], now_ms,
+                          trace_id, payload['account_id'], payload['channel'], json.dumps(payload, ensure_ascii=False)))
+
     def fanout(self, *, event_id: str, event: str, payload: dict[str, Any], account_id: Optional[str] = None,
                channel: Optional[str] = None, trace_id: Optional[str] = None, now_ms: Optional[int] = None,
                ignore_filters: bool = False) -> list[str]:
@@ -205,12 +201,7 @@ class WebhookDispatcher:
         return [dict(r) for r in rows]
 
     async def _secret(self, w: dict[str, Any]) -> Optional[bytes]:
-        val = self._secret_provider(w)
-        if asyncio.isfuture(val) or asyncio.iscoroutine(val):
-            val = await val                    # type: ignore[misc]
-        if val is None:
-            return None
-        return val.encode("utf-8") if isinstance(val, str) else bytes(val)
+        return await signing_secret_bytes(self._secret_provider(w), asyncio)  # type: ignore[misc]
 
     def body_for(self, row: dict[str, Any]) -> bytes:
         """投递体 = 与 WS 帧同形(§3.4.7):``{event, seq, ts, trace_id, account_id, channel, payload}``。"""
@@ -252,8 +243,7 @@ class WebhookDispatcher:
     def _mark_failed(self, row: dict[str, Any], w: dict[str, Any], err: str, now: int) -> bool:
         """失败一次:计数 + 退避;到 ``max_attempts`` 进 ``dead``。返回 True = 本次进了死信。"""
         attempts = int(row["attempts"]) + 1
-        max_attempts = self._max_attempts(w)
-        is_dead = attempts >= max_attempts
+        is_dead = attempts >= self._max_attempts(w)
         with _tx(self._store) as c:
             if is_dead:
                 c.execute("UPDATE events_outbox SET status='dead', attempts=?, last_error=? WHERE seq=?",

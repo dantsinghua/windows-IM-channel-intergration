@@ -49,6 +49,31 @@ export function normInContain(
   }
 }
 
+/* ───────────── 静态预览第三档:#35 REST 注入兜底 ───────────── */
+
+/** 位移不超过画面的 2% 视为原地 */
+export const TAP_SLOP = 0.02
+/** 原地按住超过这个时长按长按处理(REST 只有 tap/swipe,长按 = 原地 swipe) */
+export const LONG_PRESS_MS = 500
+
+/**
+ * 02 #35 `POST /accounts/{id}/stream/input` 只认 `tap|swipe|key|text`,没有 down/move/up,
+ * 所以静态预览这一档只能在松手时把整段手势换算成一条 REST 请求(WS 流那一档不走这里)。
+ */
+export function restGesture(a: Pt, b: Pt, durationMs: number): Record<string, unknown> {
+  const moved = Math.hypot(b.x - a.x, b.y - a.y) > TAP_SLOP
+  if (!moved && durationMs < LONG_PRESS_MS) return { type: 'tap', x: a.x, y: a.y }
+  const end = moved ? b : a
+  return {
+    type: 'swipe',
+    x: a.x,
+    y: a.y,
+    x2: end.x,
+    y2: end.y,
+    duration_ms: Math.min(5000, Math.max(50, Math.round(durationMs))),
+  }
+}
+
 /* ───────────── 指针 → #34 控制帧(C-08;02 #34 `touch{action,x,y,pointer}` / `scroll{x,y,dx,dy}`) ───────────── */
 
 /** move / scroll 合并后的最短发送间隔(≤ 60 Hz) */
@@ -64,7 +89,8 @@ export type TouchFrame = { type: 'touch'; action: 'down' | 'move' | 'up'; x: num
 export type ScrollFrame = { type: 'scroll'; x: number; y: number; dx: number; dy: number }
 
 interface Pt { x: number; y: number }
-interface Active { last: Pt; pending: Pt | null; lastSentAt: number; timer: ReturnType<typeof setTimeout> | null }
+interface Throttle { lastSentAt: number; timer: ReturnType<typeof setTimeout> | null }
+interface Active extends Throttle { last: Pt; pending: Pt | null }
 
 /**
  * 画布指针事件 → 控制帧,原样透传给 redroid,**前端不合成 tap / longpress**:
@@ -77,9 +103,8 @@ interface Active { last: Pt; pending: Pt | null; lastSentAt: number; timer: Retu
 export class PointerRelay {
   private media: { w: number; h: number } | null = null
   private readonly active = new Map<number, Active>()
-  private wheelAcc: { x: number; y: number; dx: number; dy: number } | null = null
-  private wheelSentAt = -Infinity
-  private wheelTimer: ReturnType<typeof setTimeout> | null = null
+  private wheelAcc: Omit<ScrollFrame, 'type'> | null = null
+  private wheelThrottle: Throttle = { lastSentAt: -Infinity, timer: null }
 
   constructor(
     private readonly send: (f: TouchFrame | ScrollFrame) => void,
@@ -109,7 +134,7 @@ export class PointerRelay {
     const p = this.norm(s, box)
     if (!p) return false
     // 同一根指针没收到 up 又按下(丢了事件):先把上一次收尾,别让设备侧一直按着
-    if (this.active.has(s.pointerId)) this.finish(s.pointerId, null)
+    this.finish(s.pointerId, null)
     this.active.set(s.pointerId, { last: p, pending: null, lastSentAt: this.now(), timer: null })
     this.send({ type: 'touch', action: 'down', x: p.x, y: p.y, pointer: s.pointerId })
     return true
@@ -123,12 +148,16 @@ export class PointerRelay {
     const ref = st.pending ?? st.last
     if (ref.x === p.x && ref.y === p.y) return
     st.pending = p
-    const wait = st.lastSentAt + MOVE_MIN_INTERVAL_MS - this.now()
-    if (wait <= 0) this.flushMove(s.pointerId)
-    else if (!st.timer) {
-      st.timer = setTimeout(() => {
-        st.timer = null
-        this.flushMove(s.pointerId)
+    this.scheduleFlush(st, () => this.flushMove(s.pointerId))
+  }
+
+  private scheduleFlush(state: Throttle, flush: () => void): void {
+    const wait = state.lastSentAt + MOVE_MIN_INTERVAL_MS - this.now()
+    if (wait <= 0) flush()
+    else if (!state.timer) {
+      state.timer = setTimeout(() => {
+        state.timer = null
+        flush()
       }, wait)
     }
   }
@@ -140,15 +169,14 @@ export class PointerRelay {
 
   /** `pointercancel` / `lostpointercapture`:用最后一个已知点收尾 */
   cancel(pointerId: number): void {
-    if (!this.active.has(pointerId)) return
     this.finish(pointerId, null)
   }
 
   /** 切账号 / 断流前:把所有按着的指针都抬起来 */
   releaseAll(): void {
     for (const id of [...this.active.keys()]) this.finish(id, null)
-    if (this.wheelTimer) clearTimeout(this.wheelTimer)
-    this.wheelTimer = null
+    if (this.wheelThrottle.timer) clearTimeout(this.wheelThrottle.timer)
+    this.wheelThrottle.timer = null
     this.wheelAcc = null
   }
 
@@ -183,46 +211,14 @@ export class PointerRelay {
     acc.dx += dx
     acc.dy += dy
     this.wheelAcc = acc
-    const wait = this.wheelSentAt + MOVE_MIN_INTERVAL_MS - this.now()
-    if (wait <= 0) this.flushWheel()
-    else if (!this.wheelTimer) {
-      this.wheelTimer = setTimeout(() => {
-        this.wheelTimer = null
-        this.flushWheel()
-      }, wait)
-    }
+    this.scheduleFlush(this.wheelThrottle, () => this.flushWheel())
   }
 
   private flushWheel(): void {
     const a = this.wheelAcc
     this.wheelAcc = null
     if (!a || (a.dx === 0 && a.dy === 0)) return
-    this.wheelSentAt = this.now()
+    this.wheelThrottle.lastSentAt = this.now()
     this.send({ type: 'scroll', x: a.x, y: a.y, dx: a.dx, dy: a.dy })
-  }
-}
-
-/* ───────────── 静态预览第三档:#35 REST 注入兜底 ───────────── */
-
-/** 位移不超过画面的 2% 视为原地 */
-export const TAP_SLOP = 0.02
-/** 原地按住超过这个时长按长按处理(REST 只有 tap/swipe,长按 = 原地 swipe) */
-export const LONG_PRESS_MS = 500
-
-/**
- * 02 #35 `POST /accounts/{id}/stream/input` 只认 `tap|swipe|key|text`,没有 down/move/up,
- * 所以静态预览这一档只能在松手时把整段手势换算成一条 REST 请求(WS 流那一档不走这里)。
- */
-export function restGesture(a: Pt, b: Pt, durationMs: number): Record<string, unknown> {
-  const moved = Math.hypot(b.x - a.x, b.y - a.y) > TAP_SLOP
-  if (!moved && durationMs < LONG_PRESS_MS) return { type: 'tap', x: a.x, y: a.y }
-  const end = moved ? b : a
-  return {
-    type: 'swipe',
-    x: a.x,
-    y: a.y,
-    x2: end.x,
-    y2: end.y,
-    duration_ms: Math.min(5000, Math.max(50, Math.round(durationMs))),
   }
 }

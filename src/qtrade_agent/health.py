@@ -7,7 +7,6 @@
 - ``summary()``:``/system/health`` 免鉴权来源的布尔级摘要(02 #72)。
 """
 from __future__ import annotations
-
 import time
 from typing import Callable, Optional
 

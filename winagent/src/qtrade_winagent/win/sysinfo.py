@@ -9,12 +9,12 @@
 - S15 三处注册表任一存在即待重启。
 """
 from __future__ import annotations
-
 import time
 from typing import Any, Optional
 
 from ..backends import ProcInfo
 from . import require_windows, run_text
+from .session_facts import _user_sid, current_desktop_locked, machine_policy_int
 
 REBOOT_KEYS = (
     (r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending", None),
@@ -91,37 +91,7 @@ class WinSys:
     def current_session_locked(self) -> Optional[bool]:
         """Inspect this user's desktop, never the physical console or another RDP session."""
         require_windows("Current session desktop")
-        import ctypes
-        import os
-        from ctypes import wintypes
-
-        try:
-            import win32ts
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            session = wintypes.DWORD()
-            if not kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session)) or not session.value:
-                return None
-            state = win32ts.WTSQuerySessionInformation(None, session.value, win32ts.WTSConnectState)
-            if state != win32ts.WTSActive:
-                return None
-            user32 = ctypes.WinDLL("user32", use_last_error=True)
-            user32.OpenInputDesktop.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-            user32.OpenInputDesktop.restype = wintypes.HANDLE
-            user32.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
-                                                        wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
-            user32.CloseDesktop.argtypes = [wintypes.HANDLE]
-            desktop = user32.OpenInputDesktop(0, False, 0x0001)
-            if not desktop:
-                return None
-            try:
-                name, needed = ctypes.create_unicode_buffer(256), wintypes.DWORD()
-                if not user32.GetUserObjectInformationW(desktop, 2, name, ctypes.sizeof(name), ctypes.byref(needed)):
-                    return None
-                return name.value.casefold() != "default"
-            finally:
-                user32.CloseDesktop(desktop)
-        except Exception:
-            return None
+        return current_desktop_locked()
 
     def active_session(self) -> Optional[dict[str, Any]]:
         require_windows("WTS 会话枚举")
@@ -138,9 +108,8 @@ class WinSys:
         for path, name in REBOOT_KEYS:
             try:
                 with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as k:
-                    if name is None:
-                        return True
-                    winreg.QueryValueEx(k, name)
+                    if name is not None:
+                        winreg.QueryValueEx(k, name)
                     return True
             except OSError:
                 continue
@@ -197,19 +166,5 @@ class WinSys:
         """组策略锁屏(04 §2.5.1 最后一行):``InactivityTimeoutSecs``;**只检测告知,不绕过**。"""
         require_windows("注册表读取")
         import winreg
-        try:
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System") as k:
-                return int(winreg.QueryValueEx(k, "InactivityTimeoutSecs")[0])
-        except OSError:
-            return None
-
-
-def _user_sid(user: Optional[str]) -> Optional[str]:
-    if not user:
-        return None
-    try:
-        import win32security
-        return win32security.ConvertSidToStringSid(win32security.LookupAccountName(None, user)[0])
-    except Exception:
-        return None
+        return machine_policy_int(winreg, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
+                                  "InactivityTimeoutSecs")

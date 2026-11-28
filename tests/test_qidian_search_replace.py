@@ -6,6 +6,7 @@ import base64
 import pytest
 
 from qtrade_agent.adapters.qidian.ui import QidianUi
+from tests.test_qidian_private_direct_identity import native_profile_pages, native_search_fixture
 from tests.test_qidian_ui import PKG, UiFakeAdb, acct, node, tree
 
 
@@ -19,7 +20,11 @@ class SearchAdb(UiFakeAdb):
         self.opened_chats = []
         self.fg = f"{PKG}/com.tencent.mobileqq.activity.SearchActivity"
 
+    @native_profile_pages
     async def shell(self, serial, cmd):
+        native = native_search_fixture(self, cmd)
+        if native is not None:
+            return native
         self.cmds.append(cmd)
         if cmd.startswith("dumpsys window"):
             return f"mCurrentFocus=Window{{abc u0 {self.fg}}}"

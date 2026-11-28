@@ -6,7 +6,6 @@
 - 写前备份到 ``[wechat] hosts_backup_dir``,保留 ``hosts_backup_keep`` 份。
 """
 from __future__ import annotations
-
 import os
 import shutil
 import time

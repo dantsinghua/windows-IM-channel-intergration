@@ -8,14 +8,12 @@
   满了丢**最旧**的(和 Agent 侧 ``EVENTS_QUEUE_OVERFLOW`` 同口径)。
 """
 from __future__ import annotations
-
 import time
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from .config import AlertConfig
-
 # ---- 02 §3.7 登记:WinAgent(或两侧)产生的码 → 默认 severity
 H01_AGENT_API_DOWN = "H01_AGENT_API_DOWN"
 H09_CHATLOG_DOWN = "H09_CHATLOG_DOWN"
@@ -147,25 +145,22 @@ class AlertBuffer:
             self.active[key] = a
             if self._storm_guard(now, code):
                 return False
-            self._emit(code, self._payload(a, "firing"), now)
-            return True
-        a.count += 1
-        a.last_seen_ms = now
-        if evidence:
-            a.evidence = dict(evidence)
-        if hint_actions is not None:
-            a.hint_actions = list(hint_actions)
-        if a.severity != sev:                                              # 级别翻转 = 状态变化,再发一次
-            a.severity = sev
+        else:
+            a.count += 1
+            a.last_seen_ms = now
+            if evidence:
+                a.evidence = dict(evidence)
+            if hint_actions is not None:
+                a.hint_actions = list(hint_actions)
+            if a.severity != sev:                                      # 级别翻转 = 状态变化,再发一次
+                a.severity = sev
+            else:
+                repeat = self._cfg.crit_repeat_min * MINUTE_MS if sev == "crit" else self._cfg.warn_repeat_h * HOUR_MS
+                if not (sev != "info" and now - a.last_emitted_ms >= repeat):  # 未恢复重复提醒(04 §2.4.2)
+                    return False
             a.last_emitted_ms = now
-            self._emit(code, self._payload(a, "firing"), now)
-            return True
-        repeat = self._cfg.crit_repeat_min * MINUTE_MS if sev == "crit" else self._cfg.warn_repeat_h * HOUR_MS
-        if sev != "info" and now - a.last_emitted_ms >= repeat:            # 未恢复重复提醒(04 §2.4.2)
-            a.last_emitted_ms = now
-            self._emit(code, self._payload(a, "firing"), now)
-            return True
-        return False
+        self._emit(code, self._payload(a, "firing"), now)
+        return True
 
     def resolve(self, code: str, *, subject: str) -> bool:
         a = self.active.pop((code, subject), None)

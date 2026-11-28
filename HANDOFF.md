@@ -1,5 +1,98 @@
 # 交接入口 / HANDOFF
 
+## 2026-11-28 控制台目录包与现场验收进度
+
+安琳，Windows x64 控制台目录包已生成，归档内 37 个编译文件与本次冻结一致。Windows Edge 使用本地合成后端运行包内首页、邮件和设置，3/3 通过。正式整包构建要求同一卷 92 GiB 可用空间，07:51 的 C、D 盘均未达到。专用中文 Windows 10 验收机也待确认。现场三个只读入口可达，现役服务仍使用原部署。目录包的 Windows 路径和后续验收条件见[本轮交付报告](outputs/core-simplification-review-20261127/field-readiness-20261128/REPORT.md)。
+
+## 2026-11-28 控制台三处回归与安装器旧失败修复
+
+安琳，主树已写回 24 份生产源码、7 份验收文件及 1 份默认 SFX 存根。Windows 逐件核对 510 份核心文件与这 32 项变更，差异为零。生产源码为 88,438 个物理行、74,003 个有效行，相对最初净减 1,117 和 1,348 行。本轮连验收文件一起计算，净减 2 个物理行、14 个有效行。门禁、启动导航和跨栏分页均已用修前可复现的时序通过复验。采集端 4,718/4,718，原生 Windows WinAgent 1,697/1,697，前端单测 742/742、浏览器 44/44。Windows 安装器 pytest 24 个旧失败及 Pester 27 个旧失败全部逐项转过，平台原条件跳过见报告。中文 Windows 10 全新安装、正式整包运行及真实账号验收仍待现场完成。[本轮报告](outputs/core-simplification-review-20261127/zero-failure-20261128/REPORT.md) · [逐项验证](outputs/core-simplification-review-20261127/zero-failure-20261128/VERIFICATION.json)
+
+## 2026-11-28 核心源码精简与三版行为对照
+
+安琳，主树写回 219 项变更，Windows 逐件核对 510 个核心文件，共 88,538 个物理行、74,101 个有效行。比最初版本分别净减 1,017 和 1,250 行。比 11 月 27 日交付少 610 个物理行，其中 422 个空白行、188 个有效行。采集端 4,718/4,718 与上一版逐项相同，原生 Windows WinAgent 1,697/1,697，控制台单测 740/740，浏览器首轮 43/44、独立复跑 44/44。三版 56 个观测字段一致，九种前后端搭配通过 45/45，九种数据库跨版搭配通过 81/81。三版都能复现令牌刷新成功、重放仍为 401 时未显示门禁的问题。安装器保留旧失败，中文 Windows 10 全新安装与现场账号仍待验。[本轮报告](outputs/core-simplification-review-20261127/physical-release-20261128/REPORT.md) · [逐项验证摘要](outputs/core-simplification-review-20261127/physical-release-20261128/VERIFICATION.json)
+
+## 2026-11-27 全项目重复代码复审
+
+安琳，主树已写回并回读确认 510 个文件、74,289 个有效行和 89,148 个物理行，相对初始增加 125 个文件、减少 1,062 个有效行和 407 个物理行。五个业务域有效行均下降，原始 385 条路径仍在。采集端首轮 4,717/4,718，同配置完整复跑 4,718/4,718。控制台四次常规完整浏览器回归均为 43/44，安装器保留原有失败。完整安装包和中文 Windows 10 真装待验。当前交付与验收状态统一见[全项目精简交付](outputs/core-simplification-review-20261127/FINAL.md)。下方 612 文件为历史中间点。
+
+## 2026-11-27 采集代码精简第二阶段（主工作树）
+
+安琳，已验中间点为 612 个核心文件、75,277 个有效行、90,240 个物理行，源清单逐件回读吻合。相对初始，减少 74 个有效行，增加 227 个文件、685 个物理行。下一轮按全项目复审本轮引入的小文件，优先合并同责模块，继续降低有效行并争取降低物理行。阶段采集主套件 4,718/4,718，积压与恢复分别为 48/48、31/31。控制台旧、新发布构建均未暴露 12 个私有项；安装器原有 Python 和 Pester 用例逐例结果与基线一致。该阶段联合回归仍在运行，最终交付待新一轮复量。上游五文件实施待批，中文 Win10 真机、正式整包与现场账号验收待做。[阶段指纹、分域结果及 17 项明细](outputs/core-simplification-review-20261127/REMAINDER.md)
+
+## 2026-11-27 采集代码精简第一批（主工作树）
+
+安琳，已将消息入库查询复用、公共逻辑合并和两端 API 拆分写入主工作树，共涉及 65 个生产源码路径。核心有效行从 75,351 减至 75,332，超过 150 行的文件从 145 减至 140。采集 API 从 4,480 行减至 4,475 行，现有 48 个文件，最长 149 行。WinAgent HTTP 路由从 797 行减至 796 行。源码入口和逐文件 SHA-256 见[实施记录](outputs/core-simplification-review-20261127/IMPLEMENTATION.md)、[公共逻辑清单](outputs/core-simplification-review-20261127/logic-manifest.json)、[采集 API 清单](outputs/core-simplification-review-20261127/api-manifest.json)、[WinAgent 清单](outputs/core-simplification-review-20261127/win-manifest.json)及[全项目计数](outputs/core-simplification-review-20261127/scope-after-first-batch.json)。
+
+有投递计划时，每条新增消息执行的 SELECT 从 27 次减至 22 次，无计划时仍为 18 次。WinAgent 在原生 Windows 通过 1,697 项，在 WSL 通过 1,693 项、跳过 4 项。控制台复验通过 740 项单测和 44 项浏览器用例。最终 Agent 主门 4,718 项中 4,717 项通过，唯一失败为企点原指令用例 `b82c3b226c96`。同一用例在两次原始基线主门中均失败。修订 JSON 异常处理前的候选曾通过 4,718 项。各轮失败记录均已保留。最终定向回归 403/403，积压与恢复两组独立回归分别为 48/48 和 31/31。验证覆盖主工作树源码与本地构建的 wheel，现场服务继续使用原部署。[验证记录](outputs/core-simplification-review-20261127/verification.json)
+
+当前三项验收后，先按安琳指定的顺序评审 `2026-11-27-collector-upstream-refactor.md` 涉及的五个文件，交付修复方案，再继续精简其余超限核心文件。
+
+## 2026-11-26 企点私聊目标核验（R6-122）
+
+安琳，修复已切至本机采集端。17:46 观测到 API PID `10773`，服务单元 `collector-qd-direct-20261126-api.service`，启动入口 `~/.local/state/qtrade-qd-direct-20261126/start-deployed.py`。运行清单 197 项，SHA-256 `3d426f0ff6bd13d87d025b95121c2bc14d7502190d7e6cbd922e50267f8a43d0`，进程已加载的 13 个模块已核验。[运行指纹](outputs/qd92-direct-chat-fix-20261126/loaded-runtime.json) · [切换后采样](outputs/qd92-direct-chat-fix-20261126/live.jsonl)
+
+四次真机冷搜索耗时 18.12～20.99 秒。末次搜索 20.04 秒，两次从当前私聊进入资料、核对稳定号码并返回原窗口，全程 47.43 秒，含中间 2.5 秒模拟停顿。此次未输入正文、未点击发送。7 秒与 14 秒资料加载预算均有过超时拒绝记录，已保留。旧失败指令未重放，真实业务送达仍待新指令及匹配读回。[收件人核对规则](docs/06-邮件摆渡与消息存取.md#qidian-private-target) · [修复报告](outputs/qd92-direct-chat-fix-20261126/REPORT.md)
+
+终审已签收最终 `private_profile_load_s=14.0`。源码候选和运行候选各通过 UI 44 项、窗口切换 2 项、错卡 1 项及预算 11 项；另有设备端 shell 指令的隔离验证 6 项。企点回归 434 项、相关回归 55 项通过。隔离记录与文档备份位于 `~/.local/state/qtrade-qd-direct-20261126/`。
+
+## 2026-11-24 微信消息上行开关（R6-121）
+
+安琳，正式源码已集成，本机 `wx07` 上行已关闭。11:47 实测 API 与持久设置均为 `false`，桌面账号详情显示关，认证 `ok`、事件流 `open`。API PID `43746`，WinAgent 及会话代理在线，`qd92`、`qq97`、`wx07` 三账号均为 `running`，文件网关有两个账号 worker。11:47:03 至 11:47:59，微信本地消息数从 10504 增至 10505、游标和下行轮询时间推进；上行队首仍为 `seq=18046`，未补写确认。本轮没有发送真实端到端测试消息。[切换后采样](outputs/wx07-uplink-pause-20261124/after-cutover.jsonl)、[桌面读数](outputs/wx07-uplink-pause-20261124/desktop.json)。
+
+首轮两个候选各通过后端 10/10、UI 4/4，随后终审在两套候选上均复现换槽误放行、读取提前确认关闭。修复后，主源码与运行副本两个最终候选独立验收各通过后端 15/15、UI 5/5；独立终审另在两个后端各通过 15/15。原账号有权人显式开启后，现绑定的 worker 才按原顺序与 `UNKNOWN` 保护续传；开关不清积压。
+
+本机 API 服务 `collector-wx-uplink-20261124-api.service` 使用 `~/.local/state/qtrade-wx-uplink-20261124/serve-collector.py`，界面沿用原服务及端口 `5314`。原始验证、终审及文档备份在同一私有目录的 `acceptance/report-v2/`、`review/SIGNOFF.md` 和 `docs-before/`。对端配置归现场所有。见[变更口径](outputs/wx07-uplink-pause-20261124/变更口径.md)、[运行基线](outputs/wx07-uplink-pause-20261124/change-baseline.json)、[配置变更保护机制](.codex/CONFIG_CHANGE_GUARD.md)。
+
+
+## 2026-11-03 07:08 当前：2.2.20已集成待独验，仍18/20未放行
+
+安琳，SDK五类七反例及R4 retry1按独立RED修复；candidate02联合131/runtime2631（152文件13批）零失败错误跳过、416输入无漂移，review2仅限定APPROVE。candidate01七探针与candidate02 retry1动态范围分列不累计。唯一vendor2.2.20，79658B，SHA `10032bed0c0a28e0dd26ab050c12c0ffa8c6e69b96b9e9e1ba04d522d4ce7522`，四pins/18源manifest一致；**Planck独立实物验收pending，不能先称包通过**。旧19字节/禁止交付标记及绿后阻断历史保持。见[最新进度](docs/implementation/2026-11-02-remediation-progress.md)。
+
+hostKuhn四文件草稿未完成、待包PASS恢复，I3 UAC异步未答不得重发；仍18/20余I3/M2，最终全量/终审/新EXE未做。D64.389GiB、62停新临时写、60reserve；package-space-plan仍BLOCKED。C已备26固定wheel约13.9MB及Electronzip115MB（约129MB），未extract/build，不等于大包启动。按原tests-first阶段继续，无新增真实账号/旧队列/系统根/部署/提交权限；下方原快照保留。
+
+---
+
+## 2026-11-03 当前媒体批：2.2.19既有实物门通过，新审查阻断，仍18/20
+
+安琳，host native-loop主控74/作者相关1018、邮件Maintenance主控4/作者728与57、capture主控联合100/作者144均为各自快照局部证据，范围重叠不累加。媒体SDK首11/联合123/runtime2623（150文件13批，非整站）及Planck外41/包内123实际spawn18同源绿已记录；**随后Descartes真实探针发现5类SDK阻断，当前不能放行，待独立RED/修复，host后续已通知安全冻结**。host原3+新8未签收，Kuhn接线不冒称完成；M2仍pending。详见[最新进度](docs/implementation/2026-11-02-remediation-progress.md)和[合同§9](docs/implementation/2026-11-02-remediation-contract.md#retention)。
+
+唯一vendor2.2.19，78462B，SHA `d3f97257277187370c6a11468a958a3d08b939d2f77124f7145d6f2086bcb511`；旧实物门结论不抵消新审查，不同版本不混数、不做同版本换字节。I3仍UAC取消exit231、异步未答不重发，95/19不代真实native；仍18/20余I3/M2，最终统一冻结全量/终审/EXE未做。
+
+最新容量证据D65.025GiB/C约107，WSL承载D:\WSL；旧79GiB只历史。60reserve、D≤62停新临时写、单根单大阶段、30s监测、精确清理继续执行，大包未启。按已授权tests-first阶段绿后继续，全部修改完成再最终fullgreen/终审；本页不扩大真实账号/发送/旧队列/UAC/系统根/签名部署权限，无commit/push。下方按日期/阶段保留历史。
+
+---
+
+## 2026-11-03 当前第二批：期限映射收口中，18/20，I3/M2未放行
+
+安琳，继续已授权tests-first逐阶段绿后推进；最终统一冻结full green、独立终审及EXE仍未做。当前main / HEAD `d46403222eba27b49514d43c289ae16e34e56291`加多批dirty，Franklin源码在途。消息按会话→账号→普通全局、NULL继承，critical/显式cleanup cap另算；本轮新command字段映射按原created_at及独立commands_days，不以执行expires终结正文或UNKNOWN。host68/相关1012仅当次快照；新command3门仍2RED1控制绿，capture传输2/共享媒体3未闭合，见[最新进度](docs/implementation/2026-11-02-remediation-progress.md)与[合同§9](docs/implementation/2026-11-02-remediation-contract.md#retention)。
+
+当前vendor唯一2.2.17，74920B，SHA `aa008c1f17117bee656584bebf322e1227ff1f9b5f5ef6763378d69055f94983`；Planck外41/zip内104及真实spawn18模块同源绿，shared2604仅runtime相关范围，分列不累计，旧.16失败候选保历史。不把这些证据套到当前在途QTrade全部源码。
+
+I3 candidate02同源协议95/ACL19绿；[真实管理员小根启动](.codex/implementation-20261102/main-I3-native-admin01.md)正常gsudo后UAC取消，exit231 / `Error: The operation was canceled by the user.`，无结果、保护根不存在。异步重试问题未获答复，不得再发UAC，不记native通过。磁盘60GiB/35GiB/单根单阶段/30s监测及真实TestDrive、系统根、签名部署边界保持；无commit/push、真实发送或旧队列授权扩张。本席文档门后冻结返回；下方均保留历史快照。
+
+---
+
+## 2026-11-03 当前：18/20 源码阶段，I3/M2 未闭合，未放行
+
+安琳，继续已授权 tests-first：各阶段独立红→实现→验证，绿后继续；所有修改完成后统一冻结、full green 与独立终审才放行。当前仍 main / HEAD `d46403222eba27b49514d43c289ae16e34e56291` 加多批 dirty；最终冻结全量/终审/新包尚未开始。详见[最新进度](docs/implementation/2026-11-02-remediation-progress.md)和[合同 §6.3/§9](docs/implementation/2026-11-02-remediation-contract.md)。
+
+I3 candidate02 父 ACL19/保护213绿已冻结，target父只读安全谓词与source/candidate严格RootACL分开；旧candidate01协议95不能套用，Raman同源协议/native待独立签收。keyless四源新17绿；旧90的86绿4元表分类阻断保留，Epicurus新落盘分类/provenance组103绿仅源码范围。capture32只覆盖capture.sqlite3，传输publication.sqlite3新2 RED及host/retired接线仍待，M2未闭合。vendor已集成候选2.2.16（74914B，SHA见进度页），旧.15精确备份删除；18成员同当次shared源，Planck独立实物验收待执行。shared源码全量已启动但本页不预判；组间数字不累加。
+
+最近只读容量C107.23/D79.03GiB，WSL承载D:\WSL，base已只读核hash；[预检记录](.codex/implementation-20261102/build-preflight-notes.md)不代表可直接开包。保C/D各60GiB reserve、全峰35GiB、单根单大阶段、30s监测、精确清理；旧包与已清构建根不当当前入口。真实小根只限获准隔离TestDrive，不写ProgramData，不扩大签名/部署/真实发送/旧队列/重启权限；无commit/push或大包。本席文档完成即冻结返回，产品/测试owner保持独立。
+
+---
+
+## 2026-11-02 当前：R6-120 统一整改实施中，18/20 源码阶段通过，未放行
+
+安琳，已授权 tests-first：每阶段独立 RED→实施→验证，GREEN 后继续；所有修改完成后统一冻结源码/依赖、最终 full green 与独立终审后才放行。当前 main / HEAD `d46403222eba27b49514d43c289ae16e34e56291` 加多批 dirty；余 I3/M2，以及最终全量/终审/新包。阶段证据、未验边界与后续门见[可携带进度](docs/implementation/2026-11-02-remediation-progress.md)，行为仍按[R6-120 合同](docs/implementation/2026-11-02-remediation-contract.md)。
+
+vendor 当前唯一 shared runtime 为 2.2.15，B6 candidate03 独验外层41/内部70分列，旧2.2.14只属候选且保留当时语义阻断。I1/I2活源码主控213绿；I3仅Nt同句柄原语5门通过、产品未完成，M2仍未闭合。W1额外终态句柄独验进行中；各组不相加，B7 731仍待最终统一重跑。原B5 18源同源只绑定其旧冻结，不套当前共享工作树。
+
+本轮未构建大包。硬门：C/D 每卷 60 GiB reserve、全峰 35 GiB、单根/单大阶段、30 秒监测、精确清理；少量测试/小 wheel 证据可保留。无 commit/push、真装、真实发送、旧队列或系统重启授权扩张；遵循[配置保护机制](.codex/CONFIG_CHANGE_GUARD.md)。下方 2026-10-30/2026-10-13 等记录保持历史，不代表本轮产物、完成或执行指令。
+
+---
+
 ## 2026-10-30 当前：QTrade 1.0.7 已交付，精确清理完成
 
 最终 [source 复核](outputs/windows-im-release-20261030/final-source-check.json)：**1536 个文件、0 漂移**；代码、包、交付与清理均完成。

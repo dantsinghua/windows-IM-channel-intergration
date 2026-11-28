@@ -1,6 +1,7 @@
 /** `accounts` store:Account[] 按通道分组、选中账号、微信档案(01 §2.5) */
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import { useLoadState } from './load-state'
 import { accountsApi } from '@/api/client'
 import type { Account, AccountStatePayload, Prompt, QtEvent } from '@/api/types'
 import { CHANNELS, type Channel, STATE_OPS, type AccountState } from '@/i18n/zh-CN/codes'
@@ -13,8 +14,7 @@ export const useAccountsStore = defineStore('accounts', () => {
   const items = ref<Account[]>([])
   /** C-42 游标:非空 = 还有下一页(后端仅在本页满 `limit` 时才给);opaque,只透传不构造(G-16) */
   const nextCursor = ref<string | null>(null)
-  const loading = ref(false)
-  const error = ref<string | null>(null)
+  const { loading, error, runLoad } = useLoadState()
   const selectedId = ref<string | null>(null)
   /** 事件推来的等人提示,按 account_id 存(二维码只在内存) */
   const prompts = ref<Record<string, Prompt>>({})
@@ -105,25 +105,18 @@ export const useAccountsStore = defineStore('accounts', () => {
    * 🔴 后端已按 **`created_ms` 降序**下发(backend-api-3 §7-8:C-42 的游标要求排序列 = 游标里的 `ts_ms`),
    * 所以这里**不再自己排一遍** —— 页面的 `byChannel` 只是展示层分桶,桶内保持后端顺序。
    */
-  async function loadOnce(more: boolean): Promise<void> {
-    loading.value = true
-    error.value = null
-    try {
-      // 微信档案要带 include_stopped(C-40);C-42:`limit` 真生效,翻页靠 `cursor` 透传
-      const { items: rows, nextCursor: nc } = await accountsApi.list({
-        include_stopped: true,
-        limit: PAGE_LIMIT,
-        cursor: more ? nextCursor.value ?? undefined : undefined,
-      })
+  function loadOnce(more: boolean): Promise<void> {
+    // 微信档案要带 include_stopped(C-40);C-42:`limit` 真生效,翻页靠 `cursor` 透传
+    return runLoad(() => accountsApi.list({
+      include_stopped: true,
+      limit: PAGE_LIMIT,
+      cursor: more ? nextCursor.value ?? undefined : undefined,
+    }), ({ items: rows, nextCursor: nc }) => {
       for (const row of rows) if (gone.has(row.id) && row.deleted_ms == null) gone.delete(row.id)
       const visible = rows.filter((row) => !gone.has(row.id) && row.deleted_ms == null)
       items.value = more ? [...items.value.filter((row) => !gone.has(row.id)), ...visible] : visible
       nextCursor.value = nc
-    } catch (e) {
-      error.value = e instanceof Error ? e.message : String(e)
-    } finally {
-      loading.value = false
-    }
+    })
   }
 
   function upsert(a: Account): void {

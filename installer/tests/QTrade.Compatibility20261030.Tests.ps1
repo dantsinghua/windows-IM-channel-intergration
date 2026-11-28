@@ -1,6 +1,7 @@
 ﻿# Developer regressions. All operating-system effects are mocked.
 #requires -Version 5.1
 BeforeAll {
+    . (Join-Path $PSScriptRoot 'QTrade.Remediation20261102.DirectoryFakes.ps1')
     $modules = $env:QT_COMPAT_MODULES
     if (-not $modules) { $modules = Join-Path $PSScriptRoot '..\engine\modules' }
     foreach ($name in @('Native','State','Log','Wsl','Kernel','Preflight','Distro','Stage','Acl','Console')) {
@@ -10,7 +11,10 @@ BeforeAll {
     $tokens=$null; $errors=$null
     $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)
     if($errors.Count){throw 'RUNSTEP_PARSE_FAILED'}
-    $guard=@($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.IfStatementAst] -and $_.Extent.Text -match 'FULL_INSTALLER_REQUIRED' -and $_.Extent.Text -match 'Read-QtInstallState' })
+    $guard = @($ast.EndBlock.Statements | Where-Object {
+        $_ -is [System.Management.Automation.Language.IfStatementAst] -and
+        $_.Extent.Text.Contains('Read-QtInstallState') -and $_.Extent.Text.Contains('RESUME_IDENTITY_MISMATCH')
+    })
     if($guard.Count -ne 1){throw 'RESUME_GUARD_NOT_UNIQUE'}
     Set-Item Function:Invoke-CompatibilityResumeGuard ([scriptblock]::Create($guard[0].Extent.Text))
     $dispatcher=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.SwitchStatementAst] -and $n.Condition.Extent.Text -eq '$Step'},$true))[0]
@@ -174,6 +178,7 @@ Describe 'INST-02 a new stage resumes only a unique trusted previous transaction
         Copy-Item -LiteralPath (Join-Path $script:Old 'install\manifest.json') -Destination (Join-Path $script:New 'install\manifest.json')
         $script:Hash = (Get-FileHash -LiteralPath (Join-Path $script:Old 'install\manifest.json')).Hash.ToLowerInvariant()
         $script:Journal = [pscustomobject]@{manifest_sha256=$script:Hash; install_sid=$script:Sid;live_root=$script:Live;
+            package_version = '1.0.3'
             phase='removing';accepted=$true;cleanup_id=[guid]::NewGuid().ToString('N');
             root_created_ticks=[string](Get-Item -LiteralPath $script:Live).CreationTimeUtc.Ticks;
             old_state=[pscustomobject]@{env=[pscustomobject]@{install_user_sid=$script:Sid}}}
@@ -217,6 +222,7 @@ Describe 'INST-02 a new stage resumes only a unique trusted previous transaction
         { Find-QtResumeStage -StageRoot $script:New -LiveRoot $script:Live -ManifestHash $script:Hash -InstallSid $script:Sid } | Should -Throw '*CLEAN_*'
     }
     It 'new-stage public entry resumes deletion after install_state disappeared' {
+        Initialize-B3DirectoryFakes -Root $TestDrive
         Mock -ModuleName QTrade.Stage Set-QtInstallRootAcl { [pscustomobject]@{Ok=$true} }
         Mock -ModuleName QTrade.Stage Invoke-QtPayloadVerify { [pscustomobject]@{Ok=$true;Entries=@()} }
         Mock -ModuleName QTrade.Stage Test-QtManifestCoredumpL2 { $true }

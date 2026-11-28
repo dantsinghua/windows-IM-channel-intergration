@@ -1,6 +1,5 @@
 """对象存储线程的窄生命周期守卫；取消等待不等于底层 IO 已经退出。"""
 from __future__ import annotations
-
 import asyncio
 from typing import Any, Callable
 

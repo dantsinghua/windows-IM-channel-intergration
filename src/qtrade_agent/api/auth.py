@@ -7,7 +7,6 @@
 - HMAC 由 API 中间件验签，具体操作在命令入口授权；两条路径均检查来源限制。
 """
 from __future__ import annotations
-
 import ipaddress
 import json
 from dataclasses import dataclass
@@ -59,6 +58,21 @@ def principal_from_row(row: dict[str, Any], *, transport: str) -> Principal:
     return Principal(app_id=row["app_id"], level=row["level"], allow_accounts=list(allow), transport=transport, allow_ops=list(ops))
 
 
+def matches_network(addresses, ip, network):
+    try:
+        return ip in addresses.ip_network(network, strict=False)
+    except ValueError:
+        return False
+
+
+def address_in_networks(addresses, host, networks):
+    try:
+        ip = addresses.ip_address(host)
+    except ValueError:
+        return False
+    return any(matches_network(addresses, ip, network) for network in networks)
+
+
 def is_unauth_health_source(host: Optional[str], sources: tuple[str, ...], wsl_gateway: Optional[str] = None) -> bool:
     if not host:
         return False
@@ -71,11 +85,8 @@ def is_unauth_health_source(host: Optional[str], sources: tuple[str, ...], wsl_g
             if wsl_gateway and host == wsl_gateway:
                 return True
             continue
-        try:
-            if ip in ipaddress.ip_network(s, strict=False):
-                return True
-        except ValueError:
-            continue
+        if matches_network(ipaddress, ip, s):
+            return True
     return False
 
 

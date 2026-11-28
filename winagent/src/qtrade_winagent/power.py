@@ -16,7 +16,6 @@
 - 关闭微信模块 / 卸载 / ``keep_awake_mode`` 切离 ``powercfg`` ⇒ 按备份逐项还原并**删该键**。
 """
 from __future__ import annotations
-
 import time
 from typing import Any, Callable, Optional
 
@@ -157,9 +156,8 @@ class Power:
             if fixed and self._audit:
                 self._audit.record(actor="system", action="power.recheck", target=scheme, detail={"rewritten": fixed})
         req = self._power.current_requests()
-        reapplied = False
-        if mode in ("powercfg", "request") and not req.get("system_required"):
+        reapplied = mode in ("powercfg", "request") and not req.get("system_required")
+        if reapplied:
             self._power.set_execution_state(system_required=True, display_required=bool(req.get("display_required")))
-            reapplied = True
         return {"mode": mode, "rewritten": fixed, "request_reapplied": reapplied,
                 "session_locked": self._sys.session_locked(), "policy_degraded": self.policy_degraded}

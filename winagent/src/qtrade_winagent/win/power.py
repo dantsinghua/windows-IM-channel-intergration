@@ -5,7 +5,6 @@
 - ``powercfg /change <item> 0`` 改**当前活动电源计划**的六项;**不新建电源计划**;组策略锁定时命令失败 ⇒ ``PermissionError``。
 """
 from __future__ import annotations
-
 import re
 from typing import Optional
 
@@ -53,7 +52,8 @@ class WinPower:
         require_windows("powercfg /q")
         out = run_text(["powercfg", "/q", scheme], timeout=15).stdout
         vals: dict[str, int] = {}
-        setting, ac, dc = None, None, None
+        items_by_alias = {"STANDBYIDLE": "standby", "VIDEOIDLE": "monitor", "HIBERNATEIDLE": "hibernate"}
+        setting, ac = None, None
         for line in out.splitlines():
             s = line.strip()
             if "GUID Alias" in s or "GUID 别名" in s:
@@ -64,12 +64,9 @@ class WinPower:
             m = re.search(r"(?:Current DC Power Setting Index|当前直流电源设置索引)\D*(0x[0-9a-fA-F]+)", s)
             if m:
                 dc = int(m.group(1), 16)
-                if setting == "STANDBYIDLE":
-                    vals["standby-timeout-ac"], vals["standby-timeout-dc"] = (ac or 0) // 60, dc // 60
-                elif setting == "VIDEOIDLE":
-                    vals["monitor-timeout-ac"], vals["monitor-timeout-dc"] = (ac or 0) // 60, dc // 60
-                elif setting == "HIBERNATEIDLE":
-                    vals["hibernate-timeout-ac"], vals["hibernate-timeout-dc"] = (ac or 0) // 60, dc // 60
+                prefix = items_by_alias.get(setting)
+                if prefix:
+                    vals[f"{prefix}-timeout-ac"], vals[f"{prefix}-timeout-dc"] = (ac or 0) // 60, dc // 60
         return {i: vals.get(i, 0) for i in items}
 
     def change_timeout(self, scheme: str, item: str, value: int) -> None:

@@ -4,12 +4,7 @@
 #requires -Version 5.1
 Set-StrictMode -Version Latest
 
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Native.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Exit.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.State.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Log.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.WinAgent.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Distro.psm1') -DisableNameChecking
+. (Join-Path $PSScriptRoot 'QtPart-ModuleImports.ps1') 'Native' 'Exit' 'State' 'Log' 'WinAgent' 'Distro'
 
 # docs/03 §7 `[probe] install_targets`:SELFTEST 经 Agent 探全部十个 probe_target(基线 §8.5)
 $script:QtInstallTargets = @(

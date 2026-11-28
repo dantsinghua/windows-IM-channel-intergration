@@ -10,7 +10,6 @@
 - **禁止**任何模块自己 ``basicConfig``(ibquote ``all_in_one`` 教训)——装配入口 ``svc``/``user`` 统一配置。
 """
 from __future__ import annotations
-
 import contextvars
 import hashlib
 import logging
@@ -22,7 +21,6 @@ LOGGER_PREFIX = "wa."                                   # 02 §2.9:WinAgent 侧 
 
 trace_var: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("wa_trace", default=None)
 acct_var: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("wa_acct", default=None)
-
 # ---- 02 §2.9 脱敏表(键名大小写不敏感,含嵌套)
 CRED_KEYS = frozenset({"secret", "password", "passwd", "pass", "token", "authorization", "x-auth-token",
                        "cookie", "api_key", "hmac", "signature", "secret_ref"})
@@ -104,14 +102,9 @@ def format_line(*, ts_ms: int, level: str, logger: str, msg: str, trace: Optiona
                 extra: Optional[dict[str, Any]] = None) -> str:
     """02 §2.9 字段序:``ts level(5) logger(10) trace= acct= [op= code= cost_ms=] msg="…" k=v…``。"""
     parts = [iso8601(ts_ms), f"{level:<5}", f"{logger:<10}"]
-    if trace:
-        parts.append(f"trace={trace}")
-    if acct:
-        parts.append(f"acct={acct}")
-    if op:
-        parts.append(f"op={op}")
-    if code:
-        parts.append(f"code={code}")
+    for key, value in (("trace", trace), ("acct", acct), ("op", op), ("code", code)):
+        if value:
+            parts.append(f"{key}={value}")
     if cost_ms is not None:
         parts.append(f"cost_ms={cost_ms}")
     parts.append('msg="%s"' % str(msg).replace('"', "'"))

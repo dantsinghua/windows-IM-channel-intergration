@@ -4,9 +4,9 @@
 密钥不得出现在异常消息或日志里；认证失败不返回明文。
 """
 from __future__ import annotations
-
 import hmac
 import secrets
+from .gcm_auth import _ghash, _gmul
 
 # FIPS-197 S-box。长度在首次展开密钥时核对，避免表被截断后静默算出错密文。
 _SBOX = bytes.fromhex(
@@ -69,15 +69,11 @@ def _round_keys(key: bytes) -> list[bytes]:
     while len(words) < 4 * (nr + 1):
         temp = bytearray(words[-1])
         if len(words) % nk == 0:
-            temp = bytearray((
-                _SBOX[temp[1]] ^ _RCON[rcon_i],
-                _SBOX[temp[2]],
-                _SBOX[temp[3]],
-                _SBOX[temp[0]],
-            ))
+            temp = (temp[1:] + temp[:1]).translate(_SBOX)
+            temp[0] ^= _RCON[rcon_i]
             rcon_i += 1
         elif nk > 6 and len(words) % nk == 4:
-            temp = bytearray(_SBOX[b] for b in temp)
+            temp = temp.translate(_SBOX)
         prev = words[-nk]
         words.append(bytearray(a ^ b for a, b in zip(prev, temp)))
     return [bytes(b for word in words[4 * r:4 * r + 4] for b in word) for r in range(nr + 1)]
@@ -104,33 +100,6 @@ def _encrypt_block(block: bytes, rounds: list[bytes]) -> bytes:
     for i in range(16):
         state[i] ^= rk[i]
     return bytes(state)
-
-
-def _gmul(left: int, right: int) -> int:
-    """GF(2^128) 乘法。约简多项式为 x^128 + x^7 + x^2 + x + 1。"""
-    acc = 0
-    value = left
-    for bit in range(128):
-        if (right >> (127 - bit)) & 1:
-            acc ^= value
-        if value & 1:
-            value = (value >> 1) ^ 0xE1000000000000000000000000000000
-        else:
-            value >>= 1
-    return acc
-
-
-def _ghash(h: bytes, ciphertext: bytes) -> bytes:
-    """无关联数据的 GHASH。长度按真实比特数，填充只用于分块。"""
-    h_int = int.from_bytes(h, "big")
-    state = 0
-    padded = ciphertext + b"\x00" * ((-len(ciphertext)) % 16)
-    for offset in range(0, len(padded), 16):
-        block = int.from_bytes(padded[offset:offset + 16], "big")
-        state = _gmul(state ^ block, h_int)
-    length = len(ciphertext) * 8
-    state = _gmul(state ^ length, h_int)
-    return state.to_bytes(16, "big")
 
 
 def _inc32(block: bytes) -> bytes:

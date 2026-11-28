@@ -1,0 +1,26 @@
+.account-wizard { max-width: 1160px; margin: 0 auto; }
+.wizard-security { padding: 9px 15px; border: 1px solid rgba(117,71,168,.15); color: var(--qt-primary); background: rgba(255,255,255,.65); border-radius: 22px; font-size: 12px; }
+.box { padding: 32px; }
+.box > .qt-section-title { margin-bottom: 22px; }
+.chcards { display: flex; gap: 20px; margin-top: 18px; }
+.chcard { flex: 1; padding: 28px; cursor: pointer; border: 1px solid rgba(117,71,168,.13); border-radius: 24px; transition: border-color .18s, transform .18s; }
+.chcard:hover { border-color: var(--qt-primary); transform: translateY(-3px); }
+.chcard:focus-visible { outline: 3px solid rgba(117,71,168,.35); outline-offset: 3px; }
+.channel-icon { display: grid; place-items: center; width: 54px; height: 54px; background: linear-gradient(135deg,#eadef8,#fff0d3); color: var(--qt-primary); font-size: 26px; border: 1px solid #fff; border-radius: 18px; margin-bottom: 26px; }
+.chcard .qt-section-title { font-size: 21px; }
+.chcard p { line-height: 1.9; min-height: 50px; }
+.channel-enter { display: inline-block; margin-top: 18px; color: var(--qt-primary); font-size: 13px; }
+.wizard-steps { padding: 24px; border: 1px solid rgba(117,71,168,.1); border-radius: 20px; }
+.wizard-footer { padding: 20px 24px; background: rgba(255,255,255,.78); border: 1px solid var(--qt-border); border-radius: 20px; }
+.account-wizard :deep(.ant-input), .account-wizard :deep(.ant-input-affix-wrapper) { max-width: 680px; }
+.account-wizard :deep(.ant-checkbox-wrapper) { margin-top: 12px; }
+.reject { background: #FFF1F0; padding: var(--qt-space-3); border-radius: var(--qt-radius-sm); margin-top: var(--qt-space-3); }
+.pick { width: 320px; display: block; margin-top: var(--qt-space-2); }
+.pwrow { margin: var(--qt-space-2) 0; }
+.inner { padding: var(--qt-space-3); margin-bottom: var(--qt-space-3); }
+.preview { max-width: 420px; border: 1px solid var(--qt-border); border-radius: 16px; box-shadow: 0 14px 34px rgba(45,25,65,.12); }
+.keysteps li { padding: 4px 0; color: var(--qt-text-secondary); }
+.keysteps li.active { color: var(--qt-primary); font-weight: 600; }
+.fail { margin-top: var(--qt-space-3); }
+@media(max-width: 760px) { .chcards { flex-direction: column; } .box { padding: 22px; } .wizard-steps { padding: 18px; } }
+@media(prefers-reduced-motion: reduce) { .chcard { transition: none; } .chcard:hover { transform: none; } }

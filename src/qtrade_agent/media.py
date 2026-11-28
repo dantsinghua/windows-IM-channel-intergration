@@ -10,8 +10,8 @@
 - 磁盘 ``high`` 水位起停下载(``maintenance.media_downloads_allowed``),``critical`` 起连元数据都不写。
 """
 from __future__ import annotations
-
 import hashlib
+import json
 import logging
 import os
 import time
@@ -24,13 +24,13 @@ from datetime import datetime
 from typing import Any, Callable, Optional, Protocol
 
 from .events import TZ_SHANGHAI
+from .media_files import MediaFiles, _attachment_list
 
 log = logging.getLogger("qtrade.media")
 
 KINDS = ("image", "voice", "file", "video", "other")
 #: C-23 上限:``image``/``voice`` 20 MB,``file``/``video`` 50 MB(§2.8.2;与 ChatlogClient.MAX_IMAGE_BYTES 同源)
-MAX_BYTES = {"image": 20 * 1024 * 1024, "voice": 20 * 1024 * 1024,
-             "file": 50 * 1024 * 1024, "video": 50 * 1024 * 1024, "other": 20 * 1024 * 1024}
+MAX_BYTES = {kind: (50 if kind in ("file", "video") else 20) * 1024 ** 2 for kind in KINDS}
 #: 字节头 → mime(§2.8.2「按字节头识别不信 Content-Type」);认不出的一律 ``application/octet-stream``
 MAGIC: tuple[tuple[bytes, str], ...] = (
     (b"\x89PNG\r\n\x1a\n", "image/png"),
@@ -52,18 +52,12 @@ def sniff_mime(head: bytes) -> str:
     """只看字节头。``RIFF….WEBP`` / ``RIFF….WAVE`` 两个容器要再看第 8~12 字节才分得开。"""
     if head[:4] == b"RIFF" and len(head) >= 12:
         tag = head[8:12]
-        if tag == b"WEBP":
-            return "image/webp"
-        if tag == b"WAVE":
-            return "audio/wav"
-        if tag == b"AVI ":
-            return "video/x-msvideo"
+        for signature, mime in ((b"WEBP", "image/webp"), (b"WAVE", "audio/wav"), (b"AVI ", "video/x-msvideo")):
+            if tag == signature:
+                return mime
     if len(head) >= 12 and head[4:8] == b"ftyp":
         return "video/mp4"
-    for magic, mime in MAGIC:
-        if head.startswith(magic):
-            return mime
-    return "application/octet-stream"
+    return next((mime for magic, mime in MAGIC if head.startswith(magic)), "application/octet-stream")
 
 
 @dataclass
@@ -74,6 +68,12 @@ class Fetched:
     reason: str = ""
     declared_size: Optional[int] = None
     retryable: bool = False
+
+
+def _fetched_bytes(data: bytes, max_bytes: int) -> Fetched:
+    if len(data) > max_bytes:
+        return Fetched(False, reason="oversize", declared_size=len(data))
+    return Fetched(True, data=data, declared_size=len(data))
 
 
 class MediaFetchError(RuntimeError):
@@ -103,9 +103,7 @@ class FakeDownloader:
         blob = self.blobs.get(key)
         if blob is None:
             return Fetched(False, reason="not_found")
-        if len(blob) > max_bytes:
-            return Fetched(False, reason="oversize", declared_size=len(blob))
-        return Fetched(True, data=blob, declared_size=len(blob))
+        return _fetched_bytes(blob, max_bytes)
 
 
 class UrllibDownloader:
@@ -146,9 +144,7 @@ class UrllibDownloader:
             except Exception as e:                       # 会话代理不在线 / chatlog 挂
                 transient = isinstance(e, (OSError, TimeoutError)) or getattr(e, "reason", None) == "unreachable"
                 return Fetched(False, reason="winagent:" + type(e).__name__, retryable=transient)
-            if len(data) > max_bytes:
-                return Fetched(False, reason="oversize", declared_size=len(data))
-            return Fetched(True, data=data, declared_size=len(data))
+            return _fetched_bytes(data, max_bytes)
         url = ref.get("url")
         if not url:
             return Fetched(False, reason="no_ref")
@@ -169,9 +165,7 @@ class UrllibDownloader:
             return Fetched(False, reason="network:" + type(error).__name__, retryable=True)
         except ValueError:
             return Fetched(False, reason="invalid_download_response")
-        if len(data) > max_bytes:
-            return Fetched(False, reason="oversize", declared_size=len(data))
-        return Fetched(True, data=data, declared_size=len(data))
+        return _fetched_bytes(data, max_bytes)
 
 
 def ref_key(ref: dict[str, Any]) -> str:
@@ -183,13 +177,12 @@ def kind_of(raw: Optional[str]) -> str:
     return raw if raw in KINDS else "other"
 
 
-class MediaStore:
+class MediaStore(MediaFiles):
     """``media`` 表 + 落盘的唯一入口(02 §2.8.2)。
 
     ``disk_allows()`` 由装配方接 ``maintenance.media_downloads_allowed``(high 水位起转 lazy);
     ``ingest_allows()`` 接 ``maintenance.ingest_allowed``(critical 起连元数据都不写)。
     """
-
     MAX_AUTO_ATTEMPTS = 5
     RETRY_BASE_MS = 30000
     RETRY_MAX_MS = 300000
@@ -211,231 +204,6 @@ class MediaStore:
         #: 装配方(`app.py`)挂 `maintenance.guard_write`;缺省空壳 ⇒ 未装配 maintenance 时行为逐字不变。
         self.write_guard: Callable[[str], Any] = write_guard or (lambda what: nullcontext())
 
-    # ------------------------------------------------------------------ 路径
-    def rel_path_for(self, sha256: str, *, now_ms: Optional[int] = None) -> str:
-        ym = datetime.fromtimestamp((now_ms or self._clock()) / 1000, tz=TZ_SHANGHAI).strftime("%Y%m")
-        return f"media/{ym}/{sha256}"
-
-    def abs_path(self, rel_path: str) -> str:
-        return os.path.join(self.media_dir, rel_path.split("media/", 1)[-1] if rel_path.startswith("media/") else rel_path)
-
-    # ------------------------------------------------------------------ 查/建行
-    def by_sha256(self, sha256: str) -> Optional[dict[str, Any]]:
-        r = self._store.con.execute("SELECT * FROM media WHERE sha256=?", (sha256,)).fetchone()
-        return dict(r) if r else None
-
-    def get(self, media_id: int) -> Optional[dict[str, Any]]:
-        r = self._store.con.execute("SELECT * FROM media WHERE id=?", (media_id,)).fetchone()
-        return dict(r) if r else None
-
-    def note(self, *, kind: str, origin: dict[str, Any], message_id: Optional[str] = None,
-             status: str = "pending", now_ms: Optional[int] = None) -> Optional[int]:
-        """`lazy` 路径:**只记引用**(此时还没有 sha256),回 ``media.id``;磁盘 critical 时不写、回 ``None``。"""
-        if not self._ingest_allows():
-            log.warning("磁盘 critical 水位:media 行不写(§2.8.8)")
-            return None
-        now = now_ms or self._clock()
-        with self._store._tx() as c:
-            return self._note_in_transaction(c, kind=kind, origin=origin, message_id=message_id,
-                                             status=status, now_ms=now)
-
-    @staticmethod
-    def _note_in_transaction(connection, *, kind: str, origin: dict[str, Any],
-                             message_id: Optional[str], status: str, now_ms: int) -> int:
-        import json
-        cur = connection.execute("INSERT INTO media(kind, status, origin_json, first_message_id, ref_count, first_seen_ms) "
-                                 "VALUES (?,?,?,?,0,?)",
-                                 (kind_of(kind), status, json.dumps(origin, ensure_ascii=False), message_id, now_ms))
-        return int(cur.lastrowid)
-
-    # ------------------------------------------------------------------ 落盘
-    def put_bytes(self, data: bytes, *, kind: str, origin: dict[str, Any], message_id: Optional[str] = None,
-                  now_ms: Optional[int] = None) -> dict[str, Any]:
-        """把已经拿到手的字节落盘 + 写 ``media`` 行;返回 ``{media_id, sha256, status, rel_path, mime, size}``。
-
-        已存在同 ``sha256`` 的 ready 行 ⇒ 直接复用(去重,P-17),只 ``ref_count+1``。
-        """
-        import json
-        now = now_ms or self._clock()
-        k = kind_of(kind)
-        limit = MAX_BYTES[k]
-        if len(data) > limit:
-            mid = self.note(kind=k, origin=origin, message_id=message_id, status="skipped_oversize", now_ms=now)
-            return {"media_id": mid, "status": "skipped_oversize", "size": len(data), "sha256": None}
-        sha = hashlib.sha256(data).hexdigest()
-        hit = self.by_sha256(sha)
-        if hit and hit["status"] == "ready":
-            self.add_ref(int(hit["id"]), now_ms=now)
-            return {"media_id": int(hit["id"]), "sha256": sha, "status": "ready", "rel_path": hit["rel_path"],
-                    "mime": hit["mime"], "size": hit["size"], "deduped": True}
-        rel = self.rel_path_for(sha, now_ms=now)
-        self._write_file(rel, data)
-        mime = sniff_mime(data[:16])
-        with self._store._tx() as c:
-            if hit:
-                c.execute("UPDATE media SET sha256=?, mime=?, size=?, rel_path=?, status='ready', ready_ms=?, "
-                          "ref_count=ref_count+1, last_ref_ms=? WHERE id=?",
-                          (sha, mime, len(data), rel, now, now, hit["id"]))
-                mid = int(hit["id"])
-            else:
-                cur = c.execute("INSERT INTO media(sha256, kind, mime, size, rel_path, status, origin_json, "
-                                "first_message_id, ref_count, first_seen_ms, ready_ms, last_ref_ms) "
-                                "VALUES (?,?,?,?,?,'ready',?,?,1,?,?,?)",
-                                (sha, k, mime, len(data), rel, json.dumps(origin, ensure_ascii=False),
-                                 message_id, now, now, now))
-                mid = int(cur.lastrowid)
-        return {"media_id": mid, "sha256": sha, "status": "ready", "rel_path": rel, "mime": mime, "size": len(data)}
-
-    def _write_file(self, rel_path: str, data: bytes) -> None:
-        """先写 ``media/tmp/``、``fsync`` 后 ``rename`` 进月份目录(C-09)—— 半截文件不会被当成 ready。"""
-        final = self.abs_path(rel_path)
-        tmp_dir = os.path.join(self.media_dir, "tmp")
-        os.makedirs(tmp_dir, exist_ok=True)
-        os.makedirs(os.path.dirname(final), exist_ok=True)
-        tmp = os.path.join(tmp_dir, os.path.basename(final) + ".part")
-        with self.write_guard("media.write_file"):
-            try:
-                with open(tmp, "wb") as f:
-                    f.write(data)
-                    f.flush()
-                    os.fsync(f.fileno())
-            except BaseException:
-                with suppress(OSError):
-                    os.unlink(tmp)                      # 盘满时半截 .part 不留着继续占地方
-                raise
-            os.replace(tmp, final)
-
-    # ------------------------------------------------------------------ 下载(#96 懒加载 / eager 策略)
-    async def fetch_into(self, media_id: int, *, now_ms: Optional[int] = None,
-                         _automatic: bool = False) -> dict[str, Any]:
-        """把一条 ``pending`` 的 media 行下载落盘。磁盘 high 水位起**不下载**(只回当前态,不算失败)。"""
-        import json
-        row = self.get(media_id)
-        if row is None:
-            return {"media_id": media_id, "status": "failed", "fail_reason": "not_found"}
-        if row["status"] in ("ready", "skipped_oversize"):
-            return {"media_id": media_id, "status": row["status"], "sha256": row["sha256"]}
-        if not self._disk_allows():
-            return {"media_id": media_id, "status": "pending", "fail_reason": "disk_high_watermark"}
-        if self._dl is None:
-            return {"media_id": media_id, "status": "pending", "fail_reason": "downloader_not_wired"}
-        now = now_ms or self._clock()
-        with self._store._tx() as c:
-            current = c.execute("SELECT * FROM media WHERE id=?", (media_id,)).fetchone()
-            if current is None:
-                return {"media_id": media_id, "status": "failed", "fail_reason": "not_found"}
-            row = dict(current)
-            if row["status"] in ("ready", "skipped_oversize"):
-                return {"media_id": media_id, "status": row["status"], "sha256": row["sha256"]}
-            if _automatic and (self.policy_for(row["kind"]) != "eager"
-                    or row["attempts"] >= self.MAX_AUTO_ATTEMPTS
-                    or (row["next_attempt_ms"] is not None and row["next_attempt_ms"] > now)
-                    or (row["status"] == "failed" and row["next_attempt_ms"] is None)):
-                return {"media_id": media_id, "status": row["status"], "fail_reason": row["fail_reason"]}
-            attempt = int(row["attempts"]) + 1
-            lease_until = now + self.DOWNLOAD_LEASE_MS
-            c.execute("UPDATE media SET status='pending',attempts=?,next_attempt_ms=? WHERE id=?",
-                      (attempt, lease_until, media_id))
-
-        def owns_download(current):
-            return (current is not None and current["status"] == "pending"
-                    and current["attempts"] == attempt and current["next_attempt_ms"] == lease_until
-                    and self._clock() < lease_until)
-
-        def current_result(current):
-            if current is None:
-                return {"media_id": media_id, "status": "failed", "fail_reason": "not_found"}
-            return {"media_id": media_id, "status": current["status"], "sha256": current["sha256"],
-                    "fail_reason": current["fail_reason"], "next_attempt_ms": current["next_attempt_ms"]}
-
-        origin = json.loads(row["origin_json"] or "{}")
-        k = kind_of(row["kind"])
-        try:
-            got = await self._dl.fetch(origin, max_bytes=MAX_BYTES[k])
-        except MediaFetchError as error:
-            got = Fetched(False, reason=error.reason, retryable=error.retryable)
-        except Exception as error:
-            got = Fetched(False, reason="downloader:" + type(error).__name__,
-                          retryable=isinstance(error, (OSError, TimeoutError)))
-        if not got.ok:
-            status = "skipped_oversize" if got.reason == "oversize" else "failed"
-            next_attempt = None
-            if (status == "failed" and getattr(got, "retryable", False) is True
-                    and attempt < self.MAX_AUTO_ATTEMPTS):
-                next_attempt = self._clock() + min(self.RETRY_MAX_MS, self.RETRY_BASE_MS * (2 ** (attempt - 1)))
-            with self._store._tx() as c:
-                current = c.execute("SELECT * FROM media WHERE id=?", (media_id,)).fetchone()
-                if not owns_download(current):
-                    return current_result(current)
-                c.execute("UPDATE media SET status=?, fail_reason=?, next_attempt_ms=?, size=COALESCE(?, size) "
-                          "WHERE id=? AND attempts=? AND status='pending' AND next_attempt_ms=?",
-                          (status, got.reason[:200], next_attempt, got.declared_size, media_id, attempt, lease_until))
-            return {"media_id": media_id, "status": status, "fail_reason": got.reason,
-                    "next_attempt_ms": next_attempt}
-        # 🔴 **就地把这一行标 ready**,不能再走 `put_bytes` 建新行 —— `media.sha256` 上有唯一索引,
-        # 同一内容插第二行会 `UNIQUE constraint failed`(而 `pending` 行的 sha256 是 NULL,查不到自己)。
-        sha = hashlib.sha256(got.data).hexdigest()
-        mime = sniff_mime(got.data[:16])
-        staged_path = None
-        while True:
-            with self._store._tx() as c:
-                current = c.execute("SELECT * FROM media WHERE id=?", (media_id,)).fetchone()
-                if not owns_download(current):
-                    return current_result(current)
-                duplicate = c.execute("SELECT * FROM media WHERE sha256=? AND id<>?", (sha, media_id)).fetchone()
-                dup = dict(duplicate) if duplicate is not None else None
-                cached = dup is not None and dup["status"] == "ready" and self.read_file(int(dup["id"])) is not None
-                if cached or staged_path is not None:
-                    target_id = int(dup["id"]) if dup is not None else media_id
-                    rel = dup["rel_path"] if cached else staged_path
-                    completed_at = self._clock()
-                    if completed_at >= lease_until:
-                        return current_result(current)
-                    linked = self._ready_message_links(c, media_id, target_id, sha, mime, len(got.data))
-                    extra_refs = max(linked, int(current["ref_count"] or 0), 1) if dup is not None else 1
-                    c.execute("UPDATE media SET sha256=?, mime=?, size=?, rel_path=?, status='ready', ready_ms=?, "
-                              "ref_count=ref_count+?, last_ref_ms=?, fail_reason=NULL, next_attempt_ms=NULL WHERE id=?",
-                              (sha, mime, len(got.data), rel, completed_at, extra_refs, completed_at, target_id))
-                    if dup is not None:
-                        c.execute("DELETE FROM media WHERE id=? AND attempts=? AND status='pending' AND next_attempt_ms=?",
-                                  (media_id, attempt, lease_until))
-                    result = {"media_id": target_id, "sha256": sha, "status": "ready", "rel_path": rel,
-                              "mime": mime, "size": len(got.data)}
-                    if dup is not None:
-                        result["deduped"] = True
-                    return result
-            # File writes and disk-full cleanup stay outside the Store transaction.
-            # The next transaction rechecks the lease before any attachment or row changes.
-            staged_path = self.rel_path_for(sha, now_ms=self._clock())
-            self._write_file(staged_path, got.data)
-
-    @staticmethod
-    def _ready_message_links(connection, previous_id: int, media_id: int, sha: str,
-                             mime: str, size: int) -> int:
-        """Keep message references and content deduplication in one transaction."""
-        import json
-        rows = connection.execute(
-            "SELECT id,media_json FROM messages WHERE media_json LIKE ? OR media_json LIKE ?",
-            ('%"media_id": ' + str(previous_id) + '%', '%"media_id":' + str(previous_id) + '%')).fetchall()
-        linked = 0
-        for row in rows:
-            try:
-                items = json.loads(row["media_json"] or "[]")
-            except (TypeError, ValueError):
-                continue
-            if not isinstance(items, list):
-                continue
-            changed = False
-            for item in items:
-                if isinstance(item, dict) and type(item.get("media_id")) is int and item["media_id"] == previous_id:
-                    item.update(media_id=media_id, state="ready", sha256=sha, mime=mime, size=size)
-                    linked += 1
-                    changed = True
-            if changed:
-                connection.execute("UPDATE messages SET media_json=? WHERE id=?",
-                                   (json.dumps(items, ensure_ascii=False), row["id"]))
-        return linked
-
     # ------------------------------------------------------------------ 从 messages.media_json 建行(eager/lazy 策略的落点)
     #: 02 §7.1 ``[media] policy``:per-kind 的 ``eager|lazy``(账号/会话级 ``media_policy_json`` 可覆盖;本期只用全局)
     DEFAULT_POLICY = {"image": "eager", "voice": "eager", "file": "lazy", "video": "lazy", "other": "lazy"}
@@ -446,7 +214,6 @@ class MediaStore:
         适配器入库时只记引用(``{kind, file/url, state:'pending'}``),**下载与落盘归本模块**(§2.8.2);
         这里是两者之间的唯一桥。返回本轮新建的 ``media.id`` 列表。
         """
-        import json
         now = now_ms or self._clock()
         rows = self._store.con.execute(
             "SELECT id FROM messages m WHERE media_json IS NOT NULL AND media_json <> '[]' "
@@ -461,12 +228,7 @@ class MediaStore:
                 r = c.execute("SELECT id,account_id,media_json FROM messages WHERE id=?", (selected["id"],)).fetchone()
                 if r is None:
                     continue
-                try:
-                    items = json.loads(r["media_json"] or "[]")
-                except (TypeError, ValueError):
-                    continue
-                if not isinstance(items, list):
-                    continue
+                items = _attachment_list(r)
                 for item in items:
                     if not isinstance(item, dict) or item.get("media_id") is not None:
                         continue
@@ -520,23 +282,6 @@ class MediaStore:
             if done["fetched"] >= limit:
                 break
         return done
-
-    # ------------------------------------------------------------------ 引用计数
-    def add_ref(self, media_id: int, *, now_ms: Optional[int] = None) -> None:
-        now = now_ms or self._clock()
-        with self._store._tx() as c:
-            c.execute("UPDATE media SET ref_count=ref_count+1, last_ref_ms=? WHERE id=?", (now, media_id))
-
-    def read_file(self, media_id: int) -> Optional[bytes]:
-        """#50/#55 取用:``ready`` 且文件在才给字节;到期删文件后是 ``expired``(回 ``None``,端点回 410)。"""
-        row = self.get(media_id)
-        if row is None or row["status"] != "ready" or not row["rel_path"]:
-            return None
-        try:
-            with open(self.abs_path(row["rel_path"]), "rb") as f:
-                return f.read()
-        except OSError:
-            return None
 
 
 __all__ = ["Downloader", "FakeDownloader", "Fetched", "KINDS", "MAX_BYTES", "MediaFetchError", "MediaStore", "UrllibDownloader",

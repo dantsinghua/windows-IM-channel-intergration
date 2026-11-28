@@ -8,11 +8,7 @@ Import-Module (Join-Path $PSScriptRoot 'QTrade.Native.psm1') -DisableNameCheckin
 # 安全判定与安装根共用同一份实现(禁止位、必须的完全控制、不许有多余身份)——
 # 这种东西存在第二份实现,迟早两边会漂移。
 Import-Module (Join-Path $PSScriptRoot 'QTrade.Acl.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Exit.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.State.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Log.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Wsl.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Preflight.psm1') -DisableNameChecking
+. (Join-Path $PSScriptRoot 'QtPart-ModuleImports.ps1') 'Exit' 'State' 'Log' 'Wsl' 'Preflight'
 
 # docs/03 §7 `[wsl]` 段超时值(本册追加键;改要先改 docs/03 §7)
 $script:QtKernelTimeouts = [ordered]@{
@@ -406,6 +402,30 @@ function Invoke-QtKernelVerify {
     }
 }
 
+function Write-QtUtf8NoBom {
+    # Module-local conditional writer. Holding this handle denies concurrent
+    # writers and pathname replacement through the final comparison and flush.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $Path,
+        [Parameter(Mandatory)][AllowEmptyString()][string] $Text,
+        [AllowEmptyString()][string] $ExpectedText)
+    if (-not $PSBoundParameters.ContainsKey('ExpectedText')) {
+        return (QTrade.Native\Write-QtUtf8NoBom -Path $Path -Text $Text)
+    }
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try {
+        $reader = [IO.StreamReader]::new($stream, [Text.UTF8Encoding]::new($false, $true), $true, 4096, $true)
+        try { $current = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        if ($current -cne $ExpectedText) { throw 'KERNEL_CONFIG_CONCURRENT_CHANGE' }
+        $bytes = [Text.UTF8Encoding]::new($false).GetBytes($Text)
+        $stream.Position = 0
+        $stream.Write($bytes, 0, $bytes.Length)
+        $stream.SetLength($bytes.Length)
+        $stream.Flush($true)
+    } finally { $stream.Dispose() }
+    return $Path
+}
+
 function Invoke-QtKernelRollback {
     <#
     .SYNOPSIS
@@ -422,38 +442,124 @@ function Invoke-QtKernelRollback {
     param(
         [Parameter(Mandatory)][string] $WslConfigPath,
         [Parameter(Mandatory)][bool] $ShutdownConfirmed,
-        [string] $KCheckDirectory
+        [string] $KCheckDirectory,
+        [string] $ExpectedKernelLine = '',
+        $State = $null,
+        [string] $StatePath = ''
     )
     $t = $script:QtKernelTimeouts
-    # 1. 用回滚基线覆写(Write-Utf8NoBom)
+    if (-not $ShutdownConfirmed) {
+        return [pscustomobject]@{ Ok = $false; Reason = 'WAIT_USER'; OfficialKernel = ''; Stage = 'config'; Records = @() }
+    }
+    $sw = $null
+    if ($null -ne $State) {
+        if (-not $StatePath) { throw 'ROLLBACK_STATE_PATH_REQUIRED' }
+        $sw = Get-QtKernelSwitchEvidence $State
+        if (-not $ExpectedKernelLine) { throw 'ROLLBACK_OWNERSHIP_UNKNOWN' }
+        if ($ExpectedKernelLine -cne $sw.target_kernel_line) {
+            return [pscustomobject]@{ Ok = $false; Reason = 'KERNEL_ROLLBACK_FAILED'; OfficialKernel = ''; Stage = 'config'; Records = @(); Conflict = 'TARGET_IDENTITY_MISMATCH' }
+        }
+        if ($sw.rollback_stage -in @('cleanup','complete') -and
+            ((-not (Test-QtUnameLooksLikeVersion -Text ([string](Get-QtEvidenceValue $sw 'rollback_uname' '')))) -or
+             (Get-QtEvidenceValue $sw 'rollback_uname' '') -cne $sw.baseline_uname)) {
+            return [pscustomobject]@{ Ok = $false; Reason = 'KERNEL_ROLLBACK_FAILED'; OfficialKernel = ''; Stage = 'verify'; Records = @() }
+        }
+        if (-not $sw.rollback_stage) { $sw.rollback_stage = 'config' }
+        $sw.phase = 'rollback_pending'
+        Write-QtInstallState -State $State -Path $StatePath | Out-Null
+    }
+    $stage = if ($null -ne $sw) { [string]$sw.rollback_stage } else { 'config' }
+    if ($stage -notin @('config','shutdown','verify','cleanup','complete')) { throw 'ROLLBACK_STAGE_UNKNOWN' }
+    # Restore only the owned line in the current text; retain all other bytes.
     $cur = ''
-    if (Test-QtPath -Path $WslConfigPath) { $cur = Read-QtTextFile -Path $WslConfigPath }
-    $baseline = Get-QtWslConfigRollbackBaseline -Text $cur
-    Write-QtUtf8NoBom -Path $WslConfigPath -Text $baseline | Out-Null
+    $configExists = Test-QtPath -Path $WslConfigPath
+    if ($configExists) { $cur = Read-QtTextFile -Path $WslConfigPath }
+    $lines = @([regex]::Matches($cur, '(?m)^[ \t]*kernel[ \t]*=[^\r\n]*') | ForEach-Object { $_.Value })
+    if ($ExpectedKernelLine -and ($lines.Count -gt 1 -or ($lines.Count -eq 1 -and $lines[0] -cne $ExpectedKernelLine))) {
+        return [pscustomobject]@{ Ok = $false; Reason = 'KERNEL_ROLLBACK_FAILED'; OfficialKernel = ''; Stage = 'config'; Records = @(); Conflict = 'KERNEL_LINE_CHANGED' }
+    }
+    if ($stage -eq 'config') {
+        if ($ExpectedKernelLine) {
+            $baseline = [regex]::Replace($cur, '(?m)^' + [regex]::Escape($ExpectedKernelLine) + '(?:\r?\n|$)', '')
+        } else { $baseline = Get-QtWslConfigRollbackBaseline -Text $cur }
+        if ($null -ne $sw) {
+            Set-QtEvidenceValue $sw 'rollback_config_hash' (Get-QtTextSha256 $baseline)
+            Write-QtInstallState -State $State -Path $StatePath | Out-Null
+        }
+        if ($configExists -and ($lines.Count -gt 0 -or -not $ExpectedKernelLine)) {
+            # A checkpoint can yield to other writers. Fail before commit when
+            # that change is already visible; the writer closes the last race.
+            $current = ''; $existsNow = Test-QtPath -Path $WslConfigPath
+            if ($existsNow) { $current = Read-QtTextFile -Path $WslConfigPath }
+            if ($existsNow -ne $configExists -or $current -cne $cur) {
+                return [pscustomobject]@{ Ok = $false; Reason = 'KERNEL_ROLLBACK_FAILED'; OfficialKernel = ''; Stage = 'config'; Records = @(); Conflict = 'KERNEL_CONFIG_CONCURRENT_CHANGE' }
+            }
+            Write-QtUtf8NoBom -Path $WslConfigPath -Text $baseline -ExpectedText $cur | Out-Null
+        }
+        $stage = 'shutdown'
+        if ($null -ne $sw) { $sw.rollback_stage = $stage; Write-QtInstallState -State $State -Path $StatePath | Out-Null }
+    } elseif ($lines.Count -gt 0) {
+        return [pscustomobject]@{ Ok = $false; Reason = 'KERNEL_ROLLBACK_FAILED'; OfficialKernel = ''; Stage = 'config'; Records = @(); Conflict = 'KERNEL_LINE_REAPPEARED' }
+    }
 
     # 2. shutdown(再一次,原子段内最多两次 —— W14)
-    $sd = Invoke-QtWslShutdown -Confirmed $ShutdownConfirmed
+    if ($stage -eq 'shutdown') {
+    if ($null -ne $sw) {
+        $previousShutdown = [string](Get-QtEvidenceValue $sw 'rollback_shutdown_boot' '')
+        if ($previousShutdown) {
+            $currentBoot = Get-QtBootIdentity
+            if ($previousShutdown -eq $currentBoot) {
+                return [pscustomobject]@{ Ok = $false; Reason = 'KERNEL_ROLLBACK_FAILED'; OfficialKernel = ''; Stage = 'shutdown'; Records = @(); WaitReboot = $true }
+            }
+            $stage = 'verify'
+        } else {
+            Set-QtEvidenceValue $sw 'rollback_shutdown_boot' (Get-QtBootIdentity)
+            Write-QtInstallState -State $State -Path $StatePath | Out-Null
+        }
+    }
+    $sd = if ($stage -eq 'shutdown') { Invoke-QtWslShutdown -Confirmed $ShutdownConfirmed } else { [pscustomobject]@{ Ok = $true } }
     if (-not $sd.Ok) {
         # 🔴 §2.6.6 不变量②:任何路径结束时 kcheck 都被注销 —— 提前 return 也不能漏
-        $cleanup = Remove-QtKCheck -Directory $KCheckDirectory
+        $cleanup = if ($null -eq $sw) { Remove-QtKCheck -Directory $KCheckDirectory } else { $null }
         return [pscustomobject]@{ Ok = $false; Reason = 'KERNEL_ROLLBACK_FAILED'; OfficialKernel = ''; Stage = 'shutdown'; Records = @($sd.Process); Cleanup = $cleanup }
+    }
+    $stage = 'verify'
+    if ($null -ne $sw) { $sw.rollback_stage = $stage; Write-QtInstallState -State $State -Path $StatePath | Out-Null }
     }
 
     # 3. kcheck uname -r 应为官方版本串
+    $official = [string](Get-QtEvidenceValue $sw 'rollback_uname' '')
+    $records = @()
+    if ($stage -eq 'verify') {
     $u = Invoke-QtWsl -WslArgs @('-d', $script:QtKCheckDistro, '--exec', 'uname', '-r') -TimeoutSec $t.kernel_boot_timeout_s
     $ok = (-not $u.TimedOut) -and ($u.ExitCode -eq 0) -and (Test-QtUnameLooksLikeVersion -Text $u.StdOut)
+    if ($null -ne $sw) { $ok = $ok -and $u.StdOut.Trim() -ceq $sw.baseline_uname }
 
-    # 4. 注销 kcheck(不论成败,§2.6.6 不变量②)
+    $records = @(Get-QtProcessDiagnostic -Result $u -Stage 'rollback_uname')
+    if (-not $ok -and $null -ne $sw) {
+        return [pscustomobject]@{ Ok = $false; Reason = 'KERNEL_ROLLBACK_FAILED'; OfficialKernel = ''; Stage = 'verify'; Records = $records }
+    }
+    if ($ok) { $official = $u.StdOut.Trim() }
+    $stage = 'cleanup'
+    if ($null -ne $sw) {
+        Set-QtEvidenceValue $sw 'rollback_uname' $official
+        $sw.rollback_stage = $stage; Write-QtInstallState -State $State -Path $StatePath | Out-Null
+    }
+    }
+    # Cleanup is resumed only after a durable successful uname result.
+    if ($stage -eq 'cleanup') {
     $cleanup = Remove-QtKCheck -Directory $KCheckDirectory
     if (-not $cleanup.Ok) {
         return [pscustomobject]@{ Ok = $false; Reason = 'KERNEL_ROLLBACK_FAILED'; OfficialKernel = ''; Stage = 'cleanup'; Records = $cleanup.Records; Cleanup = $cleanup }
     }
 
-    if (-not $ok) {
+    if (-not $official) {
         # Restoring configuration is not proof that the kernel recovery succeeded.
         return [pscustomobject]@{ Ok = $false; Reason = 'KERNEL_ROLLBACK_FAILED'; OfficialKernel = ''; Stage = 'verify'; Records = @(Get-QtProcessDiagnostic -Result $u -Stage 'rollback_uname') }
     }
-    return [pscustomobject]@{ Ok = $true; Reason = ''; OfficialKernel = $u.StdOut.Trim(); Stage = ''; Records = @(Get-QtProcessDiagnostic -Result $u -Stage 'rollback_uname') }
+    if ($null -ne $sw) { $sw.rollback_stage = 'complete'; Write-QtInstallState -State $State -Path $StatePath | Out-Null }
+    }
+    return [pscustomobject]@{ Ok = $true; Reason = ''; OfficialKernel = $official; Stage = ''; Records = $records }
 }
 
 function Resolve-QtKernelSwitchFailure {
@@ -471,9 +577,18 @@ function Resolve-QtKernelSwitchFailure {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] $Verify,
-        [Parameter(Mandatory)] $Rollback
+        [Parameter(Mandatory)] $Rollback,
+        $State = $null
     )
     $vr = [string]$Verify.Reason
+    if ($null -ne $State) {
+        $sw = Get-QtKernelSwitchEvidence $State
+        if (-not $sw.original_failure) { $sw.original_failure = $vr }
+        $vr = [string]$sw.original_failure
+        $sw.phase = if ($Rollback.Ok) { 'rolled_back' } else { 'rollback_failed' }
+        $sw.rollback_stage = if ($Rollback.Ok) { 'complete' } else { [string]$Rollback.Stage }
+        $sw.rollback_result = [pscustomobject]@{ ok = [bool]$Rollback.Ok; reason = [string]$Rollback.Reason; official_kernel = [string]$Rollback.OfficialKernel }
+    }
     $detail = ''
     if ((Test-QtHasProperty -Object $Verify -Name 'Message') -and $Verify.Message) { $detail = [string]$Verify.Message }
     $stage = ''

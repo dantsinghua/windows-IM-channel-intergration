@@ -24,4 +24,4 @@ typing-extensions 4.16.0 typing_extensions-4.16.0-py3-none-any.whl 481caa481374e
 typing-inspection 0.4.4 typing_inspection-0.4.4-py3-none-any.whl 65b8397ba37ccbce054456aaccddfc91e6e3083c92824df348d96ca832f3f147
 uvicorn 0.53.0 uvicorn-0.53.0-py3-none-any.whl e8dca71ec86dce5f04e333f0d56cdedf942446e6643b9cea1af0d6d3a02cb03e
 websockets 17.1 websockets-17.1-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl 0c863507ada5805517ca6dff1c524dcd42942efe6304dacf06700878398d21a6
-xunjia-collector-runtime 2.2.12 xunjia_collector_runtime-2.2.12-py3-none-any.whl 699d16cc6d2f799f4b3400b135f4ca2e9e61b055342351d39f72460e2e3552e6
+xunjia-collector-runtime 2.2.22 xunjia_collector_runtime-2.2.22-py3-none-any.whl 885372086ab4cd643c56f7cf397aa955e107be3bf6049fb70bb2e807cbeec508

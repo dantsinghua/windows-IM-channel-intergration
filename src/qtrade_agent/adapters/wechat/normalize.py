@@ -14,7 +14,6 @@
   ⇒ ``fingerprint`` 的 ``media_sha256s`` 为空串(06 §2.9.2 公式:无媒体 = 空串)。
 """
 from __future__ import annotations
-
 import base64
 import json
 import ntpath
@@ -23,6 +22,7 @@ from datetime import datetime
 from typing import Any, Optional
 from urllib.parse import quote
 
+from ..base import native_message_fields
 from ...models import Message, MsgType, Session
 
 # 06 §2.9.1 微信 type 映射(collector 只收 1/3,本系统扩到五类,其余 unknown 保留 raw_ref)
@@ -42,10 +42,7 @@ def ext_msg_id(talker: str, seq: int) -> str:
 
 
 def _first(row: dict[str, Any], *names: str) -> Any:
-    for n in names:
-        if n in row and row[n] is not None:
-            return row[n]
-    return None
+    return next((row[name] for name in names if name in row and row[name] is not None), None)
 
 
 def _ts_ms(raw: Any) -> int:
@@ -114,20 +111,17 @@ def to_message(account_id: str, row: dict[str, Any], *, self_uid: Optional[str] 
     if is_self:
         sender_id = sender_id or self_uid
         sender_name = sender_name or self_nick
+    session = Session(account_id, talker, session_kind(talker), name=str(_first(row, "talkerNickName", "roomName", "") or ""))
     return Message(
-        account_id=account_id, channel="wechat",
-        session=Session(account_id, talker, session_kind(talker), name=str(_first(row, "talkerNickName", "roomName", "") or "")),
-        dir="out" if is_self else "in",                        # 06 §2.12:self 行按出向读回行构造,交给 ingest 合并
+        # 06 §2.12:self 行按出向读回行构造,交给 ingest 合并
+        # 读回行已在聊天记录里;入向行 store 恒置 DELIVERED
+        **native_message_fields(account_id, session, "wechat", "chatlog", is_self),
         type=mtype,
         text=str(text) if text is not None else None,
         ts_ms=_ts_ms(_first(row, "time", "ts", "createTime")),
-        source="chatlog",
         ext_msg_id=ext_msg_id(talker, seq),
-        dedup_kind="native",
         sender_id=str(sender_id) if sender_id is not None else None,
         sender_name=str(sender_name) if sender_name is not None else None,
-        self=is_self,
-        state="DELIVERED",                                     # 读回行已在聊天记录里;入向行 store 恒置 DELIVERED
         media=_media_of(row, mtype, self_uid),
         revoked=revoked,
         raw_ref=raw_ref,

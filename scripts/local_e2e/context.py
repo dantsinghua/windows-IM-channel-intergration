@@ -1,6 +1,5 @@
 """Explicit local development inputs. This file contains no workstation identity."""
 from __future__ import annotations
-
 import hashlib
 import json
 import os

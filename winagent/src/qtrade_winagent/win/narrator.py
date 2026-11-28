@@ -1,6 +1,5 @@
 """Owned Narrator process identities and handle-bound termination."""
 from __future__ import annotations
-
 import ctypes
 import ntpath
 import os

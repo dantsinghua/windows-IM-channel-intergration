@@ -18,7 +18,6 @@ LocalSystem 在 Session 0 解析到的是 ``systemprofile\\.wslconfig``,**不是
 ② ``/proc/filesystems`` 里有 ``binder``;③ **实际 mount 测试**(挂 binderfs 并读回三设备)。**三段全过**才算可用。
 """
 from __future__ import annotations
-
 import asyncio
 import os
 import re
@@ -59,10 +58,7 @@ BACKUP_SUFFIX_FMT = "bak-%Y%m%d-%H%M%S"              # R6-14:统一 bak-<yyyyMMd
 KERNEL_MARKER = "binder"                             # 判据①:uname -r 含我方 binder 内核标识
 BINDERFS_DEVICES = ("binder", "binder_ctl", "binderfs_features")   # 判据③ 读回三设备
 
-
 # ---------------------------------------------------------------------- .wslconfig 逐行解析
-
-
 @dataclass
 class WslConfigFile:
     """逐行模型:保留原文顺序、注释与未知键(R2「不整文件覆盖」的实现基础)。"""
@@ -74,53 +70,38 @@ class WslConfigFile:
 
     def values(self) -> dict[str, tuple[str, str]]:
         """→ ``{key: (section, value)}``;键名大小写按原文,查找时不敏感。"""
-        out: dict[str, tuple[str, str]] = {}
+        return {k: (s, v) for _, s, k, v in self._entries() if k is not None}
+
+    def _entries(self):
         section = ""
-        for line in self.lines:
-            s = line.strip()
-            if s.startswith("[") and s.endswith("]"):
-                section = s[1:-1].strip()
-                continue
-            if not s or s.startswith(("#", ";")) or "=" not in s:
-                continue
-            k, _, v = s.partition("=")
-            out[k.strip()] = (section, v.strip())
-        return out
+        for i, line in enumerate(self.lines):
+            text = line.strip()
+            if text.startswith("[") and text.endswith("]"):
+                section = text[1:-1].strip()
+                yield i, section, None, None
+            elif "=" in text and not text.startswith(("#", ";")):
+                key, _, value = text.partition("=")
+                yield i, section, key.strip(), value.strip()
 
     def get(self, key: str) -> Optional[str]:
-        for k, (_, v) in self.values().items():
-            if k.lower() == key.lower():
-                return v
-        return None
+        return next((v for k, (_, v) in self.values().items() if k.lower() == key.lower()), None)
 
     def set(self, key: str, value: str, section: str) -> None:
         """就地改已有键;没有则插到该段末尾;段不存在则追加新段。**其余行一字不动**。"""
-        cur_section = ""
-        for i, line in enumerate(self.lines):
-            s = line.strip()
-            if s.startswith("[") and s.endswith("]"):
-                cur_section = s[1:-1].strip()
-                continue
-            if "=" in s and not s.startswith(("#", ";")):
-                k = s.split("=", 1)[0].strip()
-                if k.lower() == key.lower() and cur_section.lower() == section.lower():
-                    self.lines[i] = f"{k}={value}"
-                    return
-        idx = None
-        cur_section = ""
-        for i, line in enumerate(self.lines):
-            s = line.strip()
-            if s.startswith("[") and s.endswith("]"):
-                if cur_section.lower() == section.lower():
-                    idx = i
-                    break
-                cur_section = s[1:-1].strip()
-        if cur_section.lower() == section.lower() and idx is None:
-            idx = len(self.lines)
-        if idx is None:
-            self.lines += ([""] if self.lines and self.lines[-1].strip() else []) + [f"[{section}]", f"{key}={value}"]
+        in_section = section == ""
+        end = None
+        for i, name, field, _ in self._entries():
+            if field is None:
+                if in_section and end is None:
+                    end = i
+                in_section = name.lower() == section.lower()
+            elif in_section and field.lower() == key.lower():
+                self.lines[i] = f"{field}={value}"
+                return
+        if end is not None or in_section:
+            self.lines.insert(len(self.lines) if end is None else end, f"{key}={value}")
         else:
-            self.lines.insert(idx, f"{key}={value}")
+            self.lines += ([""] if self.lines and self.lines[-1].strip() else []) + [f"[{section}]", f"{key}={value}"]
 
     def text(self) -> str:
         return "\n".join(self.lines) + ("\n" if self.lines else "")
@@ -130,10 +111,7 @@ def esc_path(p: str) -> str:
     """``.wslconfig`` 里的 Windows 路径要**反斜杠转义**(04 §2.7.1 ``kernel``/``crashDumpFolder`` 行)。"""
     return p.replace("\\", "\\\\") if "\\\\" not in p else p
 
-
 # ---------------------------------------------------------------------- wslctl
-
-
 @dataclass
 class KernelVerdict:
     """#26 ``POST /wa/v1/wsl/kernel/verify`` 的返回:``{ok, uname, binder_fs, binderfs_mount}``(02 §3.6 字段逐字)。"""
@@ -237,10 +215,12 @@ class WslCtl:
 
     def list_backups(self) -> list[str]:
         try:
-            names = sorted(n for n in os.listdir(self._backup_dir) if n.startswith(".wslconfig."))
+            return self._backup_names()
         except OSError:
             return []
-        return names
+
+    def _backup_names(self) -> list[str]:
+        return sorted(n for n in os.listdir(self._backup_dir) if n.startswith(".wslconfig."))
 
     def _backup(self, text: str) -> Optional[str]:
         """R1:改前必备份,保留最近 ``backup_keep`` 份。备份目录是**服务**的提权半(``%ProgramData%``)。"""
@@ -251,8 +231,7 @@ class WslCtl:
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(text)
             keep = self._cfg.backup_keep
-            olds = sorted(n for n in os.listdir(self._backup_dir) if n.startswith(".wslconfig."))
-            for n in olds[:-keep] if len(olds) > keep else []:
+            for n in self._backup_names()[:-keep]:
                 os.remove(os.path.join(self._backup_dir, n))
             return path
         except OSError as e:

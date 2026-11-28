@@ -7,6 +7,8 @@ import base64
 import pytest
 
 from qtrade_agent.adapters.qidian.ui import QidianUi, load_profiles
+from tests.test_qidian_private_direct_identity import navigation_taps
+from tests.test_qidian_private_direct_identity import native_profile_pages, native_search_fixture
 from tests.test_qidian_ui import PKG, Clk, UiFakeAdb, acct, node, tree
 
 
@@ -46,7 +48,11 @@ class SearchResultsAdb(UiFakeAdb):
                       bounds="[20,260][250,300]", clickable="false") + "</node>")
         return tree(node(rid=f"{PKG}:id/et_search_keyword", text=self.query), heading, row)
 
+    @native_profile_pages
     async def shell(self, serial, cmd):
+        native = native_search_fixture(self, cmd)
+        if native is not None:
+            return native
         if cmd.startswith("am start"):
             self.cmds.append(cmd)
             self.stage = "main"
@@ -154,7 +160,7 @@ async def test_search_timeout_does_not_click_heading_or_type_message_body():
     assert not outcome.ok
     assert outcome.reason == "anchor_not_found:search_result_first"
     assert 3000 <= clock.ms - adb.submitted_ms <= 3250, "搜索必须在配置预算边界停止"
-    assert adb.taps == ["input tap 50 50"]
+    assert navigation_taps(adb, searches=1, proofs=0) == ["input tap 50 50"]
     assert adb.typed == [UID], "超时只能输过查询，不能输入待发正文"
     assert adb.sent == []
 

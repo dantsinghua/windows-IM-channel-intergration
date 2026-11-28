@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@/stores/load-state'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { message } from 'ant-design-vue'
@@ -24,6 +25,10 @@ const datesOpen = ref(false)
 const exportJob = ref<string | null>(null)
 const mediaUrl = ref('')
 const mediaKind = ref('')
+let previewGeneration = 0
+let previewController: AbortController | undefined
+let detailController: AbortController | undefined
+let unmounted = false
 const selected = computed(() => store.selected)
 const types = [{value:'text',label:'文字'},{value:'image',label:'图片'},{value:'voice',label:'语音'},{value:'file',label:'文件'},{value:'video',label:'视频'},{value:'system',label:'系统通知'}]
 const selectedAccount = computed(() => accounts.items.find(a => a.id === store.filter.account_id))
@@ -89,13 +94,31 @@ function jumpToReply(m: Message): void {
 const accountOptions = computed(() => accounts.items.filter(a => a.deleted_ms == null).map(a => ({ value: a.id, label: loggedInName(a) })))
 function time(ts: string): string { return new Date(ts).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}) }
 async function search(): Promise<void> { if(store.qTooShort) return; await store.search(true) }
-function openDetail(m: Message): void { store.selectedId = m.id; detailOpen.value = true; clearMedia(); void store.loadResult(m) }
+function openDetail(m: Message): void {
+  cancelDetail()
+  store.selectedId = m.id
+  detailOpen.value = true
+  detailController = new AbortController()
+  void store.loadResult(m, { signal: detailController.signal })
+}
 function clearMedia(): void { if(mediaUrl.value) URL.revokeObjectURL(mediaUrl.value); mediaUrl.value = '' }
+function cancelPreview(): void {
+  previewGeneration += 1
+  previewController?.abort()
+  previewController = undefined
+  clearMedia()
+}
+function cancelDetail(): void {
+  cancelPreview()
+  detailController?.abort()
+  detailController = undefined
+}
+watch(() => JSON.stringify([detailOpen.value, selected.value?.account_id, selected.value?.id]), cancelDetail, { flush: 'sync' })
 async function selectSession(id: string | null): Promise<void> { store.selectedSessionId = id; await search() }
 async function changeAccount(id?: string): Promise<void> { store.filter.account_id=id; store.selectedSessionId=null; await Promise.all([store.loadSessions(),search()]) }
 async function startExport(): Promise<void> {
   try { const r=await messagesApi.export({fmt:'csv',with_media:'none',filter:{...store.filter,...(store.selectedSessionId ? {session_id:store.selectedSessionId} : {})}}); exportJob.value=r.job_id }
-  catch(e) { message.error(e instanceof Error ? e.message : String(e)) }
+  catch(e) { message.error(errorMessage(e)) }
 }
 async function onExportDone(job: Job): Promise<void> {
   exportJob.value=null
@@ -105,17 +128,36 @@ async function onExportDone(job: Job): Promise<void> {
   catch (e) { message.error(e instanceof Error ? e.message : '文件保存未完成，请重新导出') }
 }
 async function openMedia(sha: string,kind: string): Promise<void> {
-  try { const r=await messagesApi.media(sha); if(!r.blob){message.info('媒体正在下载，请稍后重试');return} clearMedia(); mediaUrl.value=URL.createObjectURL(r.blob);mediaKind.value=kind }
-  catch(e){message.error(e instanceof Error?e.message:String(e))}
+  cancelPreview()
+  if (!detailOpen.value || !selected.value || unmounted) return
+  const generation = previewGeneration
+  const id = selected.value.id
+  const account = selected.value.account_id
+  const controller = new AbortController()
+  previewController = controller
+  const current = () => !unmounted && detailOpen.value && generation === previewGeneration
+    && selected.value?.id === id && selected.value.account_id === account && !controller.signal.aborted
+    && selected.value.media.some(md => md.sha256 === sha && md.kind === kind && md.state === 'ready')
+  try {
+    const r = await messagesApi.media(sha, { signal: controller.signal })
+    if (!current()) return
+    if (!r.blob) { message.info('媒体正在下载，请稍后重试'); return }
+    mediaUrl.value = URL.createObjectURL(r.blob)
+    mediaKind.value = kind
+  } catch (e) {
+    if (current()) message.error(errorMessage(e))
+  } finally {
+    if (current()) previewController = undefined
+  }
 }
 async function downloadMedia(sha: string): Promise<void> {
   try{const r=await messagesApi.media(sha);if(!r.blob){message.info('媒体正在下载');return}if(window.qt){await window.qt.files.saveAs(`${(r.sha256??sha).slice(0,12)}.bin`,r.blob.type,new Uint8Array(await r.blob.arrayBuffer()))}else{message.info('请在机器人采集终端保存附件')}}
-  catch(e){message.error(e instanceof Error?e.message:String(e))}
+  catch(e){message.error(errorMessage(e))}
 }
 function applyRoute(): void { if(typeof route.query.account_id==='string'){store.filter.account_id=route.query.account_id;store.selectedSessionId=null} }
 watch(()=>route.query.account_id,async()=>{applyRoute();await Promise.all([store.loadSessions(),search()])})
 onMounted(async()=>{applyRoute();if(!accounts.items.length)await accounts.load();await store.loadSessions().catch(()=>undefined);await store.search(true)})
-onUnmounted(()=>{events.narrowMessages([]);clearMedia();clearTimeout(highlightTimer)})
+onUnmounted(()=>{unmounted=true;events.narrowMessages([]);cancelDetail();clearTimeout(highlightTimer)})
 </script>
 <template>
   <div class="qt-page messages-page">

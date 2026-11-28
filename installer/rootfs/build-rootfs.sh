@@ -35,6 +35,8 @@ KEEP_WORK=0
 REDROID_REF='redroid/redroid:11.0.0-latest'
 NAPCAT_REF='mlikiowa/napcat-docker:v4.18.28'
 
+# Native build steps shared by the rootfs assembler.
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --source-root) SOURCE_ROOT="$2"; shift 2 ;;
@@ -264,20 +266,20 @@ jq -n \
     --arg prof_ver "$PROFILES_VERSION" --arg prof_sha "$(sha "$P/device_profiles.json")" \
     --arg rootfs_ver "$ROOTFS_VERSION" --arg built "$(date -Is)" \
     '{
-        rootfs_version: $rootfs_ver,
-        built_at: $built,
-        agent_wheel:     { path: $wheel_path, version: $wheel_ver, sha256: $wheel_sha },
-        requirements_lock: { path: "/opt/qtrade/agent/requirements.lock", packages: $lock_pkgs, sha256: $lock_sha },
-        wheel_manifest:  { path: "/opt/qtrade/agent/wheels.expected", packages: $manifest_pkgs, sha256: $manifest_sha },
-        redroid_image:   $redroid,
-        napcat_image:    $napcat,
-        adb:             { path: "/opt/qtrade/platform-tools/adb", version: $adb_ver, sha256: $adb_sha },
-        scrcpy_server:   { path: "/opt/qtrade/scrcpy/scrcpy-server", version: $scrcpy_ver, sha256: $scrcpy_sha },
-        frida_server:    { path: ("/opt/qtrade/frida/" + $frida_name), version: $frida_ver, sha256: $frida_sha },
-        adbkeyboard_apk: { path: "/opt/qtrade/apk/ADBKeyboard.apk", version: $apk_ver, sha256: $apk_sha },
-        qidian_apk: { path: "/opt/qtrade/apk/qidian.apk", version: $qidian_ver, sha256: $qidian_sha },
-        device_profiles: { path: "/opt/qtrade/agent/data/device_profiles.json", version: $prof_ver, sha256: $prof_sha }
-     }' > "$STAGE/etc/qtrade/contents.json"
+            rootfs_version: $rootfs_ver,
+            built_at: $built,
+            agent_wheel:     { path: $wheel_path, version: $wheel_ver, sha256: $wheel_sha },
+            requirements_lock: { path: "/opt/qtrade/agent/requirements.lock", packages: $lock_pkgs, sha256: $lock_sha },
+            wheel_manifest:  { path: "/opt/qtrade/agent/wheels.expected", packages: $manifest_pkgs, sha256: $manifest_sha },
+            redroid_image:   $redroid,
+            napcat_image:    $napcat,
+            adb:             { path: "/opt/qtrade/platform-tools/adb", version: $adb_ver, sha256: $adb_sha },
+            scrcpy_server:   { path: "/opt/qtrade/scrcpy/scrcpy-server", version: $scrcpy_ver, sha256: $scrcpy_sha },
+            frida_server:    { path: ("/opt/qtrade/frida/" + $frida_name), version: $frida_ver, sha256: $frida_sha },
+            adbkeyboard_apk: { path: "/opt/qtrade/apk/ADBKeyboard.apk", version: $apk_ver, sha256: $apk_sha },
+            qidian_apk: { path: "/opt/qtrade/apk/qidian.apk", version: $qidian_ver, sha256: $qidian_sha },
+            device_profiles: { path: "/opt/qtrade/agent/data/device_profiles.json", version: $prof_ver, sha256: $prof_sha }
+         }' > "$STAGE/etc/qtrade/contents.json"
 
 # CI 要把同一份填进 manifest.rootfs_contents(§2.2.1「两处必须逐字一致」),
 # 所以在构建目录旁边也留一份,别让人再从 tar 里抠。

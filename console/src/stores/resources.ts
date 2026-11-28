@@ -1,5 +1,6 @@
 /** `resources` store:ResourcePool + 监控快照(§7.6 / 02 #77) */
 import { defineStore } from 'pinia'
+import { useLoadState, errorMessage } from './load-state'
 import { computed, ref } from 'vue'
 import { resourcesApi } from '@/api/client'
 import type { MetricsSnapshot, QtEvent, ResourcePool } from '@/api/types'
@@ -9,8 +10,7 @@ import { useEventsStore } from './events'
 export const useResourcesStore = defineStore('resources', () => {
   const pool = ref<ResourcePool | null>(null)
   const metrics = ref<MetricsSnapshot | null>(null)
-  const loading = ref(false)
-  const error = ref<string | null>(null)
+  const { loading, error, runLoad } = useLoadState()
   const metricsError = ref<string | null>(null)
   const lastAt = ref<string | null>(null)
 
@@ -21,17 +21,11 @@ export const useResourcesStore = defineStore('resources', () => {
   const canCancelPending = computed(() => hasPending.value && pendingLoginSessionId.value !== '')
   const canAdd = computed(() => pool.value?.can_add ?? ({ qidian: 0, qq: 0, wechat: 0 } as Record<Channel, number>))
 
-  async function load(): Promise<void> {
-    loading.value = true
-    error.value = null
-    try {
-      pool.value = await resourcesApi.get()
+  function load(): Promise<void> {
+    return runLoad(() => resourcesApi.get(), result => {
+      pool.value = result
       lastAt.value = new Date().toISOString()
-    } catch (e) {
-      error.value = e instanceof Error ? e.message : String(e)
-    } finally {
-      loading.value = false
-    }
+    })
   }
 
   async function loadMetrics(): Promise<void> {
@@ -41,7 +35,7 @@ export const useResourcesStore = defineStore('resources', () => {
       metricsError.value = null
       lastAt.value = new Date().toISOString()
     } catch (e) {
-      metricsError.value = e instanceof Error ? e.message : String(e)
+      metricsError.value = errorMessage(e)
     } finally {
       loading.value = false
     }

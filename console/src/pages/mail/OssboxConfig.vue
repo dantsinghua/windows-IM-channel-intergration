@@ -4,47 +4,7 @@ import { ossboxApi } from '@/api/client'
 import { ApiFailure } from '@/api/http'
 import type { OssboxAuthenticationResult, OssboxSettingsInput, OssboxSettingsResponse } from '@/api/types'
 import { useSessionStore } from '@/stores/session'
-
-const emit = defineEmits<{ saved: [] }>()
-const session = useSessionStore()
-const saved = ref<OssboxSettingsResponse | null>(null)
-const institution = computed(() => saved.value?.institution_runtime)
-let statusTimer: ReturnType<typeof setInterval> | undefined
-let statusRequest: AbortController | undefined
-const statusError = ref('')
-const now = ref(Date.now() / 1000)
-async function refreshRuntime() {
-  if (!alive || !institution.value || busy.value || statusRequest || session.gateVisible) return
-  const previous = saved.value
-  const controller = new AbortController(); statusRequest = controller
-  const deadline = setTimeout(() => controller.abort(), 10000)
-  try {
-    const result = await ossboxApi.get(controller.signal)
-    if (alive && !controller.signal.aborted && !session.gateVisible && saved.value === previous && saved.value && result.relay.workbench_id === saved.value.relay.workbench_id) {
-      saved.value = { ...saved.value, state: result.state, applied: result.applied, restart_required: result.restart_required, institution_runtime: result.institution_runtime }
-      statusError.value = ''
-    }
-  } catch { if (alive) statusError.value = '运行状态读取失败；不能据旧缓存判断已上报。' }
-  finally { clearTimeout(deadline); if (statusRequest === controller) statusRequest = undefined }
-}
-const tlsFields = ['client_cert_file', 'client_key_file', 'ca_file'] as const
-const relayForm = reactive({ base_url: '', workbench_name: '', key: '', sm4_key: '', client_cert_file: '', client_key_file: '', ca_file: '' })
-const loaded = ref(false)
-const busy = ref<'' | 'load' | 'save' | 'test'>('')
-const note = ref('')
-const authenticated = ref<OssboxAuthenticationResult | null>(null)
-const locked = computed(() => !loaded.value || session.gateVisible || session.draining || busy.value === 'save')
-const missingWorkbenchName = computed(() => !relayForm.workbench_name.trim())
-let revision = 0
-let alive = true
-let activeRequest: AbortController | null = null
-let activeTimer: ReturnType<typeof setTimeout> | null = null
-
-watch(relayForm, () => {
-  revision += 1
-  authenticated.value = null
-  note.value = ''
-}, { deep: true, flush: 'sync' })
+import { normalizeInstitutionReporting, type CollectorProgress, type CollectorStage } from '@/api/institution-reporting'
 
 function errorText(error: unknown, operation: string): string {
   // 不显示服务端原始报错或请求内容，防止上游错误响应意外带回口令。
@@ -78,6 +38,60 @@ function errorText(error: unknown, operation: string): string {
   return `${operation}失败，请检查配置或服务连接后重试。`
 }
 
+const emit = defineEmits<{ saved: [] }>()
+const session = useSessionStore()
+const saved = ref<OssboxSettingsResponse | null>(null)
+const institution = computed(() => normalizeInstitutionReporting(saved.value?.institution_runtime))
+let statusTimer: ReturnType<typeof setInterval> | undefined
+let statusRequest: AbortController | undefined
+const statusError = ref('')
+const now = ref(Date.now() / 1000)
+const stageLabels: Record<CollectorStage, string> = {
+  idle: '本轮完成', native_publication: '原生事实入账与发布', downlink: '下行处理',
+  receive_only: '仅接收落盘', degraded: '降级运行', unknown: '阶段待核验',
+}
+function progressHealth(progress: CollectorProgress): string {
+  if (progress.error || progress.stage === 'receive_only' || progress.stage === 'degraded') return '已降级'
+  if (statusError.value || !institution.value?.active || progress.stage === 'unknown'
+      || progress.last_poll_at === null || now.value < progress.last_poll_at || now.value - progress.last_poll_at >= 60) return '进展待核验'
+  return '最近轮询有进展'
+}
+function progressTime(value: number | null): string {
+  return value === null ? '尚无成功记录' : new Date(value * 1000).toLocaleString()
+}
+async function refreshRuntime() {
+  if (!alive || !institution.value || busy.value || statusRequest || session.gateVisible) return
+  const previous = saved.value
+  const controller = new AbortController(); statusRequest = controller
+  const deadline = setTimeout(() => controller.abort(), 10000)
+  try {
+    const result = await ossboxApi.get(controller.signal)
+    if (alive && !controller.signal.aborted && !session.gateVisible && saved.value === previous && saved.value && result.relay.workbench_id === saved.value.relay.workbench_id) {
+      saved.value = { ...saved.value, state: result.state, applied: result.applied, restart_required: result.restart_required, institution_runtime: result.institution_runtime }
+      statusError.value = ''
+    }
+  } catch { if (alive) statusError.value = '运行状态读取失败；不能据旧缓存判断已上报。' }
+  finally { clearTimeout(deadline); if (statusRequest === controller) statusRequest = undefined }
+}
+const tlsFields = ['client_cert_file', 'client_key_file', 'ca_file'] as const
+const relayForm = reactive({ base_url: '', workbench_name: '', key: '', sm4_key: '', client_cert_file: '', client_key_file: '', ca_file: '' })
+const loaded = ref(false)
+const busy = ref<'' | 'load' | 'save' | 'test'>('')
+const note = ref('')
+const authenticated = ref<OssboxAuthenticationResult | null>(null)
+const locked = computed(() => !loaded.value || session.gateVisible || session.draining || busy.value === 'save')
+const missingWorkbenchName = computed(() => !relayForm.workbench_name.trim())
+let revision = 0
+let alive = true
+let activeRequest: AbortController | null = null
+let activeTimer: ReturnType<typeof setTimeout> | null = null
+
+watch(relayForm, () => {
+  revision += 1
+  authenticated.value = null
+  note.value = ''
+}, { deep: true, flush: 'sync' })
+
 function finishRequest(controller: AbortController): void {
   if (activeRequest !== controller) return
   if (activeTimer) clearTimeout(activeTimer)
@@ -101,44 +115,41 @@ function setRequestTimeout(controller: AbortController, ms: number, submittedRev
   }, ms)
 }
 
+function invalidInput(message: string): null {
+  note.value = message
+  return null
+}
+
 function requestBody(): OssboxSettingsInput | null {
   const workbenchName = relayForm.workbench_name.trim()
-  if (!workbenchName || Array.from(workbenchName).length > 128) {
-    note.value = '请填写 1 至 128 个字符的工作台名称。'
-    return null
-  }
+  if (!workbenchName || Array.from(workbenchName).length > 128) return invalidInput('请填写 1 至 128 个字符的工作台名称。')
   const baseUrl = relayForm.base_url.trim()
   try {
     const url = new URL(baseUrl)
     if (!/^https:\/\/[^/?#\s]+\/?$/i.test(baseUrl) || url.protocol !== 'https:' || url.pathname !== '/' || url.username || url.password) throw new Error()
   } catch {
-    note.value = '请填写有效的 HTTPS 根地址，不要携带路径、用户名、密码、查询参数或片段。'
-    return null
+    return invalidInput('请填写有效的 HTTPS 根地址，不要携带路径、用户名、密码、查询参数或片段。')
   }
   const body: OssboxSettingsInput = { base_url: baseUrl, workbench_name: workbenchName }
   for (const key of tlsFields) {
     if (relayForm[key] || saved.value?.relay[key]) body[key] = relayForm[key]
   }
-  if (!relayForm.key && !saved.value?.relay.key_configured) {
-    note.value = '请填写 key。'
-    return null
-  }
-  if (!relayForm.sm4_key && !saved.value?.relay.sm4_key_configured) {
-    note.value = '请填写 sm4_key。'
-    return null
-  }
-  if (relayForm.key && new TextEncoder().encode(relayForm.key).length > 4096) {
-    note.value = 'key 的 UTF-8 长度不能超过 4096 字节。'
-    return null
-  }
-  if (relayForm.sm4_key && new TextEncoder().encode(relayForm.sm4_key).length !== 16) {
-    note.value = 'sm4_key 必须恰好为 16 个 UTF-8 字节；中文等字符通常占多个字节。'
-    return null
-  }
+  if (!relayForm.key && !saved.value?.relay.key_configured) return invalidInput('请填写 key。')
+  if (!relayForm.sm4_key && !saved.value?.relay.sm4_key_configured) return invalidInput('请填写 sm4_key。')
+  if (relayForm.key && new TextEncoder().encode(relayForm.key).length > 4096) return invalidInput('key 的 UTF-8 长度不能超过 4096 字节。')
+  if (relayForm.sm4_key && new TextEncoder().encode(relayForm.sm4_key).length !== 16) return invalidInput('sm4_key 必须恰好为 16 个 UTF-8 字节；中文等字符通常占多个字节。')
   // 不 trim 密钥；空输入表示保留已保存值，不发送占位符或空串。
   if (relayForm.key) body.key = relayForm.key
   if (relayForm.sm4_key) body.sm4_key = relayForm.sm4_key
   return body
+}
+
+function fillRelayForm(relay: OssboxSettingsResponse['relay']): void {
+  relayForm.base_url = relay.base_url
+  relayForm.workbench_name = relay.workbench_name
+  for (const key of tlsFields) relayForm[key] = relay[key] ?? ''
+  relayForm.key = ''
+  relayForm.sm4_key = ''
 }
 
 async function loadSettings(): Promise<void> {
@@ -153,11 +164,7 @@ async function loadSettings(): Promise<void> {
     if (!alive || activeRequest !== controller || controller.signal.aborted) return
     // Apply the complete form only after a successful, current read.
     saved.value = result
-    relayForm.base_url = result.relay.base_url
-    relayForm.workbench_name = result.relay.workbench_name
-    for (const key of tlsFields) relayForm[key] = result.relay[key] ?? ''
-    relayForm.key = ''
-    relayForm.sm4_key = ''
+    fillRelayForm(result.relay)
     // GET 同样受后端 admin 权限保护，成功后才开放配置操作。
     loaded.value = true
   } catch (error) {
@@ -195,11 +202,7 @@ async function submit(operation: 'save' | 'test'): Promise<void> {
         note.value = `${relayNote}页面上的后续修改尚未保存。`
         return
       }
-      relayForm.base_url = result.relay.base_url
-      relayForm.workbench_name = result.relay.workbench_name
-      for (const key of tlsFields) relayForm[key] = result.relay[key] ?? ''
-      relayForm.key = ''
-      relayForm.sm4_key = ''
+      fillRelayForm(result.relay)
       note.value = relayNote
       emit('saved')
     }
@@ -274,7 +277,14 @@ onUnmounted(() => {
     <template v-if="saved && institution">
       <p data-testid="ossbox-save-status">{{ saved.applied ? '配置已由采集服务装载。' : '配置尚未由采集服务应用。' }}{{ saved.restart_required ? '保存版本与运行版本不同；需完成受控切换。' : '' }}</p>
       <section data-testid="institution-reporting-status">
-        <p>机构文件通道：{{ institution.active ? '已运行' : '已停止' }} · 采集账号工作进程 {{ institution.account_workers }}</p>
+        <p>机构文件通道：{{ institution.active ? '已运行（不代表业务健康）' : '已停止' }} · 采集账号工作进程 {{ institution.account_workers }}</p>
+        <p v-if="!Object.keys(institution.collector_progress).length">采集进展待核验，尚无账号进度记录。</p>
+        <div v-for="(progress, aid) in institution.collector_progress" :key="aid" data-testid="collector-progress">
+          <p>{{ aid }}：{{ progressHealth(progress) }} · 当前阶段：{{ stageLabels[progress.stage] }}</p>
+          <p v-if="progress.error" role="alert">失败阶段：{{ stageLabels[progress.failure_stage || progress.stage] }} · {{ progress.error }}</p>
+          <p>最后成功轮询：{{ progressTime(progress.last_poll_at) }}；最后成功上传：{{ progressTime(progress.last_publication_at) }}。</p>
+          <p>最近原生发布检查通过：{{ progressTime(progress.last_native_flush_at) }}。仅接收落盘不代表业务已处理，上传成功不代表对端已确认。</p>
+        </div>
         <p>最近目录上传：{{ institution.last_directory_at ? new Date(institution.last_directory_at * 1000).toLocaleString() : '尚无成功记录' }}。上传完成不代表内网已接收。</p>
         <p v-if="statusError" role="alert">{{ statusError }}</p>
         <p v-for="(code, component) in institution.errors" :key="component" role="alert">{{ component }}：{{ code }}</p>

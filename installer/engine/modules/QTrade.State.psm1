@@ -48,10 +48,7 @@ function New-QtInstallState {
         建一份空的 install_state(docs/03 §2.3 schema 逐字段)。
     #>
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string] $PackageVersion,
-        [datetime] $At
-    )
+    param([Parameter(Mandatory)][string] $PackageVersion, [datetime] $At)
     if (-not $PSBoundParameters.ContainsKey('At')) { $At = Get-QtNow }
     $iso = Get-QtIso8601 -At $At
     return [pscustomobject]@{
@@ -86,6 +83,64 @@ function Read-QtInstallState {
     return ($text | ConvertFrom-Json)
 }
 
+function Add-QtHistory {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] $State,
+        [Parameter(Mandatory)][AllowEmptyString()][string] $From,
+        [Parameter(Mandatory)][string] $To,
+        [string] $Note = '',
+        [datetime] $At
+    )
+    if (-not $PSBoundParameters.ContainsKey('At')) { $At = Get-QtNow }
+    $entry = [pscustomobject]@{ at = (Get-QtIso8601 -At $At); from = $From; to = $To; note = $Note }
+    $State.history = @($State.history) + $entry
+    return $State
+}
+
+function Set-QtSubstate {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] $State, [Parameter(Mandatory)][AllowEmptyString()][string] $Substate)
+    $State.substate = $Substate
+    return $State
+}
+
+function Clear-QtParked {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] $State)
+    $State.parked = $null
+    return $State
+}
+
+function Test-QtParked {
+    [CmdletBinding()][OutputType([bool])]
+    param([Parameter(Mandatory)] $State)
+    return ($null -ne $State.parked)
+}
+
+function Get-QtRegisteredStepCheck {
+    [CmdletBinding()]
+    param([string] $Step)
+    if ($Step) {
+        if ($script:QtStepChecks.ContainsKey($Step)) { return $script:QtStepChecks[$Step] }
+        return $null
+    }
+    return $script:QtStepChecks
+}
+
+function Clear-QtStepChecks { [CmdletBinding()] param() $script:QtStepChecks = @{} }
+
+function Clear-QtRunOnce {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] $State,
+        [string] $RegistryPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce'
+    )
+    Remove-QtRegistryValue -Path $RegistryPath -Name 'QTradeSetupResume'
+    $State.resume.runonce_armed = $false
+    return $State
+}
+
 function Write-QtInstallState {
     <#
     .SYNOPSIS
@@ -106,21 +161,6 @@ function Write-QtInstallState {
     [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding($false)))
     Move-QtFileAtomic -Source $tmp -Destination $Path | Out-Null
     return $Path
-}
-
-function Add-QtHistory {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] $State,
-        [Parameter(Mandatory)][AllowEmptyString()][string] $From,
-        [Parameter(Mandatory)][string] $To,
-        [string] $Note = '',
-        [datetime] $At
-    )
-    if (-not $PSBoundParameters.ContainsKey('At')) { $At = Get-QtNow }
-    $entry = [pscustomobject]@{ at = (Get-QtIso8601 -At $At); from = $From; to = $To; note = $Note }
-    $State.history = @($State.history) + $entry
-    return $State
 }
 
 function Set-QtState {
@@ -146,13 +186,6 @@ function Set-QtState {
     return $State
 }
 
-function Set-QtSubstate {
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] $State, [Parameter(Mandatory)][AllowEmptyString()][string] $Substate)
-    $State.substate = $Substate
-    return $State
-}
-
 function Set-QtAclHardened {
     <#
     .SYNOPSIS
@@ -165,10 +198,7 @@ function Set-QtAclHardened {
         ACE 明细里有账户名,没必要跟着走(红线 2 的精神)。
     #>
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] $State,
-        [Parameter(Mandatory)][AllowNull()] $Result
-    )
+    param([Parameter(Mandatory)] $State, [Parameter(Mandatory)][AllowNull()] $Result)
     $ok = $false
     $problems = @()
     if ($null -ne $Result) {
@@ -207,19 +237,6 @@ function Set-QtParked {
     return $State
 }
 
-function Clear-QtParked {
-    [CmdletBinding()]
-    param([Parameter(Mandatory)] $State)
-    $State.parked = $null
-    return $State
-}
-
-function Test-QtParked {
-    [CmdletBinding()][OutputType([bool])]
-    param([Parameter(Mandatory)] $State)
-    return ($null -ne $State.parked)
-}
-
 function Split-QtFailedState {
     <#
     .SYNOPSIS
@@ -246,7 +263,10 @@ function Get-QtResumeStep {
     [CmdletBinding()][OutputType([string])]
     param([Parameter(Mandatory)][string] $State)
     $failed = Split-QtFailedState -State $State
-    if ($failed) { return $failed.Step }
+    if ($failed) {
+        if ((Get-QtStateChain) -notcontains $failed.Step) { throw 'RESUME_STEP_UNKNOWN' }
+        return $failed.Step
+    }
     if ($State -eq 'KERNEL_ROLLED_BACK') { return 'WSLCONFIG_WRITTEN' }
     if ($State -eq 'REBOOT_PENDING') { return 'WSL_FEATURE' }
     if ($State -eq 'DONE') { return $null }
@@ -257,31 +277,21 @@ function Get-QtResumeStep {
     return $chain[$i + 1]
 }
 
+. (Join-Path $PSScriptRoot 'QtPart-State-Evidence.ps1')
+
+
+. (Join-Path $PSScriptRoot 'QtPart-State-ResumeFacts.ps1')
+
 function Register-QtStepCheck {
     <#
     .SYNOPSIS
         注册某步的幂等判据(docs/03 §2.3「已完成判据」列)。判据 scriptblock 收一个 $Context,回 [bool]。
     #>
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string] $Step,
-        [Parameter(Mandatory)][scriptblock] $Check
-    )
+    param([Parameter(Mandatory)][string] $Step, [Parameter(Mandatory)][scriptblock] $Check)
     if ((Get-QtStateNames) -notcontains $Step) { throw ('未知步名:{0}' -f $Step) }
     $script:QtStepChecks[$Step] = $Check
 }
-
-function Get-QtRegisteredStepCheck {
-    [CmdletBinding()]
-    param([string] $Step)
-    if ($Step) {
-        if ($script:QtStepChecks.ContainsKey($Step)) { return $script:QtStepChecks[$Step] }
-        return $null
-    }
-    return $script:QtStepChecks
-}
-
-function Clear-QtStepChecks { [CmdletBinding()] param() $script:QtStepChecks = @{} }
 
 function Test-QtStepComplete {
     <#
@@ -290,10 +300,7 @@ function Test-QtStepComplete {
         未注册判据的步同样回 $false(宁可重做,不可误 skip)。
     #>
     [CmdletBinding()][OutputType([bool])]
-    param(
-        [Parameter(Mandatory)][string] $Step,
-        [Parameter(Mandatory)] $Context
-    )
+    param([Parameter(Mandatory)][string] $Step, [Parameter(Mandatory)] $Context)
     if ($Step -eq 'PRECHECK') { return $false }
     $check = Get-QtRegisteredStepCheck -Step $Step
     if ($null -eq $check) { return $false }
@@ -318,17 +325,6 @@ function Set-QtRunOnce {
     $State.resume.runonce_armed = $true
     $State.resume.engine = $EnginePath
     return $value
-}
-
-function Clear-QtRunOnce {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] $State,
-        [string] $RegistryPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce'
-    )
-    Remove-QtRegistryValue -Path $RegistryPath -Name 'QTradeSetupResume'
-    $State.resume.runonce_armed = $false
-    return $State
 }
 
 function ConvertTo-QtWinAgentRow {
@@ -359,4 +355,6 @@ function ConvertTo-QtWinAgentRow {
 Export-ModuleMember -Function Get-QtPaths, New-QtInstallState, Read-QtInstallState, Write-QtInstallState, Set-QtAclHardened,
 Add-QtHistory, Set-QtState, Set-QtSubstate, Set-QtParked, Clear-QtParked, Test-QtParked,
 Split-QtFailedState, Get-QtResumeStep, Register-QtStepCheck, Get-QtRegisteredStepCheck,
-Clear-QtStepChecks, Test-QtStepComplete, Set-QtRunOnce, Clear-QtRunOnce, ConvertTo-QtWinAgentRow
+Clear-QtStepChecks, Test-QtStepComplete, Set-QtRunOnce, Clear-QtRunOnce, ConvertTo-QtWinAgentRow,
+Get-QtEvidenceValue, Set-QtEvidenceValue, Get-QtTextSha256, Get-QtBootIdentity, Get-QtKernelSwitchEvidence, Resolve-QtResumeAction,
+Get-QtResumeFacts, Set-QtStepEvidence

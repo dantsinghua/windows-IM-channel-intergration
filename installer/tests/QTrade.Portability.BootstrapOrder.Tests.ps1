@@ -12,6 +12,8 @@ BeforeAll {
     $ast = [Management.Automation.Language.Parser]::ParseFile(
         $source, [ref]$tokens, [ref]$errors)
     if ($errors.Count) { throw 'Installer source did not parse.' }
+    $stepTransition = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Save-QtStepTransition' }, $true)
+    . ([scriptblock]::Create($stepTransition.Extent.Text))
     $switches = $ast.FindAll({ param($node) $node -is [Management.Automation.Language.SwitchStatementAst] }, $true)
     $bodies = @($switches | ForEach-Object { $_.Clauses } | Where-Object { $_.Item1.Extent.Text -eq "'WINAGENT_INSTALLED'" })
     if ($bodies.Count -ne 1) { throw 'The installer must have one WinAgent installation branch.' }
@@ -33,11 +35,13 @@ Describe 'Installer starts authenticated WinAgent before binding guest credentia
         $script:Failure = ''
         $script:paths = [pscustomobject]@{ Pkg = $TestDrive; WinAgent = $TestDrive; StateFile = (Join-Path $TestDrive 'state.json') }
         $script:state = [pscustomobject]@{ state = 'DISTRO_IMPORTED'; package_version = '1.0.2'; firewall_rules = '';
+            resume = [pscustomobject]@{}
             env = [pscustomobject]@{ install_user_sid = 'S-1-5-21-1111-2222-3333-1001' };
             distro = [pscustomobject]@{ name = 'qtrade' } }
         Mock Invoke-QtProcess { throw 'Real process forbidden.' }
         Mock Invoke-QtWsl { throw 'Real WSL forbidden.' }
         Mock Install-QtVcRedist { [pscustomobject]@{ Ok = $true } }
+        Mock Get-QtFileHash -ParameterFilter { $Path -like '*\app\qtrade-winagent-svc.exe' } { (Get-FileHash -LiteralPath $PSCommandPath).Hash }
         Mock Install-QtWinAgentService { [pscustomobject]@{ Ok = $true } }
         Mock Register-QtWinAgentUserTask { [pscustomobject]@{ Ok = $true } }
         Mock Invoke-QtSc {

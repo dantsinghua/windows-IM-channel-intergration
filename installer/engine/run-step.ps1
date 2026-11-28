@@ -25,6 +25,15 @@ foreach ($m in @('QTrade.Log', 'QTrade.Native', 'QTrade.Exit', 'QTrade.State', '
     Import-Module (Join-Path $modulesDir ($m + '.psm1')) -DisableNameChecking
 }
 
+function Save-QtStepTransition {
+    param($State, $To, $Note, $FailureReason)
+    $failed = $PSBoundParameters.Remove('FailureReason')
+    if ($failed) { $PSBoundParameters['To'] = New-QtFailedState -Step $To -Reason $FailureReason }
+    Set-QtState @PSBoundParameters | Out-Null
+    Write-QtInstallState -State $State -Path $paths.StateFile | Out-Null
+    if ($failed) { return [string]$State.state }
+}
+
 function Write-QtStepResult {
     param(
         [bool] $Ok,
@@ -77,9 +86,7 @@ function Remove-QtStepKCheck {
     $cleanup = Remove-QtKCheck -Directory $paths.KCheck
     if (-not $cleanup.Ok) {
         $failedStep = if ($Step -eq 'KERNEL_STAGED') { 'KERNEL_STAGED' } else { 'KERNEL_VERIFIED' }
-        Set-QtState -State $state -To (New-QtFailedState -Step $failedStep -Reason 'KCHECK_IMPORT_FAILED') | Out-Null
-        Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-        Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $cleanup.Reason `
+        Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state $failedStep -FailureReason 'KCHECK_IMPORT_FAILED') -Reason $cleanup.Reason `
             -ExitName 'E_INSTALL_KCHECK_IMPORT_FAILED' -Message 'The kernel check distribution could not be safely removed.' -Data $cleanup.Records
     }
 }
@@ -104,9 +111,9 @@ if ($StageRoot) {
     }
 }
 
-if ((-not $StageRoot -and $Step -eq 'bootstrap') -or $Step -eq 'verify-kernel') {
+if ((-not $StageRoot -and $Step -eq 'bootstrap') -or $Step -in @('verify-kernel','rollback-kernel')) {
     $resumeState = Read-QtInstallState -Path $paths.StateFile
-    $resumeMode = if ($Step -eq 'verify-kernel') { 'verify-kernel' } else { [string](Get-QtOpt 'mode' 'install') }
+    $resumeMode = if ($Step -in @('verify-kernel','rollback-kernel')) { 'verify-kernel' } else { [string](Get-QtOpt 'mode' 'install') }
     if ($resumeMode -in @('install', 'upgrade') -or $null -eq $resumeState) {
         Write-QtStepResult -Ok $false -Reason 'FULL_INSTALLER_REQUIRED' -ExitName 'E_INSTALL_WAIT_USER' `
             -Message 'Run the complete installer. An installed engine is only for resuming its own interrupted installation.'
@@ -118,7 +125,7 @@ if ((-not $StageRoot -and $Step -eq 'bootstrap') -or $Step -eq 'verify-kernel') 
             -Message 'The installation does not belong to the current Windows user.'
     }
     if ($resumeMode -in @('resume', 'verify-kernel')) {
-        if ($resumeState.state -eq 'DONE' -or
+        if (($Step -ne 'bootstrap' -and (Test-QtHasProperty $resumeState 'state') -and $resumeState.state -eq 'DONE') -or
             $resumeState.package_version -ne [string](Get-QtOpt 'package_version' '0.0.0') -or
             -not (Test-QtHasProperty $resumeState 'package_manifest_sha256') -or
             -not (Test-QtPath -Path $paths.Manifest) -or
@@ -132,7 +139,6 @@ if ((-not $StageRoot -and $Step -eq 'bootstrap') -or $Step -eq 'verify-kernel') 
 Initialize-QtLog -Directory $paths.Logs -Prefix 'install' -Stamp $LogStamp | Out-Null
 Set-QtLogStep -Step $Step
 Set-QtWslLogContext -Path (Get-QtSubLogPath -Name 'wsl') -Step $Step
-
 # ── 载入或新建 install_state ────────────────────────────────────────────────
 $state = Read-QtInstallState -Path $paths.StateFile
 if ($null -eq $state) {
@@ -142,8 +148,23 @@ if ($null -eq $state) {
 }
 
 try {
+    # Capture the boot before actions that may require a later restart.
+    if ($Step -in @('KERNEL_STAGED','WSL_FEATURE','WSL_MSI')) {
+        Set-QtEvidenceValue $state.env 'boot_id' (Get-QtBootIdentity)
+    }
+    if ($Step -in @('KERNEL_SWITCH','verify-kernel','rollback-kernel')) {
+        $intent = if ($Step -eq 'rollback-kernel') { 'rollback-kernel' } else { [string](Get-QtOpt 'resume_intent' 'resume') }
+        $entryFacts = Get-QtResumeFacts -State $state -Paths $paths -Intent $intent
+        $entryAction = Resolve-QtResumeAction -State $state -Facts $entryFacts -Intent $intent
+        $expectedAction = 'RUN_STEP'
+        if ($Step -eq 'verify-kernel') { $expectedAction = 'VERIFY_TARGET' }
+        if ($Step -eq 'rollback-kernel') { $expectedAction = 'ROLLBACK' }
+        if ($entryAction.action -ne $expectedAction -or ($Step -eq 'KERNEL_SWITCH' -and $entryAction.step -ne 'WSLCONFIG_WRITTEN')) {
+            Write-QtStepResult -Ok $false -State $state.state -Reason $entryAction.reason -ExitName 'E_INSTALL_WAIT_USER' `
+                -Message 'The current evidence does not authorize this kernel action.' -Data $entryAction
+        }
+    }
     switch ($Step) {
-
         # ── 引擎启动自检:互斥体 + 残留 kcheck 清理 + 决定从哪步续跑 ──────────
         'bootstrap' {
             # ⚠️ 并发保护(§2.12 的 `Global\QTradeSetup` 互斥体)**不在这里**做:
@@ -151,20 +172,34 @@ try {
             #    它由长驻的引擎进程在 .iss 的 InitializeSetup 里持有(退出码 29)。
             # §2.6.6 不变量②:引擎启动时顺手清理残留 kcheck
             # Cleanup is owned by the verified clean-reinstall transaction.
-            $next = Get-QtResumeStep -State ([string]$state.state)
-            if ($state.substate -eq 'wslconfig_writing') { $next = 'KERNEL_VERIFIED' }
+            $facts = Get-QtResumeFacts -State $state -Paths $paths -Intent ([string](Get-QtOpt 'resume_intent' 'resume'))
+            if ($facts.completed_intent -and $facts.intent_proven -and $facts.identity_matches -and $facts.package_matches -and -not $facts.reason) {
+                Set-QtStepEvidence -State $state -Step $facts.completed_intent -Complete | Out-Null
+                Save-QtStepTransition -State $state -To $facts.completed_intent -Note 'reconciled completed intent'
+                $facts.completed_intent = ''
+                $facts.evidence_revision = $state.resume.revision
+            }
+            $decision = Resolve-QtResumeAction -State $state -Facts $facts -Intent ([string](Get-QtOpt 'resume_intent' 'resume'))
+            $next = $decision.step
+            if ($decision.return_step) {
+                Set-QtEvidenceValue $state.resume 'return_step' $decision.return_step
+                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+            }
             # §2.13 首句:新版本 EXE 检测到 `install_state.state=DONE` 且 `package_version <` 自身即进 upgrade 模式;
             # `>` 则拒绝降级(122)。这里只**建议**模式,真正切换由 .iss 决定。
             $selfVersion = [string](Get-QtOpt -Name 'package_version' -Default '0.0.0')
             $cmp = Compare-QtPackageVersion -Installed ([string]$state.package_version) -Package $selfVersion
             $recommended = 'install'
             if ([string]$state.state -eq 'DONE') {
-                if ($cmp.Kind -eq 'UPGRADE') { $recommended = 'clean-reinstall' }
-                elseif ($cmp.Kind -eq 'DOWNGRADE') { $recommended = 'downgrade-refused' }
-                else { $recommended = 'clean-reinstall' }
+                $recommended = if ($cmp.Kind -eq 'DOWNGRADE') { 'downgrade-refused' } else { 'clean-reinstall' }
             } elseif ([string]$state.state -ne 'PRECHECK') { $recommended = 'resume' }
             Write-QtLog -Message ('上次状态 {0}(更新于 {1});本次从 {2} 继续;建议模式 {3}' -f $state.state, $state.updated_at, $next, $recommended)
             Write-QtStepResult -Ok $true -State ([string]$state.state) -Message '引擎就绪' -Data ([ordered]@{
+                    resume_action    = $decision.action
+                    resume_index     = $decision.index
+                    return_step      = $decision.return_step
+                    resume_reason    = $decision.reason
+                    evidence_revision = $decision.evidence_revision
                     resume_step      = $next
                     parked           = $state.parked
                     log              = (Get-QtLogPath)
@@ -172,19 +207,16 @@ try {
                     installed_version = [string]$state.package_version
                 })
         }
-
         # ── PRECHECK(§2.4):只读,每次都重跑 ────────────────────────────────
         'PRECHECK' {
             $drive = [string](Get-QtOpt -Name 'target_drive' -Default ($paths.Root.Substring(0, 1)))
             $pre = Invoke-QtPreflight -TargetDriveLetter $drive -OurKernelSha256 ([string](Get-QtOpt -Name 'kernel_sha256' -Default ''))
             $state.env = [pscustomobject]$pre.Env
+            Set-QtEvidenceValue $state.env 'boot_id' (Get-QtBootIdentity)
             if (-not $pre.Ok) {
-                Set-QtState -State $state -To (New-QtFailedState -Step 'PRECHECK' -Reason $pre.Reason) | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $pre.Reason -ExitName ('E_INSTALL_' + $pre.Reason) -Message '预检未通过'
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'PRECHECK' -FailureReason $pre.Reason) -Reason $pre.Reason -ExitName ('E_INSTALL_' + $pre.Reason) -Message '预检未通过'
             }
-            Set-QtState -State $state -To 'PRECHECK' -Note 'precheck ok' | Out-Null
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+            Save-QtStepTransition -State $state -To 'PRECHECK' -Note 'precheck ok'
             Write-QtStepResult -Ok $true -State 'PRECHECK' -Message '预检通过' -Data ([ordered]@{ warnings = $pre.Warnings; env = $pre.Env })
         }
 
@@ -219,9 +251,7 @@ try {
                 Write-QtLog -Level 'INFO' -Message ('安装根 ACL {0}:{1}' -f $(if ($aclRes.Changed) { '已收紧' } else { '本就合规' }), $paths.Root)
             } else {
                 Write-QtLog -Level 'ERROR' -Message ('🔴 安装根 ACL 收紧失败({0}):{1}' -f $paths.Root, ($aclRes.Problems -join '; '))
-                Set-QtState -State $state -To (New-QtFailedState -Step 'PAYLOAD_STAGED' -Reason 'ACL_HARDEN_FAILED') | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'ACL_HARDEN_FAILED' -ExitName 'E_INSTALL_ACL_HARDEN_FAILED' `
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'PAYLOAD_STAGED' -FailureReason 'ACL_HARDEN_FAILED') -Reason 'ACL_HARDEN_FAILED' -ExitName 'E_INSTALL_ACL_HARDEN_FAILED' `
                     -Message ('安装目录权限收紧失败,安装已中止。请确认以管理员身份运行,且该目录未被组策略或安全软件锁定:{0}' -f $paths.Root) `
                     -Data ([ordered]@{ acl_hardened = $false; acl_problems = @($aclRes.Problems); path = $paths.Root })
             }
@@ -229,61 +259,52 @@ try {
             $ctx = [pscustomobject]@{ ManifestPath = $paths.Manifest; StageRoot = $paths.Root }
             if (Test-QtStepComplete -Step 'PAYLOAD_STAGED' -Context $ctx) {
                 Set-QtSubstate -State $state -Substate 'skip' | Out-Null
-                Set-QtState -State $state -To 'PAYLOAD_STAGED' -Note 'skip' | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+                Save-QtStepTransition -State $state -To 'PAYLOAD_STAGED' -Note 'skip'
                 Write-QtStepResult -Ok $true -State 'PAYLOAD_STAGED' -Message '载荷已校验(跳过)' -Data ([ordered]@{ acl_hardened = [bool]$aclRes.Ok; acl_problems = @($aclRes.Problems) })
             }
             $manifest = Read-QtManifest -Path $paths.Manifest
             if (-not (Test-QtManifestCoredumpL2 -Manifest $manifest)) {
                 Write-QtLog -Level 'ERROR' -Message 'manifest 的 coredump_l2 不是 "D"(R6-38:只认方案 D),这份包不是合法交付形态'
-                Set-QtState -State $state -To (New-QtFailedState -Step 'PAYLOAD_STAGED' -Reason 'PAYLOAD_CORRUPT') | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'PAYLOAD_CORRUPT' -ExitName 'E_INSTALL_PAYLOAD_CORRUPT' -Message '安装包损坏(内核 coredump_l2 标记不合法)'
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'PAYLOAD_STAGED' -FailureReason 'PAYLOAD_CORRUPT') -Reason 'PAYLOAD_CORRUPT' -ExitName 'E_INSTALL_PAYLOAD_CORRUPT' -Message '安装包损坏(内核 coredump_l2 标记不合法)'
             }
             $v = Invoke-QtPayloadVerify -Manifest $manifest -StageRoot $paths.Root
             if (-not $v.Ok) {
                 $removed = Clear-QtInconsistentPayload -VerifyResult $v
                 Write-QtLog -Level 'ERROR' -Message ('载荷校验失败:缺 {0} 个、不一致 {1} 个;已清理 {2} 个不一致文件' -f $v.Missing.Count, $v.Mismatched.Count, $removed.Count)
-                Set-QtState -State $state -To (New-QtFailedState -Step 'PAYLOAD_STAGED' -Reason 'PAYLOAD_CORRUPT') | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+                Save-QtStepTransition -State $state -To (New-QtFailedState -Step 'PAYLOAD_STAGED' -Reason 'PAYLOAD_CORRUPT')
                 $bad = @($v.CriticalFailed | ForEach-Object { $_.path })
                 Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'PAYLOAD_CORRUPT' -ExitName 'E_INSTALL_PAYLOAD_CORRUPT' `
                     -Message ('安装包损坏({0}),请重新获取安装包' -f ($bad -join ', ')) -Data ([ordered]@{ missing = @($v.Missing | ForEach-Object { $_.path }); mismatched = @($v.Mismatched | ForEach-Object { $_.path }) })
             }
-            Set-QtState -State $state -To 'PAYLOAD_STAGED' -Note ('verified {0}' -f $v.VerifiedCount) | Out-Null
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+            Save-QtStepTransition -State $state -To 'PAYLOAD_STAGED' -Note ('verified {0}' -f $v.VerifiedCount)
             Write-QtStepResult -Ok $true -State 'PAYLOAD_STAGED' -Message ('已校验 {0} 个文件' -f $v.VerifiedCount) -Data ([ordered]@{ acl_hardened = [bool]$aclRes.Ok; acl_problems = @($aclRes.Problems) })
         }
-
         # ── WSL_FEATURE(§2.5.1)──────────────────────────────────────────────
         'WSL_FEATURE' {
             if (Test-QtWslFeaturesEnabled) {
                 Set-QtSubstate -State $state -Substate 'skip' | Out-Null
-                Set-QtState -State $state -To 'WSL_FEATURE' -Note 'skip' | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+                Save-QtStepTransition -State $state -To 'WSL_FEATURE' -Note 'skip'
                 Write-QtStepResult -Ok $true -State 'WSL_FEATURE' -Message 'Windows 组件已启用(跳过)'
             }
             $r = Enable-QtWslFeatures
             if (-not $r.Ok) {
-                $reason = 'FEATURE_ENABLE_FAILED'
-                if ($r.HResult -in @('0x800F0954', '0x800F081F')) { $reason = 'POLICY_BLOCKED' }
-                Set-QtState -State $state -To (New-QtFailedState -Step 'WSL_FEATURE' -Reason $reason) | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $reason -ExitName ('E_INSTALL_' + $reason) -Message ('启用 Windows 组件失败({0})' -f $r.HResult)
+                $reason = if ($r.HResult -in @('0x800F0954', '0x800F081F')) { 'POLICY_BLOCKED' } else { 'FEATURE_ENABLE_FAILED' }
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WSL_FEATURE' -FailureReason $reason) -Reason $reason -ExitName ('E_INSTALL_' + $reason) -Message ('启用 Windows 组件失败({0})' -f $r.HResult)
             }
             if ($r.RestartNeeded) {
+                Set-QtEvidenceValue $state.resume 'boot_id' ([string]$state.env.boot_id)
+                Set-QtEvidenceValue $state.resume 'runonce_pending' $true
+                Save-QtStepTransition -State $state -To 'REBOOT_PENDING' -Note 'features need restart'
                 Set-QtRunOnce -State $state -EnginePath $paths.EngineExe -Mode 'resume' | Out-Null
-                Set-QtState -State $state -To 'REBOOT_PENDING' -Note 'features need restart' | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+                Set-QtEvidenceValue $state.resume 'runonce_pending' $false
+                Save-QtStepTransition -State $state -To 'REBOOT_PENDING' -Note 'features need restart'
                 Install-QtResumeShortcut -EnginePath $paths.EngineExe | Out-Null
                 Write-QtStepResult -Ok $true -State 'REBOOT_PENDING' -ExitName 'E_INSTALL_REBOOT_REQUIRED' `
                     -Message 'Windows 组件已启用,需要重启一次。重启并登录后安装会自动继续(会弹出一次权限确认)。'
             }
-            Set-QtState -State $state -To 'WSL_FEATURE' -Note 'enabled' | Out-Null
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+            Save-QtStepTransition -State $state -To 'WSL_FEATURE' -Note 'enabled'
             Write-QtStepResult -Ok $true -State 'WSL_FEATURE' -Message 'Windows 组件已启用'
         }
-
         # ── WSL_MSI(§2.5.2)──────────────────────────────────────────────────
         'WSL_MSI' {
             $ver = Invoke-QtWsl -WslArgs @('--version') -TimeoutSec 30
@@ -291,22 +312,22 @@ try {
             $bundled = [string](Get-QtOpt -Name 'wsl_msi_version' -Default '2.6.1')
             if ($cur -and ([version]$cur -ge [version]$bundled)) {
                 Set-QtSubstate -State $state -Substate 'skip' | Out-Null   # 只升不降
-                Set-QtState -State $state -To 'WSL_MSI' -Note ('skip, current ' + $cur) | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+                Save-QtStepTransition -State $state -To 'WSL_MSI' -Note ('skip, current ' + $cur)
                 Write-QtStepResult -Ok $true -State 'WSL_MSI' -Message ('WSL {0}(已是新版,不动)' -f $cur)
             }
             $msi = Join-Path $paths.Wsl 'wsl.msi'
             $log = Get-QtSubLogPath -Name 'msiexec'
             $r = Install-QtWslMsi -MsiPath $msi -LogPath $log
             if (-not $r.Ok) {
-                Set-QtState -State $state -To (New-QtFailedState -Step 'WSL_MSI' -Reason 'WSL_MSI_FAILED') | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'WSL_MSI_FAILED' -ExitName 'E_INSTALL_WSL_MSI_FAILED' -Message ('WSL 安装失败,日志:{0}' -f $log)
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WSL_MSI' -FailureReason 'WSL_MSI_FAILED') -Reason 'WSL_MSI_FAILED' -ExitName 'E_INSTALL_WSL_MSI_FAILED' -Message ('WSL 安装失败,日志:{0}' -f $log)
             }
             if ($r.RebootRequired) {
+                Set-QtEvidenceValue $state.resume 'boot_id' ([string]$state.env.boot_id)
+                Set-QtEvidenceValue $state.resume 'runonce_pending' $true
+                Save-QtStepTransition -State $state -To 'REBOOT_PENDING' -Note 'msi 3010'
                 Set-QtRunOnce -State $state -EnginePath $paths.EngineExe -Mode 'resume' | Out-Null
-                Set-QtState -State $state -To 'REBOOT_PENDING' -Note 'msi 3010' | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+                Set-QtEvidenceValue $state.resume 'runonce_pending' $false
+                Save-QtStepTransition -State $state -To 'REBOOT_PENDING' -Note 'msi 3010'
                 Write-QtStepResult -Ok $true -State 'REBOOT_PENDING' -ExitName 'E_INSTALL_REBOOT_REQUIRED' -Message 'WSL 安装完成,需要重启一次'
             }
             Invoke-QtWsl -WslArgs @('--set-default-version', '2') -TimeoutSec 60 | Out-Null
@@ -314,59 +335,53 @@ try {
             $now = Get-QtWslVersionString -Output $ver2.StdOut
             if (-not (Test-QtWslVersionAtLeast -Version $now)) {
                 $reason = 'WSL_BROKEN'
-                Set-QtState -State $state -To (New-QtFailedState -Step 'WSL_MSI' -Reason $reason) | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $reason -ExitName 'E_INSTALL_WSL_BROKEN' `
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WSL_MSI' -FailureReason $reason) -Reason $reason -ExitName 'E_INSTALL_WSL_BROKEN' `
                     -Message ('WSL 不可用({0})' -f (Get-QtWslBrokenReason -Output ($ver2.StdOut + $ver2.StdErr)))
             }
             $state.env.wsl_version = $now
-            Set-QtState -State $state -To 'WSL_MSI' -Note ('installed ' + $now) | Out-Null
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+            Save-QtStepTransition -State $state -To 'WSL_MSI' -Note ('installed ' + $now)
             Write-QtStepResult -Ok $true -State 'WSL_MSI' -Message ('WSL {0}' -f $now)
         }
 
         # ── KERNEL_STAGED(§2.6.1):落盘 + ACL + 指针 + 官方内核上预导入 kcheck ─
         'KERNEL_STAGED' {
-            $manifest = Read-QtManifest -Path $paths.Manifest
-            $k = Get-QtManifestKernel -Manifest $manifest -Line (Get-QtKernelLine)
+            $k = Get-QtManifestKernel -Manifest (Read-QtManifest -Path $paths.Manifest) -Line (Get-QtKernelLine)
             $kernelPath = Join-Path $paths.Kernel ('bzImage-{0}' -f (Get-QtKernelLine))
             if (-not (Test-QtPath -Path $kernelPath) -or (Get-QtFileHash -Path $kernelPath) -ne ([string]$k.sha256).ToLowerInvariant()) {
-                Set-QtState -State $state -To (New-QtFailedState -Step 'KERNEL_STAGED' -Reason 'KERNEL_SHA_MISMATCH') | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'KERNEL_SHA_MISMATCH' -ExitName 'E_INSTALL_KERNEL_SHA_MISMATCH' -Message '内核文件校验失败,请重新获取安装包'
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'KERNEL_STAGED' -FailureReason 'KERNEL_SHA_MISMATCH') -Reason 'KERNEL_SHA_MISMATCH' -ExitName 'E_INSTALL_KERNEL_SHA_MISMATCH' -Message '内核文件校验失败,请重新获取安装包'
             }
             # 🔴 §2.6.1 内核文件 ACL:写完读回复核,不过就按本步既有的失败路径中止。
             #    内核文件被普通用户替换 = 任意内核代码执行,静默失效不可接受。
             $kAcl = Set-QtKernelAcl -Path $kernelPath
             if (-not $kAcl.Ok) {
                 Write-QtLog -Level 'ERROR' -Message ('🔴 内核文件 ACL 收紧失败({0}):{1}' -f $kernelPath, ($kAcl.Problems -join '; '))
-                Set-QtState -State $state -To (New-QtFailedState -Step 'KERNEL_STAGED' -Reason 'ACL_HARDEN_FAILED') | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'ACL_HARDEN_FAILED' -ExitName 'E_INSTALL_ACL_HARDEN_FAILED' `
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'KERNEL_STAGED' -FailureReason 'ACL_HARDEN_FAILED') -Reason 'ACL_HARDEN_FAILED' -ExitName 'E_INSTALL_ACL_HARDEN_FAILED' `
                     -Message ('内核文件权限收紧失败,安装已中止。请确认以管理员身份运行,且该文件未被安全软件锁定:{0}' -f $kernelPath) `
                     -Data ([ordered]@{ acl_problems = @($kAcl.Problems); path = $kernelPath })
             }
             $imp = Import-QtKCheck -Directory $paths.KCheck -TarPath (Join-Path $paths.Wsl 'kcheck-rootfs.tar')
             if (-not $imp.Ok) {
                 Remove-QtStepKCheck
-                Set-QtState -State $state -To (New-QtFailedState -Step 'KERNEL_STAGED' -Reason 'KCHECK_IMPORT_FAILED') | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'KCHECK_IMPORT_FAILED' -ExitName 'E_INSTALL_KCHECK_IMPORT_FAILED' -Message 'qtrade-kcheck import failed; the kernel configuration was not changed.' -Data $imp.Records
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'KERNEL_STAGED' -FailureReason 'KCHECK_IMPORT_FAILED') -Reason 'KCHECK_IMPORT_FAILED' -ExitName 'E_INSTALL_KCHECK_IMPORT_FAILED' -Message 'qtrade-kcheck import failed; the kernel configuration was not changed.' -Data $imp.Records
             }
             $baseline = Test-QtKCheckBaseline
             if (-not $baseline.Ok) {
                 Remove-QtStepKCheck
-                Set-QtState -State $state -To (New-QtFailedState -Step 'KERNEL_STAGED' -Reason $baseline.Reason) | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $baseline.Reason -ExitName ('E_INSTALL_' + $baseline.Reason) `
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'KERNEL_STAGED' -FailureReason $baseline.Reason) -Reason $baseline.Reason -ExitName ('E_INSTALL_' + $baseline.Reason) `
                     -Message 'qtrade-kcheck could not start under the current kernel; kernel configuration and WSL shutdown were not changed.' -Data $baseline.Records
             }
+            $sw = Get-QtKernelSwitchEvidence $state
+            $sw.attempt_id = [guid]::NewGuid().ToString('N')
+            $sw.phase = 'prepared'; $sw.original_failure = ''; $sw.rollback_stage = ''; $sw.rollback_result = $null
+            $sw.baseline_uname = $baseline.Uname; $sw.kcheck_identity = $paths.KCheck
+            $sw.boot_id = [string](Get-QtEvidenceValue $state.env 'boot_id' $sw.boot_id)
+            $sw.shutdown_attempts = 0; $sw.runonce_pending = $false
+            foreach ($name in @('rollback_shutdown_boot','rollback_uname','rollback_config_hash')) { Set-QtEvidenceValue $sw $name '' }
+            Clear-QtParked -State $state | Out-Null
             Write-QtKernelPointer -Path $paths.KernelPtr -KernelPath $kernelPath -Sha256 ([string]$k.sha256) -Version ([string]$k.version) -Line (Get-QtKernelLine) | Out-Null
-            Set-QtState -State $state -To 'KERNEL_STAGED' -Note ('kernel ' + $k.version) | Out-Null
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+            Save-QtStepTransition -State $state -To 'KERNEL_STAGED' -Note ('kernel ' + $k.version)
             Write-QtStepResult -Ok $true -State 'KERNEL_STAGED' -Message ('内核已就位:{0}' -f $k.version) -Data ([ordered]@{ kernel_path = $kernelPath; version = [string]$k.version; sha256 = [string]$k.sha256 })
         }
-
         # ── WSLCONFIG_WRITTEN + KERNEL_VERIFIED:§2.6.3 的**一个原子段** ──────
         # 🔴 红线 6:配置只在用户按下【现在切换】(或 /QT_ACCEPT_SHUTDOWN=1)那一刻才写入,紧接着 shutdown、验证、回滚。
         'KERNEL_SWITCH' {
@@ -379,8 +394,7 @@ try {
                     -Message '等待用户确认切换内核的时机(静默模式需 /QT_ACCEPT_SHUTDOWN=1)'
             }
 
-            $manifest = Read-QtManifest -Path $paths.Manifest
-            $k = Get-QtManifestKernel -Manifest $manifest -Line (Get-QtKernelLine)
+            $k = Get-QtManifestKernel -Manifest (Read-QtManifest -Path $paths.Manifest) -Line (Get-QtKernelLine)
             $kernelPath = Join-Path $paths.Kernel ('bzImage-{0}' -f (Get-QtKernelLine))
             $wslConfig = [string]$state.env.wslconfig_path
             if (-not $wslConfig) { $wslConfig = Join-Path (Get-QtEnvironmentPath -Name 'UserProfile') '.wslconfig' }
@@ -390,24 +404,24 @@ try {
             $pre = Test-QtKernelPreconditions -KernelPath $kernelPath -ExpectedSha256 ([string]$k.sha256) `
                 -WslConfigPath $wslConfig -CustomKernelForbidden $policy.CustomKernelForbidden
             if (-not $pre.Ok) {
-                Set-QtState -State $state -To (New-QtFailedState -Step 'WSLCONFIG_WRITTEN' -Reason $pre.Reason) | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $pre.Reason -ExitName ('E_INSTALL_' + $pre.Reason) -Message '写入 .wslconfig 的前置校验未通过,未做任何改动'
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WSLCONFIG_WRITTEN' -FailureReason $pre.Reason) -Reason $pre.Reason -ExitName ('E_INSTALL_' + $pre.Reason) -Message '写入 .wslconfig 的前置校验未通过,未做任何改动'
             }
 
             # R6-82: recheck a resumed stage before changing the kernel configuration.
             $baseline = Test-QtKCheckBaseline
             if (-not $baseline.Ok) {
                 Remove-QtStepKCheck
-                Set-QtState -State $state -To (New-QtFailedState -Step 'KERNEL_STAGED' -Reason $baseline.Reason) | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $baseline.Reason -ExitName ('E_INSTALL_' + $baseline.Reason) `
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'KERNEL_STAGED' -FailureReason $baseline.Reason) -Reason $baseline.Reason -ExitName ('E_INSTALL_' + $baseline.Reason) `
                     -Message 'qtrade-kcheck startup preflight failed; kernel configuration and WSL shutdown were not changed.' -Data $baseline.Records
             }
 
-            # Set the resume marker before writing the configuration.
-            Set-QtSubstate -State $state -Substate 'wslconfig_writing' | Out-Null
+            # A failed intent checkpoint must not leave an orphan RunOnce entry.
+            $sw = Get-QtKernelSwitchEvidence $state
+            $sw.baseline_uname = $baseline.Uname
+            $sw.runonce_pending = $true
+            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
             Set-QtRunOnce -State $state -EnginePath $paths.EngineExe -Mode 'verify-kernel' | Out-Null
+            $sw.runonce_pending = $false
             Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
 
             $backup = Backup-QtWslConfig -Path $wslConfig -BackupDir $paths.Wsl
@@ -428,7 +442,14 @@ try {
             $adjust = if ([bool](Get-QtOpt -Name 'keep_wsl_memory' -Default $false)) { 'never' } else { 'raise_if_below' }
             $merged = Merge-QtWslConfig -Text $text -Desired $desired -KernelState ([string]$state.env.kernel_state) `
                 -MemoryAdjust $adjust -ReplaceOtherKernel:([bool](Get-QtOpt -Name 'replace_other_kernel' -Default $false))
+            $sw.phase = 'config_write_intent'
+            $sw.config_before_hash = Get-QtTextSha256 $text
+            $sw.config_after_hash = Get-QtTextSha256 $merged.Text
+            $sw.target_kernel_line = $merged.KernelLineWritten
+            Set-QtSubstate -State $state -Substate 'wslconfig_writing' | Out-Null
+            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
             Write-QtUtf8NoBom -Path $wslConfig -Text $merged.Text | Out-Null
+            $sw.phase = 'target_pending'
 
             $state.wslconfig = [pscustomobject]@{
                 backup              = $backup
@@ -437,6 +458,7 @@ try {
                 changed             = $merged.Changed
                 replaced_kernel     = $merged.ReplacedKernel
                 kernel_line_written = $merged.KernelLineWritten
+                switch              = $sw
             }
             Set-QtState -State $state -To 'WSLCONFIG_WRITTEN' -Note 'merged' | Out-Null
             Set-QtSubstate -State $state -Substate 'wslconfig_writing' | Out-Null
@@ -444,34 +466,37 @@ try {
 
             # 验证段
             $userDistros = @($state.env.distros | Where-Object { $_.version -eq 2 -and $_.name -notlike 'docker-*' -and $_.name -ne 'qtrade' } | ForEach-Object { $_.name })
+            $sw.shutdown_attempts = [int]$sw.shutdown_attempts + 1
+            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
             $ver = Invoke-QtKernelVerify -ManifestVersion ([string]$k.version) -ShutdownConfirmed $true `
                 -UserDistros $userDistros -CustomKernelPolicyPresent $policy.CustomKernelForbidden
 
             if (-not $ver.Ok) {
                 if ($ver.Reason -in @('KERNEL_SHUTDOWN_TIMEOUT', 'KERNEL_SHUTDOWN_FAILED')) {
                     # 🔴 不回滚(回滚也要 shutdown,同样会挂);配置已写、RunOnce 已指 verify-kernel
-                    Set-QtState -State $state -To (New-QtFailedState -Step 'KERNEL_VERIFIED' -Reason $ver.Reason) | Out-Null
-                    Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                    Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $ver.Reason -ExitName ('E_INSTALL_' + $ver.Reason) `
+                    $sw.original_failure = $ver.Reason
+                    Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'KERNEL_VERIFIED' -FailureReason $ver.Reason) -Reason $ver.Reason -ExitName ('E_INSTALL_' + $ver.Reason) `
                         -Message ('WSL shutdown did not succeed ({0}); verification is parked for resume after a restart.' -f $ver.Reason) -Data $ver.Records
                 }
                 # 预演 #16:回滚会注销 kcheck ⇒ **先**把 QTrade 内核下的 dmesg 落进日志目录,诊断包再带上
                 $dmesgFile = Save-QtKCheckDmesg -Directory $paths.Logs -Phase ('KERNEL_SWITCH ' + $ver.Reason)
                 Write-QtLog -Message ('注销 kcheck 前的 dmesg:{0}' -f $(if ($dmesgFile) { $dmesgFile } else { '(未能写入)' }))
                 # 内核自身失败 → 自动回滚(§2.6.5)
-                $rb = Invoke-QtKernelRollback -WslConfigPath $wslConfig -ShutdownConfirmed $true -KCheckDirectory $paths.KCheck
-                Clear-QtRunOnce -State $state | Out-Null
+                $sw = Get-QtKernelSwitchEvidence $state
+                if (-not $sw.original_failure) { $sw.original_failure = $ver.Reason }
+                $sw.phase = 'rollback_pending'
+                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+                $rb = Invoke-QtKernelRollback -WslConfigPath $wslConfig -ShutdownConfirmed $true -KCheckDirectory $paths.KCheck `
+                    -ExpectedKernelLine $sw.target_kernel_line -State $state -StatePath $paths.StateFile
                 $note = if ([string]::IsNullOrWhiteSpace([string]$rb.OfficialKernel)) {
                     'rollback: 原装内核复验未通过'
                 } else {
                     'rolled back to ' + $rb.OfficialKernel
                 }
                 # Normal and resume failures use the same evidence-based classification.
-                $fail = Resolve-QtKernelSwitchFailure -Verify $ver -Rollback $rb
-                Set-QtState -State $state -To 'KERNEL_ROLLED_BACK' -Note $note | Out-Null
-                Set-QtState -State $state -To (New-QtFailedState -Step 'KERNEL_VERIFIED' -Reason $fail.Reason) | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $fail.Reason -ExitName $fail.ExitName `
+                $fail = Resolve-QtKernelSwitchFailure -Verify $ver -Rollback $rb -State $state
+                if ($rb.Ok) { Set-QtState -State $state -To 'KERNEL_ROLLED_BACK' -Note $note | Out-Null }
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'KERNEL_VERIFIED' -FailureReason $fail.Reason) -Reason $fail.Reason -ExitName $fail.ExitName `
                     -Message $fail.Message -Data ([ordered]@{ official_kernel = $rb.OfficialKernel; verify_reason = $ver.Reason; dmesg = $dmesgFile; records = $ver.Records; rollback_records = $rb.Records })
             }
 
@@ -483,25 +508,21 @@ try {
                 # B-4:用户发行版起不来**只报不回滚**,安装继续
                 $state.env | Add-Member -NotePropertyName 'user_distro_failures' -NotePropertyValue $ver.UserDistroFailures -Force
             }
-            Set-QtState -State $state -To 'KERNEL_VERIFIED' -Note ('uname ' + $ver.Uname) | Out-Null
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+            $sw.phase = 'target_verified'
+            Save-QtStepTransition -State $state -To 'KERNEL_VERIFIED' -Note ('uname ' + $ver.Uname)
             Write-QtStepResult -Ok $true -State 'KERNEL_VERIFIED' -Message ('内核 {0} 已生效,binder 可用' -f $ver.Uname) `
                 -Data ([ordered]@{ uname = $ver.Uname; user_distro_failures = $ver.UserDistroFailures; records = $ver.Records })
         }
-
         # ── /QT_MODE=verify-kernel 的自愈入口(§5.2)────────────────────────
         'verify-kernel' {
-            $manifest = Read-QtManifest -Path $paths.Manifest
-            $k = Get-QtManifestKernel -Manifest $manifest -Line (Get-QtKernelLine)
+            $k = Get-QtManifestKernel -Manifest (Read-QtManifest -Path $paths.Manifest) -Line (Get-QtKernelLine)
             $wslConfig = [string]$state.env.wslconfig_path
             $policy = Get-QtWslPolicyFacts
             # 断电保险后续跑:kcheck 可能已被清,先在当前内核上补导一次
             $imp = Import-QtKCheck -Directory $paths.KCheck -TarPath (Join-Path $paths.Wsl 'kcheck-rootfs.tar')
             if (-not $imp.Ok) {
                 Remove-QtStepKCheck
-                Set-QtState -State $state -To (New-QtFailedState -Step 'KERNEL_VERIFIED' -Reason $imp.Reason) | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $imp.Reason -ExitName ('E_INSTALL_' + $imp.Reason) `
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'KERNEL_VERIFIED' -FailureReason $imp.Reason) -Reason $imp.Reason -ExitName ('E_INSTALL_' + $imp.Reason) `
                     -Message 'qtrade-kcheck import failed during resume; kernel verification did not run.' -Data $imp.Records
             }
             $ver = Invoke-QtKernelVerify -ManifestVersion ([string]$k.version) -ShutdownConfirmed $true `
@@ -509,22 +530,66 @@ try {
             if ($ver.Ok) {
                 Remove-QtStepKCheck
                 Clear-QtRunOnce -State $state | Out-Null
-                Set-QtState -State $state -To 'KERNEL_VERIFIED' -Note 'verify-kernel resume' | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+                $sw = Get-QtKernelSwitchEvidence $state
+                $sw.phase = 'target_verified'
+                $kernelPath = Join-Path $paths.Kernel ('bzImage-' + (Get-QtKernelLine))
+                Write-QtKernelPointer -Path $paths.KernelPtr -KernelPath $kernelPath -Sha256 ([string]$k.sha256) `
+                    -Version ([string]$k.version) -Line (Get-QtKernelLine) -VerifiedAt (Get-QtIso8601) | Out-Null
+                Save-QtStepTransition -State $state -To 'KERNEL_VERIFIED' -Note 'verify-kernel resume'
                 Write-QtStepResult -Ok $true -State 'KERNEL_VERIFIED' -Message ('内核 {0} 已生效' -f $ver.Uname)
+            }
+            if ($ver.Reason -in @('KERNEL_SHUTDOWN_TIMEOUT','KERNEL_SHUTDOWN_FAILED')) {
+                $sw = Get-QtKernelSwitchEvidence $state
+                $sw.phase = 'target_pending'; $sw.original_failure = $ver.Reason
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'KERNEL_VERIFIED' -FailureReason $ver.Reason) -Reason $ver.Reason -ExitName ('E_INSTALL_' + $ver.Reason) `
+                    -Message 'Shutdown failed; resume only after an observed reboot.'
             }
             # 同 KERNEL_SWITCH:回滚会注销 kcheck,先抓 dmesg
             $dmesgFile = Save-QtKCheckDmesg -Directory $paths.Logs -Phase ('verify-kernel ' + $ver.Reason)
-            $rb = Invoke-QtKernelRollback -WslConfigPath $wslConfig -ShutdownConfirmed $true -KCheckDirectory $paths.KCheck
-            Clear-QtRunOnce -State $state | Out-Null
-            $fail = Resolve-QtKernelSwitchFailure -Verify $ver -Rollback $rb
-            Set-QtState -State $state -To 'KERNEL_ROLLED_BACK' -Note 'verify-kernel resume' | Out-Null
-            Set-QtState -State $state -To (New-QtFailedState -Step 'KERNEL_VERIFIED' -Reason $fail.Reason) | Out-Null
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-            Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $fail.Reason -ExitName $fail.ExitName -Message $fail.Message `
+            $sw = Get-QtKernelSwitchEvidence $state
+                if (-not $sw.original_failure) { $sw.original_failure = $ver.Reason }
+                $sw.phase = 'rollback_pending'
+                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+                $rb = Invoke-QtKernelRollback -WslConfigPath $wslConfig -ShutdownConfirmed $true -KCheckDirectory $paths.KCheck `
+                    -ExpectedKernelLine $sw.target_kernel_line -State $state -StatePath $paths.StateFile
+            $fail = Resolve-QtKernelSwitchFailure -Verify $ver -Rollback $rb -State $state
+            if ($rb.Ok) { Set-QtState -State $state -To 'KERNEL_ROLLED_BACK' -Note 'verify-kernel resume' | Out-Null }
+            Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'KERNEL_VERIFIED' -FailureReason $fail.Reason) -Reason $fail.Reason -ExitName $fail.ExitName -Message $fail.Message `
                 -Data ([ordered]@{ official_kernel = $rb.OfficialKernel; verify_reason = $ver.Reason; dmesg = $dmesgFile; records = $ver.Records; rollback_records = $rb.Records })
         }
 
+        'rollback-kernel' {
+            $sw = Get-QtKernelSwitchEvidence $state
+            $original = Split-QtFailedState ([string]$state.state)
+            if (-not $sw.original_failure -and $original) { $sw.original_failure = $original.Reason }
+            if (-not $sw.original_failure) { $sw.original_failure = 'KERNEL_BOOT_FAILED' }
+            if (-not $sw.target_kernel_line -or $sw.phase -notin @('target_pending','target_verified','rollback_pending','rollback_failed')) {
+                Write-QtStepResult -Ok $false -State $state.state -Reason 'ROLLBACK_OWNERSHIP_UNKNOWN' -ExitName 'E_INSTALL_WAIT_USER' `
+                    -Message 'No owned kernel switch can be rolled back.'
+            }
+            $sw.phase = 'rollback_pending'
+            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+            if ($sw.rollback_stage -notin @('cleanup','complete')) {
+                $imp = Import-QtKCheck -Directory $paths.KCheck -TarPath (Join-Path $paths.Wsl 'kcheck-rootfs.tar')
+                if (-not $imp.Ok) {
+                    $sw.phase = 'rollback_failed'
+                    $sw.rollback_result = [pscustomobject]@{ok=$false; reason=$imp.Reason}
+                    Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+                    Write-QtStepResult -Ok $false -State $state.state -Reason 'KERNEL_ROLLBACK_FAILED' -ExitName 'E_INSTALL_KERNEL_ROLLBACK_FAILED' `
+                        -Message 'Rollback kcheck preparation failed.' -Data ([ordered]@{original_failure=$sw.original_failure; rollback_stage=$sw.rollback_stage})
+                }
+            }
+            $rb = Invoke-QtKernelRollback -WslConfigPath ([string]$state.env.wslconfig_path) -ShutdownConfirmed $true `
+                -KCheckDirectory $paths.KCheck -ExpectedKernelLine $sw.target_kernel_line -State $state -StatePath $paths.StateFile
+            $fail = Resolve-QtKernelSwitchFailure -Verify ([pscustomobject]@{Reason=$sw.original_failure}) -Rollback $rb -State $state
+            if ($rb.Ok) {
+                Set-QtState -State $state -To 'KERNEL_ROLLED_BACK' -Note 'explicit rollback' | Out-Null
+                Clear-QtRunOnce -State $state | Out-Null
+            }
+            $failedStep = if ($original) { $original.Step } else { 'KERNEL_VERIFIED' }
+            Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state $failedStep -FailureReason $fail.Reason) -Reason $fail.Reason -ExitName $fail.ExitName -Message $fail.Message `
+                -Data ([ordered]@{ original_failure=$sw.original_failure; rollback_stage=$sw.rollback_stage; rollback_result=$sw.rollback_result })
+        }
         # ── DISTRO_IMPORTED(§2.7)────────────────────────────────────────────
         'DISTRO_IMPORTED' {
             $name = [string]$state.distro.name
@@ -534,6 +599,16 @@ try {
             $rf = @($manifest.files | Where-Object { ([string]$_.path) -eq 'wsl/rootfs.tar' })
             if ($rf.Count -gt 0 -and (Test-QtHasProperty -Object $rf[0] -Name 'version')) { $rootfsVersion = [string]$rf[0].version }
 
+            if ($rf.Count -ne 1 -or (Get-QtFileHash -Path $tar) -ne $rf[0].sha256) {
+                Write-QtStepResult -Ok $false -State $state.state -Reason 'PAYLOAD_CORRUPT' -ExitName 'E_INSTALL_PAYLOAD_CORRUPT' -Message 'The rootfs archive does not match this package.'
+            }
+            $prior = Get-QtEvidenceValue (Get-QtEvidenceValue $state.resume 'step_evidence') 'DISTRO_IMPORTED'
+            if ($prior -and -not $prior.completed_at) {
+                $observed = Get-QtResumeFacts -State $state -Paths $paths
+                if (-not $observed.distro_complete) {
+                    Write-QtStepResult -Ok $false -State $state.state -Reason 'IMPORT_INTENT_UNRESOLVED' -ExitName 'E_INSTALL_WAIT_USER' -Message 'An interrupted import requires resource reconciliation.'
+                }
+            }
             # An interrupted import is resumed only from this package and this install user.
             $listed = Invoke-QtWsl -WslArgs @('--list', '--quiet') -TimeoutSec 60
             if ($listed.TimedOut -or $listed.ExitCode -ne 0) {
@@ -560,12 +635,21 @@ try {
                         -Message 'The existing WSL distribution is not owned by this installation. No distribution was removed.'
                 }
             } else {
+                if (Test-QtPath $paths.Distro) {
+                    Write-QtStepResult -Ok $false -State $state.state -Reason 'DISTRO_DIRECTORY_UNKNOWN' -ExitName 'E_INSTALL_WAIT_USER' -Message 'An existing unregistered directory cannot be reused.'
+                }
+                # Persist intent before creating any import resource.
+                Set-QtStepEvidence -State $state -Step 'DISTRO_IMPORTED' -Identity ([ordered]@{name=$name; directory=$paths.Distro; rootfs_hash=$rf[0].sha256}) -Checks @{} | Out-Null
+                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+                New-QtDirectory -Path $paths.Distro | Out-Null
+                $directory = Get-Item -LiteralPath $paths.Distro -Force -ErrorAction Stop
+                $distroIdentity = [ordered]@{ name=$name; directory=$paths.Distro; directory_created_ticks=$directory.CreationTimeUtc.Ticks; rootfs_hash=$rf[0].sha256 }
+                Set-QtStepEvidence -State $state -Step 'DISTRO_IMPORTED' -Identity $distroIdentity | Out-Null
+                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
                 $imp = Import-QtDistro -Name $name -Directory $paths.Distro -TarPath $tar
                 if (-not $imp.Ok) {
                     $reason = $imp.Reason
-                    Set-QtState -State $state -To (New-QtFailedState -Step 'DISTRO_IMPORTED' -Reason $reason) | Out-Null
-                    Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                    Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $reason -ExitName ('E_INSTALL_' + $reason) -Message 'WSL import failed.'
+                    Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'DISTRO_IMPORTED' -FailureReason $reason) -Reason $reason -ExitName ('E_INSTALL_' + $reason) -Message 'WSL import failed.'
                 }
                 # Persist ownership before any guest bootstrap that may fail or time out.
                 $state.distro.dir = $paths.Distro
@@ -584,94 +668,106 @@ try {
                     default { 'E_INSTALL_INTERNAL' }
                 }
                 $bootStateReason = $bootExit -replace '^E_INSTALL_', ''
-                Set-QtState -State $state -To (New-QtFailedState -Step 'DISTRO_IMPORTED' -Reason $bootStateReason) | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $boot.Reason `
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'DISTRO_IMPORTED' -FailureReason $bootStateReason) -Reason $boot.Reason `
                     -ExitName $bootExit -Message 'Guest bootstrap failed. Product services remain gated.'
             }
             $cidr = [string]$boot.Cidr
             $sysd = $boot.Systemd
             $state.env | Add-Member -NotePropertyName docker_cidr -NotePropertyValue $cidr -Force
-            Set-QtState -State $state -To 'DISTRO_IMPORTED' -Note ('docker_cidr ' + $cidr) | Out-Null
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+            $directory = Get-Item -LiteralPath $paths.Distro -Force -ErrorAction Stop
+            Set-QtStepEvidence -State $state -Step 'DISTRO_IMPORTED' -Identity ([ordered]@{name=$name; directory=$paths.Distro; directory_created_ticks=$directory.CreationTimeUtc.Ticks; rootfs_hash=$rf[0].sha256}) `
+                -Checks ([ordered]@{bootstrap=$true; systemd=$sysd.Status; docker_cidr=$cidr}) -Complete | Out-Null
+            Save-QtStepTransition -State $state -To 'DISTRO_IMPORTED' -Note ('docker_cidr ' + $cidr)
             Write-QtStepResult -Ok $true -State 'DISTRO_IMPORTED' -Message ('qtrade 已导入(docker 网段 {0})' -f $cidr) -Data ([ordered]@{ docker_cidr = $cidr; systemd = $sysd.Status })
         }
-
         # ── WINAGENT_INSTALLED(§2.8.3)───────────────────────────────────────
         'WINAGENT_INSTALLED' {
+            $prior = Get-QtEvidenceValue (Get-QtEvidenceValue $state.resume 'step_evidence') 'WINAGENT_INSTALLED'
+            if ($prior) {
+                $observed = Get-QtResumeFacts -State $state -Paths $paths
+                if ($observed.winagent_complete) {
+                    Set-QtStepEvidence -State $state -Step 'WINAGENT_INSTALLED' -Complete | Out-Null
+                    Save-QtStepTransition -State $state -To 'WINAGENT_INSTALLED' -Note 'reconciled without token binding'
+                    Write-QtStepResult -Ok $true -State $state.state -Message 'Existing WinAgent binding verified.'
+                }
+                Write-QtStepResult -Ok $false -State $state.state -Reason 'WINAGENT_INTENT_UNRESOLVED' -ExitName 'E_INSTALL_WAIT_USER' `
+                    -Message 'The prior WinAgent action cannot be proven complete. Credentials were not reissued.'
+            }
+            $waEvidence = Set-QtStepEvidence -State $state -Step 'WINAGENT_INSTALLED' -Identity ([ordered]@{}) -Checks ([ordered]@{})
+            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
             $vc = Install-QtVcRedist -ExePath (Join-Path $paths.Pkg 'vcredist\VC_redist.x64.exe')
             if (-not $vc.Ok) {
-                Set-QtState -State $state -To (New-QtFailedState -Step 'WINAGENT_INSTALLED' -Reason 'VCREDIST_FAILED') | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'VCREDIST_FAILED' -ExitName 'E_INSTALL_VCREDIST_FAILED' -Message 'VC++ 运行库安装失败'
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WINAGENT_INSTALLED' -FailureReason 'VCREDIST_FAILED') -Reason 'VCREDIST_FAILED' -ExitName 'E_INSTALL_VCREDIST_FAILED' -Message 'VC++ 运行库安装失败'
             }
             $names = Get-QtWinAgentNames
             $svcExe = Join-Path $paths.WinAgent ('app\' + $names.svc_exe)
             $svc = Install-QtWinAgentService -ExePath $svcExe -Name $names.service_name -DisplayName $names.display_name `
                 -Root $paths.WinAgent -InstallUserSid ([string]$state.env.install_user_sid)
             if (-not $svc.Ok) {
-                Set-QtState -State $state -To (New-QtFailedState -Step 'WINAGENT_INSTALLED' -Reason 'SERVICE_INSTALL_FAILED') | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'SERVICE_INSTALL_FAILED' -ExitName 'E_INSTALL_SERVICE_INSTALL_FAILED' -Message ('服务注册失败')
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WINAGENT_INSTALLED' -FailureReason 'SERVICE_INSTALL_FAILED') -Reason 'SERVICE_INSTALL_FAILED' -ExitName 'E_INSTALL_SERVICE_INSTALL_FAILED' -Message ('服务注册失败')
             }
             Register-QtWinAgentUserTask -UserExePath (Join-Path $paths.WinAgent ('app\' + $names.user_exe)) `
                 -InstallUserSid ([string]$state.env.install_user_sid) -StartNow | Out-Null
             Invoke-QtSc -ScArgs @('start', $names.service_name) | Out-Null
             $tokens = Get-QtBootstrapTokens -TimeoutSec 30
             if (-not $tokens.Ok) {
-                Set-QtState -State $state -To (New-QtFailedState -Step 'WINAGENT_INSTALLED' -Reason $tokens.Reason) | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $tokens.Reason -ExitName 'E_INSTALL_WINAGENT_NOT_READY' `
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WINAGENT_INSTALLED' -FailureReason $tokens.Reason) -Reason $tokens.Reason -ExitName 'E_INSTALL_WINAGENT_NOT_READY' `
                     -Message 'Local bootstrap credentials could not be obtained.'
             }
             $h = Wait-QtWinAgentHealthy -BaseUrl $names.base_url -Token $tokens.ConsoleToken -TimeoutSec 30
             $healthCause = if ((Test-QtHasProperty -Object $h -Name 'Cause') -and $h.Cause) { [string]$h.Cause } else { 'WINAGENT_NOT_READY' }
             if (-not $h.Ok) {
-                Set-QtState -State $state -To (New-QtFailedState -Step 'WINAGENT_INSTALLED' -Reason $healthCause) | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $healthCause -ExitName 'E_INSTALL_WINAGENT_NOT_READY' -Message ('WinAgent health check failed: '+$healthCause)
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WINAGENT_INSTALLED' -FailureReason $healthCause) -Reason $healthCause -ExitName 'E_INSTALL_WINAGENT_NOT_READY' -Message ('WinAgent health check failed: '+$healthCause)
             }
+            $waEvidence.identity = [ordered]@{service=$names.service_name; exe_hash=(Get-QtFileHash $svcExe); token_fingerprint=(Get-QtTextSha256 $tokens.WinAgentToken)}
+            $waEvidence.checks = [ordered]@{service=$true; health=$true; token_binding_intent=$true}
+            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
             $waToken = Write-QtWinAgentToken -Token $tokens.WinAgentToken -DistroName ([string]$state.distro.name)
             if (-not $waToken.Ok -or -not (Set-QtAgentConsoleToken -Token $tokens.ConsoleToken -DistroName ([string]$state.distro.name))) {
                 Write-QtStepResult -Ok $false -Reason 'TOKEN_BOOTSTRAP_FAILED' -ExitName 'E_INSTALL_WINAGENT_NOT_READY' `
                     -Message 'Credential binding failed. Product firstboot was not started.'
             }
+            $waEvidence.checks.token_bound = $true
+            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
             $firstboot = Start-QtDistroFirstboot -Name ([string]$state.distro.name) `
                 -PackageVersion ([string]$state.package_version) -TimeoutSec 1800
             if (-not $firstboot.Ok) {
-                Set-QtState -State $state -To (New-QtFailedState -Step 'WINAGENT_INSTALLED' -Reason $firstboot.Reason) | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $firstboot.Reason `
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WINAGENT_INSTALLED' -FailureReason $firstboot.Reason) -Reason $firstboot.Reason `
                     -ExitName 'E_INSTALL_AGENT_NOT_READY' -Message 'Product firstboot did not complete.'
             }
+            $waEvidence.checks.firstboot = $true
+            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
             $fw = Invoke-QtFirewallEnsure -BaseUrl $names.base_url -Token $tokens.ConsoleToken
             if (-not $fw.Ok) {
-                Set-QtState -State $state -To (New-QtFailedState -Step 'WINAGENT_INSTALLED' -Reason 'WINAGENT_NOT_READY') | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $fw.Reason `
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WINAGENT_INSTALLED' -FailureReason 'WINAGENT_NOT_READY') -Reason $fw.Reason `
                     -ExitName 'E_INSTALL_WINAGENT_NOT_READY' -Message $fw.Message
             }
             $state.firewall_rules = [string]$fw.Action
             if ($fw.Blocked) { Write-QtLog -Level 'WARN' -Message $fw.Message }
-            Set-QtState -State $state -To 'WINAGENT_INSTALLED' -Note ('firewall ' + $fw.Action) | Out-Null
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+            $waEvidence.checks.firewall = $fw.Action
+            Set-QtStepEvidence -State $state -Step 'WINAGENT_INSTALLED' -Complete | Out-Null
+            Save-QtStepTransition -State $state -To 'WINAGENT_INSTALLED' -Note ('firewall ' + $fw.Action)
             # 🔴 R3-16:user_agent:false 属正常态,不判失败
             $msg = if ($h.UserAgent) { '服务已启动;会话代理已上线' } else { '服务已启动。首次使用需登录 Windows 桌面(可锁屏,不要注销),账号才会运行' }
             if ($fw.Blocked) { $msg += (' ' + $fw.Message) }
             Write-QtStepResult -Ok $true -State 'WINAGENT_INSTALLED' -Message $msg -Data ([ordered]@{ user_agent = $h.UserAgent; firewall = $fw.Action; firewall_blocked = $fw.Blocked; firewall_message = $fw.Message })
         }
-
         # ── 卸载 `/QT_MODE=uninstall`(§2.14)────────────────────────────────
         'uninstall' {
             Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'UNINSTALL_DISABLED' `
                 -ExitName 'E_INSTALL_WAIT_USER' -Message 'This legacy uninstall entry is disabled. Run the complete installer for verified clean reinstall.'
         }
-
         # ── IMAGES_LOADED(§2.7.3 末 / §2.2.1 G-10)──────────────────────────
         'IMAGES_LOADED' {
+            Set-QtStepEvidence -State $state -Step 'IMAGES_LOADED' -Identity @{} -Checks @{} | Out-Null
+            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
             $manifest = Read-QtManifest -Path $paths.Manifest
             $name = [string]$state.distro.name
             $expected = Get-QtExpectedImageRefs -Manifest $manifest
+            if ($expected.Count -lt 2) {
+                Write-QtStepResult -Ok $false -State $state.state -Reason 'PAYLOAD_CORRUPT' -ExitName 'E_INSTALL_PAYLOAD_CORRUPT' `
+                    -Message 'The manifest does not contain the required image identities.'
+            }
             # Re-entry repeats read-only integrity and network checks; it never reloads images.
             # 首启 oneshot 由发行版内的 systemd 做(§2.7.3 双 unit);引擎只等结果、只判判据。
             $present = Get-QtDockerImages -DistroName $name
@@ -679,53 +775,56 @@ try {
                 # docker 起不来:§2.7.3 末「这是成品脚本第 5 步的判定点」——
                 # 若此处失败且 kcheck 曾通过,原因码带 after_kernel_switch=true,向导给【回滚内核】
                 $afterSwitch = ([string]$state.env.kernel_state -in @('OURS', 'OURS_STALE'))
-                Set-QtState -State $state -To (New-QtFailedState -Step 'IMAGES_LOADED' -Reason 'DOCKER_NOT_READY') | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'DOCKER_NOT_READY' -ExitName 'E_INSTALL_DOCKER_NOT_READY' `
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'IMAGES_LOADED' -FailureReason 'DOCKER_NOT_READY') -Reason 'DOCKER_NOT_READY' -ExitName 'E_INSTALL_DOCKER_NOT_READY' `
                     -Message 'docker 在发行版里没有就绪' -Data ([ordered]@{ after_kernel_switch = $afterSwitch })
             }
             if (-not (Test-QtImageRefsPresent -Present $present -Expected $expected)) {
-                Set-QtState -State $state -To (New-QtFailedState -Step 'IMAGES_LOADED' -Reason 'IMAGE_LOAD_FAILED') | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'IMAGE_LOAD_FAILED' -ExitName 'E_INSTALL_IMAGE_LOAD_FAILED' `
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'IMAGES_LOADED' -FailureReason 'IMAGE_LOAD_FAILED') -Reason 'IMAGE_LOAD_FAILED' -ExitName 'E_INSTALL_IMAGE_LOAD_FAILED' `
                     -Message '预载镜像未全部加载' -Data ([ordered]@{ expected = $expected; present = $present })
             }
             # G-10:rootfs_contents 逐项复核(sha256 / digest),不一致附不一致项
             $verify = Invoke-QtRootfsContentsVerify -Manifest $manifest -DistroName $name
             if (-not $verify.Ok) {
-                Set-QtState -State $state -To (New-QtFailedState -Step 'IMAGES_LOADED' -Reason 'IMAGE_LOAD_FAILED') | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'IMAGE_LOAD_FAILED' -ExitName 'E_INSTALL_IMAGE_LOAD_FAILED' `
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'IMAGES_LOADED' -FailureReason 'IMAGE_LOAD_FAILED') -Reason 'IMAGE_LOAD_FAILED' -ExitName 'E_INSTALL_IMAGE_LOAD_FAILED' `
                     -Message 'rootfs 内容校验不一致' -Data ([ordered]@{ mismatched = $verify.Mismatched })
             }
             if (-not (Test-QtAgentActive -DistroName $name)) {
-                Set-QtState -State $state -To (New-QtFailedState -Step 'IMAGES_LOADED' -Reason 'AGENT_NOT_READY') | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'AGENT_NOT_READY' -ExitName 'E_INSTALL_AGENT_NOT_READY' -Message 'qtrade-agent 未启动'
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'IMAGES_LOADED' -FailureReason 'AGENT_NOT_READY') -Reason 'AGENT_NOT_READY' -ExitName 'E_INSTALL_AGENT_NOT_READY' -Message 'qtrade-agent 未启动'
             }
             # 验收 M1-12(R5-9):bridge 子网必须落在选定段内且不是 172.17 —— 选段真的在 dockerd 首启前生效了
             $bridge = Get-QtDockerBridgeSubnet -DistroName $name
             $poolOk = Test-QtDockerPoolApplied -BridgeSubnet $bridge -SelectedCidr ([string]$state.env.docker_cidr)
             if (-not $poolOk) {
-                Set-QtState -State $state -To (New-QtFailedState -Step 'IMAGES_LOADED' -Reason 'DOCKER_NOT_READY') | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-                Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'DOCKER_NOT_READY' `
+                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'IMAGES_LOADED' -FailureReason 'DOCKER_NOT_READY') -Reason 'DOCKER_NOT_READY' `
                     -ExitName 'E_INSTALL_DOCKER_NOT_READY' -Message 'Docker bridge does not match the selected installation network.' `
                     -Data ([ordered]@{ bridge_subnet = $bridge; docker_pool_applied = $false })
             }
-            Set-QtState -State $state -To 'IMAGES_LOADED' -Note ('images ok, bridge ' + $bridge) | Out-Null
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+            $network = Get-QtOccupiedNetworkPrefixes
+            if (-not $network.Ok -or (Select-QtDockerPool -Candidates @([string]$state.env.docker_cidr) `
+                -OccupiedPrefixes @($network.Prefixes | Where-Object { $_ -notin @('0.0.0.0/0','::/0') })).AllConflict) {
+                Write-QtStepResult -Ok $false -State $state.state -Reason 'DOCKER_NOT_READY' -ExitName 'E_INSTALL_DOCKER_NOT_READY' -Message 'The selected Docker network could not be verified conflict-free.'
+            }
+            $imageIds = [ordered]@{}
+            foreach ($ref in $expected) {
+                $image = Invoke-QtWsl -WslArgs @('-d',$name,'--exec','docker','image','inspect',$ref,'--format','{{.Id}}') -TimeoutSec 30
+                if ($image.TimedOut -or $image.ExitCode -ne 0 -or $image.StdOut.Trim() -cnotmatch '^sha256:[a-f0-9]{64}$') {
+                    Write-QtStepResult -Ok $false -State $state.state -Reason 'IMAGE_LOAD_FAILED' -ExitName 'E_INSTALL_IMAGE_LOAD_FAILED' `
+                        -Message 'An image identity became unavailable before the checkpoint.'
+                }
+                $imageIds[$ref] = $image.StdOut.Trim()
+            }
+            Set-QtStepEvidence -State $state -Step 'IMAGES_LOADED' -Identity ([ordered]@{refs=$expected; ids=$imageIds; hashes=$manifest.rootfs_contents; bridge=$bridge; cidr=$state.env.docker_cidr}) `
+                -Checks ([ordered]@{rootfs=$true; images=$true; agent=$true; bridge=$true; conflict_free=$true}) -Complete | Out-Null
+            Save-QtStepTransition -State $state -To 'IMAGES_LOADED' -Note ('images ok, bridge ' + $bridge)
             Write-QtStepResult -Ok $true -State 'IMAGES_LOADED' -Message 'docker 与 Agent 就绪' `
                 -Data ([ordered]@{ images = $present; bridge_subnet = $bridge; docker_pool_applied = $poolOk })
         }
-
         # ── CLIENTS_CHECKED(§2.9)────────────────────────────────────────────
         'CLIENTS_CHECKED' {
             $ctx = [pscustomobject]@{ Clients = $state.clients }
             if (Test-QtStepComplete -Step 'CLIENTS_CHECKED' -Context $ctx) {
                 Set-QtSubstate -State $state -Substate 'skip' | Out-Null
-                Set-QtState -State $state -To 'CLIENTS_CHECKED' -Note 'skip' | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+                Save-QtStepTransition -State $state -To 'CLIENTS_CHECKED' -Note 'skip'
                 Write-QtStepResult -Ok $true -State 'CLIENTS_CHECKED' -Message '客户端检查已完成(跳过)'
             }
 
@@ -853,8 +952,7 @@ try {
                 }
                 qidian_apk = [pscustomobject]@{ probe = $apkProbe; sha256_verified = $false }
             }
-            Set-QtState -State $state -To 'CLIENTS_CHECKED' -Note ('wechat ' + $plan.Action) | Out-Null
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+            Save-QtStepTransition -State $state -To 'CLIENTS_CHECKED' -Note ('wechat ' + $plan.Action)
             $msg = if ($plan.Action -eq 'KEEP') { ('微信 {0}:可用({1})' -f $version, $match.Dll) }
             elseif ($plan.Action -eq 'BLOCK') { '已跳过微信通道' }
             else { ('微信已换到 {0}' -f $version) }
@@ -881,7 +979,6 @@ try {
             $data['match'] = $m.Match
             Write-QtStepResult -Ok $true -State ([string]$state.state) -Message ('检测到 {0} 处微信安装' -f $details.Count) -Data $data
         }
-
         # ── SELFTEST_OK(§2.11 + §2.10)──────────────────────────────────────
         'SELFTEST_OK' {
             $agentBase = Get-QtAgentBaseUrl
@@ -899,20 +996,18 @@ try {
 
             if ($null -ne $st.Probes) { $state.probes = @($st.Probes.Results) }
             if (-not $st.Ok) {
-                Set-QtState -State $state -To (New-QtFailedState -Step 'SELFTEST_OK' -Reason $st.Reason) | Out-Null
-                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+                Save-QtStepTransition -State $state -To (New-QtFailedState -Step 'SELFTEST_OK' -Reason $st.Reason)
                 $data = [ordered]@{ warnings = $st.Warnings }
                 if ($null -ne $st.Redroid) { $data['redroid_logs'] = $st.Redroid.Logs }
                 Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason $st.Reason -ExitName ('E_INSTALL_' + $st.Reason) `
                     -Message '自检未通过' -Data $data
             }
-            Set-QtState -State $state -To 'SELFTEST_OK' -Note 'selftest ok' | Out-Null
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+            Set-QtEvidenceValue $state.resume 'return_step' ''
+            Save-QtStepTransition -State $state -To 'SELFTEST_OK' -Note 'selftest ok'
             Write-QtStepResult -Ok $true -State 'SELFTEST_OK' `
                 -Message ('临时安卓实例 {0} 秒启动完成;Agent/WinAgent 正常' -f $st.Redroid.ElapsedSec) `
                 -Data ([ordered]@{ elapsed_sec = $st.Redroid.ElapsedSec; warnings = $st.Warnings; probe_via = $st.Probes.Via })
         }
-
         # ── DONE(§2.11 第 5 项)──────────────────────────────────────────────
         'DONE' {
             $preferencesAcl = Set-QtConsoleConfigAcl -Path (Join-Path $paths.Root 'config\console') -InstallSid ([string]$state.env.install_user_sid)
@@ -954,8 +1049,7 @@ try {
             }
             Write-QtInstallSummary -Path $paths.SummaryFile -Summary $summary | Out-Null
 
-            Set-QtState -State $state -To 'DONE' -Note 'done' | Out-Null
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+            Save-QtStepTransition -State $state -To 'DONE' -Note 'done'
             Write-QtStepResult -Ok $true -State 'DONE' -Message '安装完成' -Data ([ordered]@{
                     shortcuts    = $shortcuts.Created
                     rootfs_freed = $freed.FreedBytes
@@ -963,7 +1057,6 @@ try {
                     firewall_message = $firewallMessage
                 })
         }
-
         # ── 升级 `/QT_MODE=upgrade`(§2.13)────────────────────────────────────
         'clean-reinstall' {
             if (-not $StageRoot) {
@@ -988,24 +1081,37 @@ try {
             $livePaths = Get-QtPaths -Root $paths.Root
             if (-not $r.Resumed) {
                 $r.State.env = $state.env
+                Set-QtEvidenceValue $r.State.env 'package_manifest_sha256' ([string]$r.State.package_manifest_sha256)
                 $r.State.state = 'PAYLOAD_STAGED'
                 Write-QtInstallState -State $r.State -Path $livePaths.StateFile | Out-Null
             }
+            $facts = Get-QtResumeFacts -State $r.State -Paths $livePaths -Intent ([string](Get-QtOpt 'resume_intent' 'resume'))
+            if ($facts.completed_intent -and $facts.intent_proven -and $facts.identity_matches -and $facts.package_matches -and -not $facts.reason) {
+                Set-QtStepEvidence -State $r.State -Step $facts.completed_intent -Complete | Out-Null
+                Set-QtState -State $r.State -To $facts.completed_intent -Note 'reconciled completed intent' | Out-Null
+                Write-QtInstallState -State $r.State -Path $livePaths.StateFile | Out-Null
+                $facts.completed_intent = ''
+                $facts.evidence_revision = $r.State.resume.revision
+            }
+            $decision = Resolve-QtResumeAction -State $r.State -Facts $facts -Intent ([string](Get-QtOpt 'resume_intent' 'resume'))
+            if ($decision.return_step) {
+                Set-QtEvidenceValue $r.State.resume 'return_step' $decision.return_step
+                Write-QtInstallState -State $r.State -Path $livePaths.StateFile | Out-Null
+            }
             Write-QtStepResult -Ok $true -State ([string]$r.State.state) -Message 'Verified payload is ready for installation.' `
-                -Data ([ordered]@{ resumed = $r.Resumed; resume_step = $(if ($r.State.substate -eq 'wslconfig_writing') { 'KERNEL_VERIFIED' } else { Get-QtResumeStep -State ([string]$r.State.state) }) })
+                -Data ([ordered]@{ resumed = $r.Resumed; resume_step = $decision.step; resume_action = $decision.action
+                    resume_index = $decision.index; return_step = $decision.return_step; resume_reason = $decision.reason; evidence_revision = $decision.evidence_revision })
         }
 
         'upgrade' {
             Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'FULL_INSTALLER_REQUIRED' `
                 -ExitName 'E_INSTALL_WAIT_USER' -Message 'In-place upgrade is disabled. Run the complete installer and confirm clean reinstall.'
         }
-
         # ── 修复 `/QT_MODE=repair`(§5.2)─────────────────────────────────────
         'repair' {
             Write-QtStepResult -Ok $false -State ([string]$state.state) -Reason 'REPAIR_DISABLED' `
                 -ExitName 'E_INSTALL_WAIT_USER' -Message 'WSL repair is disabled because its recovery path cannot guarantee data safety. Use the complete installer for a confirmed clean reinstall.'
         }
-
         # ── 诊断包(§5.3;失败页【导出诊断信息】)────────────────────────────
         'diag' {
             $diagRoot = if ($StageRoot) { $StageRoot } else { $Root }

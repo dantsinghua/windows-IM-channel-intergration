@@ -12,9 +12,9 @@
   QQ 是推型、正文由 napcat 给成段,本路不清洗、不改写(``norm()`` 只在比较侧由 store 调)。
 """
 from __future__ import annotations
-
 from typing import Any, Optional
 
+from ..base import native_message_fields
 from ...models import Message, MsgType, Session, SessionKind
 
 # 06 §2.9.1:QQ 段类型 text/image/record(→voice)/file/video/其它→unknown
@@ -119,21 +119,15 @@ def to_message(account_id: str, event: dict[str, Any], *, raw_ref: Optional[str]
     if is_self and not sname and self_nick:
         sname = str(self_nick).strip() or None
     group_name = (event.get("group_name") or "") if kind == "group" else ""
+    session = Session(account_id, native_id, kind, name=str(group_name))
     return Message(
-        account_id=account_id,
-        channel="qq",
-        session=Session(account_id, native_id, kind, name=str(group_name)),
-        dir="out" if is_self else "in",
+        **native_message_fields(account_id, session, "qq", "onebot", is_self),
         type=mtype,
         text=text,
         ts_ms=int(event.get("time") or 0) * 1000,
-        source="onebot",
         ext_msg_id=ext_msg_id(native_id, event.get("message_id")),
-        dedup_kind="native",
         sender_id=sid,
         sender_name=sname,
-        self=is_self,
-        state="DELIVERED",
         media=media,
         raw_ref=raw_ref,
     )

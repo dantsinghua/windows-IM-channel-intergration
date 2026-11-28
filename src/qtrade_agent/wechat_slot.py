@@ -22,25 +22,20 @@ slot_pending_login_session_id``(02 §3.1 DDL)。逐条红线:
 ``transition`` / ``purge`` / ``stop_account`` / ``begin_login`` 回调完成(文件所有权:accounts.py / runtime / api 由总控接线)。
 """
 from __future__ import annotations
-
-import logging
 import time
-from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Optional
-
 from .adapters.wechat.client import WeChatNotReady, WeChatWinAgent
 from .adapters.wechat.settings import WechatAdapterConfig
 from .api.auth import ApiError
 from .config import AgentConfig
 from .ids import login_session_id as new_login_session_id
+import logging
+from dataclasses import dataclass
 
 log = logging.getLogger("qtrade.wechat_slot")
 
 REAPER_AUDIT = "slot_pending_expired"          # 02 §2.2.5 ②
 CANCEL_AUDIT = "slot_pending_cancelled"        # 02 §3.4.1 #16b 微信分支(与 accounts.login_cancel 同名)
-SWITCH_AUDIT = "account.switch"
-TAKEOVER_AUDIT = "account.switch_takeover"
-
 
 @dataclass
 class SlotState:
@@ -58,108 +53,21 @@ class SlotState:
     def used(self) -> int:
         return 1 if self.holder else 0
 
+SWITCH_AUDIT = "account.switch"
+TAKEOVER_AUDIT = "account.switch_takeover"
 
 class WechatSlot:
     def __init__(self, *, store, events, cfg: AgentConfig, clock: Callable[[], int] = lambda: int(time.time() * 1000),
                  client: Optional[WeChatWinAgent] = None, wechat_cfg: Optional[WechatAdapterConfig] = None,
                  purge: Optional[Callable[[dict[str, Any]], Awaitable[None]]] = None,
                  transition: Optional[Callable[..., dict[str, Any]]] = None):
-        self._store = store
-        self._events = events
+        self._store, self._events = store, events
         self.cfg = cfg
         self.wechat_cfg = wechat_cfg or WechatAdapterConfig()
         self._clock = clock
         self._client = client
         self._purge = purge                     # runtime._purge_ephemeral(acct_row) —— 回收中间产物
         self._transition = transition           # accounts.transition(id, state, ...)
-
-    # ------------------------------------------------------------------ 读
-    def view(self) -> SlotState:
-        win = self._store.pool_get("windows") or {}
-        return SlotState(holder=win.get("slot_holder") or "", pending=win.get("slot_pending") or "",
-                         pending_expires_ms=win.get("slot_pending_expires_ms"),
-                         pending_login_session_id=win.get("slot_pending_login_session_id") or "")
-
-    def pending_remaining_s(self, now_ms: Optional[int] = None) -> Optional[int]:
-        """``P-ACCT`` 微信组显示的 pending 剩余秒数(05 §2.4.2 R-04);无 pending 回 ``None``。"""
-        s = self.view()
-        if not s.pending or s.pending_expires_ms is None:
-            return None
-        return max(0, (s.pending_expires_ms - (now_ms or self._clock())) // 1000)
-
-    # ------------------------------------------------------------------ 置 pending / 释放 / 转 holder
-    def claim(self, target: str, login_session_id: str, *, now_ms: Optional[int] = None) -> bool:
-        """02 §2.2.5 行级 claim:三列同一条 UPDATE,``rowcount==1`` 判抢到;
-        ``pending_expires_at = now + [wechat] slot_pending_ttl_s×1000``(⚠️ **agent.toml** 的 ``[wechat]``,§15b N-2)。"""
-        now = now_ms or self._clock()
-        expires = now + self.cfg.wechat.slot_pending_ttl_s * 1000
-        return bool(self._store.wechat_slot_claim(target, login_session_id, expires, now_ms=now))
-
-    async def release_pending(self, target: Optional[str] = None, *, reason: str, actor: str = "system",
-                              audit: Optional[str] = None, now_ms: Optional[int] = None, purge: bool = True) -> int:
-        """①失败即释放 / ③用户手动:三列一起清 + **同步回收该次绑定的中间产物**(否则下次绑定读到脏状态)。"""
-        now = now_ms or self._clock()
-        ls = self.view().pending_login_session_id
-        n = self._store.wechat_slot_release_pending(target, now_ms=now)
-        if n and target:
-            if purge:
-                await self._purge_for(target)
-            self._store.insert_audit(kind="system", transport="system", actor=actor, action=audit or CANCEL_AUDIT,
-                                     account_id=target, result_code="OK", detail={"reason": reason, "login_session_id": ls}, now_ms=now)
-        return n
-
-    def promote(self, target: str, *, now_ms: Optional[int] = None) -> bool:
-        """**成功**才把 `pending` 转 `holder`:``slot_holder=slot_pending`` 且三列一起清(02 §2.2.5)。
-
-        已收进 ``store.wechat_slot_promote``(与规格同形的**单条** UPDATE + rowcount 判定),本处只转调:
-        单条语句天然绕开 ``resource_pools`` 第二条 CHECK(「没有 pending 就不该有过期时刻/残留尝试 id」)
-        对多条 UPDATE 的写入顺序要求。"""
-        return bool(self._store.wechat_slot_promote(target, now_ms=now_ms or self._clock()))
-
-    def release_holder(self, holder: str, *, now_ms: Optional[int] = None) -> int:
-        """`holder` 的释放**只走**正常 ``stopping → stopped``(#6/#10);本方法是那条路径的落点,不受 TTL 约束。"""
-        return int(self._store.wechat_slot_release_holder(holder, now_ms=now_ms or self._clock()))
-
-    async def _purge_for(self, account_id: str) -> None:
-        if self._purge is None:
-            return
-        row = self._store.get_account_full(account_id)
-        if row is None:
-            return
-        try:
-            await self._purge(row)
-        except Exception as e:                                   # 回收失败不该把释放路径带塌(下次 start 前还会补做一次)
-            log.warning("释放槽位时回收中间产物失败 account=%s: %s", account_id, e)
-
-    # ------------------------------------------------------------------ ② reaper(每 60 s)
-    async def reap(self, *, now_ms: Optional[int] = None) -> list[str]:
-        """``scheduler`` 注册的 ``wechat_slot_reaper``:``slot_pending<>'' AND slot_pending_expires_ms < now`` ⇒ 三列一起清,
-        对被释放的目标发 ``account_state``(payload 里带该次尝试的 ``login_session_id`` 标明「是这一次过期了」;
-        **槽位侧三列此刻已清空**,对外 ``pending_login_session_id`` 即 ``""``)+ 记审计 ``slot_pending_expired`` + ``_purge_ephemeral``。
-
-        **幂等**:条件一旦命中即置 NULL,多实例/重入不会重复释放。"""
-        now = now_ms or self._clock()
-        s = self.view()
-        if not s.pending or s.pending_expires_ms is None or s.pending_expires_ms >= now:
-            return []
-        target, ls = s.pending, s.pending_login_session_id
-        if not self._store.wechat_slot_release_pending(target, now_ms=now):
-            return []
-        await self._purge_for(target)
-        self._store.insert_audit(kind="system", transport="system", actor="system:wechat_slot_reaper", action=REAPER_AUDIT,
-                                 account_id=target, result_code="OK", detail={"login_session_id": ls, "expired_ms": s.pending_expires_ms}, now_ms=now)
-        self._to_stopped(target, ls, "登录尝试已超时(pending TTL 到期)")
-        return [target]
-
-    def _to_stopped(self, account_id: str, ls: str, reason: str) -> None:
-        if self._transition is not None:
-            self._transition(account_id, "stopped", state_reason=reason, login_session_id=ls, desired_state="stopped")
-            return
-        row = self._store.get_account_full(account_id)           # 未注入状态机时只发事件,不改状态(测试/只读场景)
-        if row is not None:
-            self._events.emit("account_state", payload={"id": account_id, "state": row["state"], "state_reason": reason,
-                                                        "login_session_id": ls},
-                              account_id=account_id, channel="wechat", now_ms=self._clock())
 
     # ------------------------------------------------------------------ 故障 holder 接管判定(R5-4)
     def takeover_check(self, *, now_ms: Optional[int] = None) -> tuple[bool, Optional[int]]:
@@ -169,8 +77,7 @@ class WechatSlot:
         holder = self.view().holder
         if not holder:
             return False, None
-        rt = self._store.get_runtime(holder) or {}
-        since = rt.get("error_since_ms")
+        since = (self._store.get_runtime(holder) or {}).get("error_since_ms")
         if since is None:
             return False, None
         seconds = (now - int(since)) // 1000
@@ -209,12 +116,11 @@ class WechatSlot:
                 if not (ok and confirm):
                     self._raise_slot_held_by_error(holder_before, seconds)
                 # 接管:先把故障 holder 停成 stopped(令 slot_holder='')再让目标 claim;claim 的 WHERE 不放宽
-                self._store.insert_audit(kind="system", transport="system", actor=actor, action=TAKEOVER_AUDIT, account_id=target,
-                                         result_code="OK", detail={"holder_before": holder_before, "error_seconds": seconds}, now_ms=now)
+                self._audit(target, actor, TAKEOVER_AUDIT, {"holder_before": holder_before, "error_seconds": seconds}, now)
                 await self._stop_holder(holder_before, stop_account)
             else:
                 await self._drain_and_logout(holder_before, target, drain, stop_account)
-        elif holder_before and holder_before == target:
+        elif holder_before:
             # 05 §2.5.4 微信掉线重登:「目标就是自己,排空步骤天然为空」—— 仍要先腾空 holder 才能 claim
             await self._stop_holder(holder_before, stop_account)
 
@@ -223,8 +129,7 @@ class WechatSlot:
             s2 = self.view()
             raise ApiError(409, "RESOURCE_EXHAUSTED", "微信槽位已被占用", reason="slot_held" if s2.holder else "slot_pending",
                            extra={"hint_actions": ["wechat_switch"], "holder": s2.holder, "pending": s2.pending})
-        self._store.insert_audit(kind="system", transport="system", actor=actor, action=SWITCH_AUDIT, account_id=target,
-                                 result_code="OK", detail={"holder_before": holder_before, "target": target, "login_session_id": ls}, now_ms=now)
+        self._audit(target, actor, SWITCH_AUDIT, {"holder_before": holder_before, "target": target, "login_session_id": ls}, now)
         if begin_login is not None:
             try:
                 await begin_login(target, ls)
@@ -256,3 +161,99 @@ class WechatSlot:
             except WeChatNotReady as e:
                 log.warning("微信登出时会话代理不在线(%s),继续按结束进程口径收尾 holder=%s", e.reason, holder)
         await self._stop_holder(holder, stop_account)
+
+    def _audit(self, account_id, actor, action, detail, now):
+        self._store.insert_audit(kind="system", transport="system", actor=actor, action=action,
+                                 account_id=account_id, result_code="OK", detail=detail, now_ms=now)
+    # ------------------------------------------------------------------ 读
+    def view(self) -> SlotState:
+        win = self._store.pool_get("windows") or {}
+        return SlotState(holder=win.get("slot_holder") or "", pending=win.get("slot_pending") or "",
+                         pending_expires_ms=win.get("slot_pending_expires_ms"),
+                         pending_login_session_id=win.get("slot_pending_login_session_id") or "")
+
+    def pending_remaining_s(self, now_ms: Optional[int] = None) -> Optional[int]:
+        """``P-ACCT`` 微信组显示的 pending 剩余秒数(05 §2.4.2 R-04);无 pending 回 ``None``。"""
+        s = self.view()
+        if not s.pending or s.pending_expires_ms is None:
+            return None
+        return max(0, (s.pending_expires_ms - (now_ms or self._clock())) // 1000)
+
+    # ------------------------------------------------------------------ 置 pending / 释放 / 转 holder
+    def claim(self, target: str, login_session_id: str, *, now_ms: Optional[int] = None) -> bool:
+        """02 §2.2.5 行级 claim:三列同一条 UPDATE,``rowcount==1`` 判抢到;
+        ``pending_expires_at = now + [wechat] slot_pending_ttl_s×1000``(⚠️ **agent.toml** 的 ``[wechat]``,§15b N-2)。"""
+        now = now_ms or self._clock()
+        expires = now + self.cfg.wechat.slot_pending_ttl_s * 1000
+        return bool(self._store.wechat_slot_claim(target, login_session_id, expires, now_ms=now))
+
+    async def release_pending(self, target: Optional[str] = None, *, reason: str, actor: str = "system",
+                              audit: Optional[str] = None, now_ms: Optional[int] = None, purge: bool = True,
+                              login_session_id: Optional[str] = None) -> int:
+        """①失败即释放 / ③用户手动:三列一起清 + **同步回收该次绑定的中间产物**(否则下次绑定读到脏状态)。"""
+        now = now_ms or self._clock()
+        ls = self.view().pending_login_session_id
+        if login_session_id is None:
+            n = self._store.wechat_slot_release_pending(target, now_ms=now)
+        else:
+            ls = login_session_id
+            with self._store._tx() as con:
+                n = con.execute(
+                    "UPDATE resource_pools SET slot_pending='', slot_pending_expires_ms=NULL, "
+                    "slot_pending_login_session_id='', updated_ms=? "
+                    "WHERE pool='windows' AND slot_pending=? AND slot_pending_login_session_id=?",
+                    (now, target, ls)).rowcount
+        if n and target:
+            if purge:
+                await self._purge_for(target)
+            self._audit(target, actor, audit or CANCEL_AUDIT, {"reason": reason, "login_session_id": ls}, now)
+        return n
+
+    def promote(self, target: str, *, now_ms: Optional[int] = None) -> bool:
+        """**成功**才把 `pending` 转 `holder`:``slot_holder=slot_pending`` 且三列一起清(02 §2.2.5)。
+
+        已收进 ``store.wechat_slot_promote``(与规格同形的**单条** UPDATE + rowcount 判定),本处只转调:
+        单条语句天然绕开 ``resource_pools`` 第二条 CHECK(「没有 pending 就不该有过期时刻/残留尝试 id」)
+        对多条 UPDATE 的写入顺序要求。"""
+        return bool(self._store.wechat_slot_promote(target, now_ms=now_ms or self._clock()))
+
+    def release_holder(self, holder: str, *, now_ms: Optional[int] = None) -> int:
+        """`holder` 的释放**只走**正常 ``stopping → stopped``(#6/#10);本方法是那条路径的落点,不受 TTL 约束。"""
+        return int(self._store.wechat_slot_release_holder(holder, now_ms=now_ms or self._clock()))
+
+    async def _purge_for(self, account_id: str) -> None:
+        if self._purge is None or (row := self._store.get_account_full(account_id)) is None:
+            return
+        try:
+            await self._purge(row)
+        except Exception as e:                                   # 回收失败不该把释放路径带塌(下次 start 前还会补做一次)
+            log.warning("释放槽位时回收中间产物失败 account=%s: %s", account_id, e)
+
+    # ------------------------------------------------------------------ ② reaper(每 60 s)
+    async def reap(self, *, now_ms: Optional[int] = None) -> list[str]:
+        """``scheduler`` 注册的 ``wechat_slot_reaper``:``slot_pending<>'' AND slot_pending_expires_ms < now`` ⇒ 三列一起清,
+        对被释放的目标发 ``account_state``(payload 里带该次尝试的 ``login_session_id`` 标明「是这一次过期了」;
+        **槽位侧三列此刻已清空**,对外 ``pending_login_session_id`` 即 ``""``)+ 记审计 ``slot_pending_expired`` + ``_purge_ephemeral``。
+
+        **幂等**:条件一旦命中即置 NULL,多实例/重入不会重复释放。"""
+        now = now_ms or self._clock()
+        s = self.view()
+        if not s.pending or s.pending_expires_ms is None or s.pending_expires_ms >= now:
+            return []
+        target, ls = s.pending, s.pending_login_session_id
+        if not self._store.wechat_slot_release_pending(target, now_ms=now):
+            return []
+        await self._purge_for(target)
+        self._audit(target, "system:wechat_slot_reaper", REAPER_AUDIT, {"login_session_id": ls, "expired_ms": s.pending_expires_ms}, now)
+        self._to_stopped(target, ls, "登录尝试已超时(pending TTL 到期)")
+        return [target]
+
+    def _to_stopped(self, account_id: str, ls: str, reason: str) -> None:
+        if self._transition is not None:
+            self._transition(account_id, "stopped", state_reason=reason, login_session_id=ls, desired_state="stopped")
+            return
+        row = self._store.get_account_full(account_id)           # 未注入状态机时只发事件,不改状态(测试/只读场景)
+        if row is not None:
+            self._events.emit("account_state", payload={"id": account_id, "state": row["state"], "state_reason": reason,
+                                                        "login_session_id": ls},
+                              account_id=account_id, channel="wechat", now_ms=self._clock())

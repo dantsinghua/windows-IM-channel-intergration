@@ -10,7 +10,6 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
-
 ORIGINAL_SHA256 = "a39acd6fa6480232d159c29eb4d03025a10a794d60797250f1156c6121c66a0d"
 SOURCE_SHA256 = "b09d8bb50d33b23ff34cafb1f9209f858f752935c6a5c901efb92a41acb830fa"
 BUILD = "1qtrade1"

@@ -3,11 +3,13 @@
  * 🔴 事件专属三字段 `lag_s`/`late`/`origin` 只挂在**经事件前插**的行上,
  * 不做本地持久化;`GET /messages` 重拉后消失是预期行为(R6-49,00 §7.4)。
  */
+import { errorMessage } from './load-state'
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
-import { commandsApi, messagesApi, type MessageQuery } from '@/api/client'
+import { messagesApi, type MessageQuery } from '@/api/client'
 import { normalizeSession } from '@/api/types'
-import type { CommandResult, Message, QtEvent, SessionRow } from '@/api/types'
+import type { Message, QtEvent, SessionRow } from '@/api/types'
+import { traceKey, useMessageResults } from './message-results'
 import { useEventsStore } from './events'
 
 export interface EventFlags {
@@ -19,7 +21,6 @@ export interface EventFlags {
 /** C-42 通用段字面的默认页大小(`limit=50`) */
 const PAGE_LIMIT = 50
 const REFRESH_CONCURRENCY = 4
-
 export const useMessagesStore = defineStore('messages', () => {
   const sessions = ref<SessionRow[]>([])
   /** 会话列表的 C-42 游标(与消息列表的 `nextCursor` 是两条独立的翻页线) */
@@ -33,30 +34,44 @@ export const useMessagesStore = defineStore('messages', () => {
   const error = ref<string | null>(null)
   const newCount = ref(0)
   const selectedId = ref<string | null>(null)
+  const selected = computed(() => items.value.find((m) => m.id === selectedId.value) ?? null)
   /** 本次会话内的事件标志,按 message.id 挂;刷新即丢 */
   const eventFlags = ref<Record<string, EventFlags>>({})
   const mediaUrls = ref<Record<string, string>>({})
   const exportJobId = ref<string | null>(null)
-  const messageResults = ref<Record<string, CommandResult>>({})
   const messageSeq = new Map<string, number>()
   const messageRevision = new Map<string, number>()
   const refreshRequests = new Map<string, number>()
-  const resultRequests = new Map<string, number>()
   const completedTraces = new Map<string, number>()
   const canonicalMessages = new Map<string, string>()
   let activeRefreshes = 0
   const refreshWaiters: Array<() => void> = []
   let revision = 0
   let searchRequest = 0
+  let queryGeneration = 0
+  let cursorContext: string | undefined
+  let sessionGeneration = 0
+  let sessionPending = false
+  let sessionPage: Promise<void> | undefined
   let eventsBound = false
 
   function queryKey(): string {
     return JSON.stringify([filter.value, selectedSessionId.value])
   }
 
-  function traceKey(m: Pick<Message, 'account_id' | 'trace_id'>): string {
-    return `${m.account_id}\u0000${m.trace_id ?? ''}`
-  }
+  watch(queryKey, () => {
+    searchRequest += 1
+    queryGeneration += 1
+    if (cursorContext !== undefined && cursorContext !== queryKey()) nextCursor.value = null
+    loading.value = false
+    clearResults()
+  }, { flush: 'sync' })
+  watch(() => filter.value.account_id, () => {
+    sessionGeneration += 1
+    sessionsCursor.value = null
+    sessionPending = false
+    sessionPage = undefined
+  }, { flush: 'sync' })
 
   function nativeKey(m: Message): string | null {
     return m.channel === 'wechat' && m.ext_msg_id ? `${m.account_id}\u0000${m.ext_msg_id}` : null
@@ -80,50 +95,44 @@ export const useMessagesStore = defineStore('messages', () => {
     })
   }
 
-  async function loadResult(m: Message): Promise<void> {
-    if (!m.trace_id || m.dir !== 'out') return
-    const request = (resultRequests.get(m.id) ?? 0) + 1
-    resultRequests.set(m.id, request)
-    try {
-      const r = await commandsApi.get(m.account_id, m.trace_id)
-      if (resultRequests.get(m.id) === request && r.result) messageResults.value[m.id] = r.result
-    } catch {
-      // A missing command result is not evidence of delivery or failure.
+  function putMessage(row: Message, index: number): void {
+    if (index >= 0) items.value[index] = row
+    else {
+      items.value.unshift(row)
+      newCount.value += 1
     }
+    items.value = deduplicateNative(items.value)
   }
+
+  const { messageResults, clearResults, invalidateResult, loadResult } = useMessageResults(items, selectedId, selected)
 
   /** #49 is authoritative; command codes never supply a message state. */
   async function refreshMessage(m: Message, seq = useEventsStore().lastSeq): Promise<void> {
     const context = queryKey()
+    const generation = queryGeneration
     const request = (refreshRequests.get(m.id) ?? 0) + 1
     refreshRequests.set(m.id, request)
     const version = ++revision
     messageRevision.set(m.id, version)
     messageSeq.set(m.id, Math.max(messageSeq.get(m.id) ?? 0, seq, useEventsStore().lastSeq))
+    const isCurrent = () => queryGeneration === generation && queryKey() === context && refreshRequests.get(m.id) === request
     // Replays can contain thousands of rows. Keep browser requests bounded,
     // and recheck the original request fences after waiting for capacity.
     if (activeRefreshes < REFRESH_CONCURRENCY) activeRefreshes += 1
     else await new Promise<void>((resolve) => refreshWaiters.push(resolve))
     try {
-      if (queryKey() !== context || refreshRequests.get(m.id) !== request || messageRevision.get(m.id) !== version) return
+      if (!isCurrent() || messageRevision.get(m.id) !== version) return
       const fresh = await messagesApi.get(m.id)
-      if (queryKey() !== context || refreshRequests.get(m.id) !== request || messageRevision.get(m.id) !== version) return
+      if (!isCurrent() || messageRevision.get(m.id) !== version) return
       if (fresh.id !== m.id || fresh.account_id !== m.account_id || fresh.session.id !== m.session.id) return
       if (isMergedNative(fresh)) return
       const index = items.value.findIndex((row) => row.id === m.id)
       if (!matchesFilter(fresh, index >= 0)) return
-      if (index >= 0) items.value[index] = fresh
-      else {
-        items.value.unshift(fresh)
-        newCount.value += 1
-      }
-      items.value = deduplicateNative(items.value)
+      putMessage(fresh, index)
       messageRevision.set(m.id, ++revision)
       void loadResult(fresh)
     } catch (e) {
-      if (queryKey() === context && refreshRequests.get(m.id) === request) {
-        error.value = e instanceof Error ? e.message : String(e)
-      }
+      if (isCurrent()) error.value = errorMessage(e)
     } finally {
       const next = refreshWaiters.shift()
       if (next) next()
@@ -131,7 +140,6 @@ export const useMessagesStore = defineStore('messages', () => {
     }
   }
 
-  const selected = computed(() => items.value.find((m) => m.id === selectedId.value) ?? null)
   /** UI 提示「关键字至少 3 个字」(02-P8 FTS trigram) */
   const qTooShort = computed(() => {
     const q = (filter.value.q ?? '').trim()
@@ -148,19 +156,41 @@ export const useMessagesStore = defineStore('messages', () => {
    * 拉会话列表。`more=true` = 用游标续下一页并**追加**(C-42;后端已把 `limit/cursor` 铺到 `#26`,
    * 排序 `last_msg_at` 降序),否则从头拉并重置游标。
    */
-  async function loadSessions(more = false): Promise<void> {
-    const r = await messagesApi.sessions({
-      account_id: filter.value.account_id,
-      limit: PAGE_LIMIT,
-      cursor: more ? sessionsCursor.value ?? undefined : undefined,
-    })
-    // 裁决②:统一按 `last_msg_at`;`last_ts` 的一次性兼容在 normalizeSession 里(后端改完删)
-    const rows = r.items.map(normalizeSession)
-    sessions.value = more ? [...sessions.value, ...rows] : rows
-    sessionsCursor.value = r.nextCursor
+  function loadSessions(more = false): Promise<void> {
+    if (more && (sessionPage || sessionPending || !sessionsCursor.value)) return sessionPage ?? Promise.resolve()
+    if (!more) {
+      sessionGeneration += 1
+      sessionsCursor.value = null
+      sessionPage = undefined
+    }
+    const generation = sessionGeneration
+    const account = filter.value.account_id
+    const cursor = more ? sessionsCursor.value! : undefined
+    const current = () => generation === sessionGeneration && account === filter.value.account_id
+    sessionPending = true
+    const task = (async () => {
+      try {
+        const r = await messagesApi.sessions({ account_id: account, limit: PAGE_LIMIT, cursor })
+        if (!current()) return
+        const rows = r.items.map(normalizeSession)
+        sessions.value = [...new Map((more ? [...sessions.value, ...rows] : rows).map(row => [row.id, row])).values()]
+        sessionsCursor.value = r.nextCursor
+      } catch (e) {
+        if (current()) throw e
+      } finally {
+        if (current()) {
+          sessionPending = false
+          sessionPage = undefined
+        }
+      }
+    })()
+    if (more) sessionPage = task
+    return task
   }
 
   async function search(reset = true): Promise<void> {
+    if (!reset && (loading.value || !nextCursor.value)) return
+    if (!reset && cursorContext !== undefined && cursorContext !== queryKey()) return search(true)
     const request = ++searchRequest
     const context = queryKey()
     const version = revision
@@ -180,17 +210,17 @@ export const useMessagesStore = defineStore('messages', () => {
         messageRevision.set(m.id, ++revision)
         return m
       })
-      const ids = new Set(rows.map((m) => m.id))
-      const keep = reset
-        ? items.value.filter((m) => !ids.has(m.id) && (messageRevision.get(m.id) ?? 0) > version && matchesFilter(m))
-        : items.value.filter((m) => !ids.has(m.id))
-      if (reset) items.value = [...keep, ...rows]
-      else {
+      if (reset) {
+        const ids = new Set(rows.map(m => m.id))
+        const keep = items.value.filter(m => !ids.has(m.id) && (messageRevision.get(m.id) ?? 0) > version && matchesFilter(m))
+        items.value = [...keep, ...rows]
+      } else {
         const updates = new Map(rows.map((m) => [m.id, m]))
         items.value = [...items.value.map((m) => updates.get(m.id) ?? m), ...rows.filter((m) => !current.has(m.id))]
       }
       items.value = deduplicateNative(items.value)
       nextCursor.value = r.nextCursor
+      cursorContext = context
       if (reset) {
         newCount.value = 0
         // 重拉即丢事件标志:字段不落库(00 §7.4)
@@ -202,7 +232,7 @@ export const useMessagesStore = defineStore('messages', () => {
         if (doneSeq !== undefined && m.state === 'SENDING') void refreshMessage(m, doneSeq)
       }
     } catch (e) {
-      if (request === searchRequest && queryKey() === context) error.value = e instanceof Error ? e.message : String(e)
+      if (request === searchRequest && queryKey() === context) error.value = errorMessage(e)
     } finally {
       if (request === searchRequest) loading.value = false
     }
@@ -220,8 +250,7 @@ export const useMessagesStore = defineStore('messages', () => {
     if (f.q?.trim() && !existing) return false
     const at = Date.parse(m.ts)
     if (f.since && (!Number.isFinite(at) || at < Date.parse(f.since))) return false
-    if (f.until && (!Number.isFinite(at) || at > Date.parse(f.until))) return false
-    return true
+    return !(f.until && (!Number.isFinite(at) || at > Date.parse(f.until)))
   }
 
   function applyMessageEvent(ev: QtEvent<{ message?: Message } & Message>): void {
@@ -245,13 +274,13 @@ export const useMessagesStore = defineStore('messages', () => {
     if (raw.late !== undefined) flags.late = raw.late
     if (raw.origin !== undefined) flags.origin = raw.origin
     eventFlags.value[raw.id] = flags
-    if (index >= 0) items.value[index] = raw
-    else {
-      items.value.unshift(raw)
-      newCount.value += 1
-    }
-    items.value = deduplicateNative(items.value)
+    putMessage(raw, index)
     if (raw.state === 'FAILED' || raw.state === 'UNCONFIRMED') void loadResult(raw)
+  }
+
+  function refreshReceipt(m: Message, seq?: number): void {
+    void loadResult(m)
+    void refreshMessage(m, seq)
   }
 
   function applyCommandDone(ev: QtEvent<{ trace_id?: string }>): void {
@@ -261,8 +290,9 @@ export const useMessagesStore = defineStore('messages', () => {
     const seq = Number.isSafeInteger(ev.seq) && ev.seq > 0 ? ev.seq : useEventsStore().lastSeq
     if (seq <= (completedTraces.get(key) ?? -1)) return
     completedTraces.set(key, seq)
+    invalidateResult(key)
     for (const m of items.value) {
-      if (traceKey(m) === key) void refreshMessage(m, seq)
+      if (traceKey(m) === key) refreshReceipt(m, seq)
     }
   }
 
@@ -274,7 +304,8 @@ export const useMessagesStore = defineStore('messages', () => {
     events.on('command_done', (ev) => applyCommandDone(ev as QtEvent<{ trace_id?: string }>))
     watch(() => events.connected, (connected, wasConnected) => {
       if (connected && !wasConnected) {
-        for (const m of items.value) void refreshMessage(m)
+        for (const key of new Set(items.value.map(traceKey))) invalidateResult(key)
+        for (const m of items.value) refreshReceipt(m)
       }
     })
   }
@@ -287,8 +318,7 @@ export const useMessagesStore = defineStore('messages', () => {
   function lateText(id: string): string {
     const f = flagsOf(id)
     if (!f.late || f.lag_s === undefined) return ''
-    if (f.lag_s >= 3600) return `迟到 ${Math.round(f.lag_s / 3600)} 小时`
-    return `迟到 ${f.lag_s} s`
+    return f.lag_s >= 3600 ? `迟到 ${Math.round(f.lag_s / 3600)} 小时` : `迟到 ${f.lag_s} s`
   }
 
   function isExternal(id: string): boolean {

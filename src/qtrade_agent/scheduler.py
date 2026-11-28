@@ -4,7 +4,6 @@
 邮件/备份/保留期清理/资源自校准等任务在各自模块落地时再注册。
 """
 from __future__ import annotations
-
 import asyncio
 import logging
 import time
@@ -58,12 +57,18 @@ class Scheduler:
     async def stop(self) -> None:
         self._started = False
         tasks = [t for j in self.jobs.values() for t in (j._task, j._runner) if t is not None]
-        for t in tasks:
-            t.cancel()
+        for j in self.jobs.values():
+            if j._task is not None:
+                j._task.cancel()
+        # Stop timers, but let admitted rounds finish with their dependencies
+        # alive. Cancelling a runner may leave its synchronous I/O running.
         for t in tasks:
             try:
-                await t
-            except (asyncio.CancelledError, Exception):
+                await asyncio.shield(t)
+            except asyncio.CancelledError:
+                if not t.cancelled():
+                    raise
+            except Exception:
                 pass
         for j in self.jobs.values():
             j._task = None

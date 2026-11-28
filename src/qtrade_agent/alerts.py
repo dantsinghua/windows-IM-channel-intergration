@@ -5,7 +5,6 @@
 事件族缺省按 ``EVENT_FAMILY`` 取(未登记码回落 ``alert``),调用方也可用 ``event=`` 显式覆盖。
 """
 from __future__ import annotations
-
 from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
@@ -49,24 +48,15 @@ NET_PUBLIC_ENDPOINT_CHANGED = "NET_PUBLIC_ENDPOINT_CHANGED"
 # 02 §3.7:企点四码永不 crit、不改 state、能力不减;H13 warn(04 F-13:仅对齐失败才告知);MEM_PRESSURE warn(crit 由水位升);
 # H04/H05 crit;H06 warn(3 次无效升 crit,由调用方传 severity);CONTAINER_OOM_KILLED warn;ACCOUNT_OFFLINE warn(05 §2.5.4:1 小时内第 3 次升 error)
 REGISTERED = {
-    "QQ_LOGIN_RECOVERY_EXHAUSTED": "warn",
-    "ADB_SELFHEAL_EXHAUSTED": "warn",
-    "WECHAT_READ_RETRY_EXHAUSTED": "warn",
-    QIDIAN_NOT_ROOT: "warn",
-    QIDIAN_DB_UNAVAILABLE: "warn",
-    QIDIAN_TABLE_DECODE_STUCK: "warn",
-    QIDIAN_MSG_GAP: "warn",
+    **dict.fromkeys(("QQ_LOGIN_RECOVERY_EXHAUSTED", "ADB_SELFHEAL_EXHAUSTED", "WECHAT_READ_RETRY_EXHAUSTED"), "warn"),
+    **dict.fromkeys((QIDIAN_NOT_ROOT, QIDIAN_DB_UNAVAILABLE, QIDIAN_TABLE_DECODE_STUCK, QIDIAN_MSG_GAP), "warn"),
     QIDIAN_PROFILE_FALLBACK: "info",     # 02 §3.7:企点定位 profile 退到低版本(G-15),subject=account:<id>
     H02_WINAGENT_API_DOWN: "crit",              # 02 §3.7:WinAgent /ping 连续 3 次失败,subject=host
     H03_DOCKERD_DOWN: "crit",                   # 02 §3.7:dockerd 非 active,subject=wsl
-    H13_CLOCK_DRIFT: "warn",
-    MEM_PRESSURE: "warn",
-    WA_VERSION_MISMATCH: "warn",
+    **dict.fromkeys((H13_CLOCK_DRIFT, MEM_PRESSURE, WA_VERSION_MISMATCH), "warn"),
     H04_CONTAINER_EXITED: "crit",
     H05_BOOT_INCOMPLETE: "crit",
-    H06_ADB_OFFLINE: "warn",
-    CONTAINER_OOM_KILLED: "warn",
-    ACCOUNT_OFFLINE: "warn",
+    **dict.fromkeys((H06_ADB_OFFLINE, CONTAINER_OOM_KILLED, ACCOUNT_OFFLINE), "warn"),
     AUTO_RESTART_EXHAUSTED: "crit",             # 02 §3.7:每小时自动重启 ≥ container_restart_max 次停止自愈(§5)
     H07_SCRCPY_STALLED: "warn",                 # 02 §3.7:前台画面流 server 退出或视频/控制 socket EOF(04 H07,R6-69)
     H08_NAPCAT_HEARTBEAT_LOST: "warn",          # 02 §3.7:OneBot 30 s 无心跳(2 min 离线升 crit + login_required)

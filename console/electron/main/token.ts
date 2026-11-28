@@ -14,16 +14,15 @@ export const RENEW_RETRY_MS = 30_000
 export class TokenHolder {
   private bundle: TokenBundle | null = null
   private state: AuthState = 'no_token'
-  private readonly pipe: PipeClient
+  private revision = 0
+  private rejectedToken: string | null = null
   private renewTimer: ReturnType<typeof setTimeout> | null = null
   private inflight: Promise<boolean> | null = null
 
-  constructor(pipe: PipeClient = createPipeClient(), private readonly now: () => number = Date.now,
+  constructor(private readonly pipe: PipeClient = createPipeClient(), private readonly now: () => number = Date.now,
               private readonly schedule: (fn: () => void, ms: number) => ReturnType<typeof setTimeout> = setTimeout,
               private readonly cancel: (t: ReturnType<typeof setTimeout>) => void = clearTimeout,
-              private readonly options: { refreshIntervalMs?: number; onRefreshed?: () => void } = {}) {
-    this.pipe = pipe
-  }
+              private readonly options: { refreshIntervalMs?: number; onRefreshed?: () => void } = {}) {}
 
   get authState(): AuthState {
     if (this.bundle && this.bundle.expires_at > this.now()) return 'ok'
@@ -54,28 +53,27 @@ export class TokenHolder {
     ;(this.renewTimer as { unref?: () => void }).unref?.()
   }
 
-  get agentToken(): string | null {
-    return this.bundle?.agent_token ?? null
-  }
+  get agentToken(): string | null { return this.bundle?.agent_token ?? null }
 
-  get winagentToken(): string | null {
-    return this.bundle?.winagent_token ?? null
-  }
+  get winagentToken(): string | null { return this.bundle?.winagent_token ?? null }
 
-  get agentBaseUrl(): string | null {
-    return this.bundle?.agent_base_url ?? null
-  }
+  get agentBaseUrl(): string | null { return this.bundle?.agent_base_url ?? null }
 
-  describe(): string {
-    return this.pipe.describe()
-  }
+  describe(): string { return this.pipe.describe() }
 
   /** 取/重取令牌;返回是否成功。并发调用合并成一次管道往返。 */
   refresh(): Promise<boolean> {
     if (this.inflight) return this.inflight
     this.inflight = (async () => {
       try {
-        this.bundle = await this.pipe.fetchTokens()
+        const bundle = await this.pipe.fetchTokens()
+        if (this.rejectedToken !== null && bundle.agent_token === this.rejectedToken) {
+          this.state = 'no_token'
+          return false
+        }
+        if (bundle.agent_token !== this.agentToken) this.revision++
+        this.rejectedToken = null
+        this.bundle = bundle
         this.state = 'ok'
         this.armRenewal()
         this.options.onRefreshed?.()
@@ -93,7 +91,21 @@ export class TokenHolder {
     return this.inflight
   }
 
+  async refreshForReplay(): Promise<number | false> {
+    return await this.refresh() && this.agentToken ? this.revision : false
+  }
+
+  rejectReplay(revision: number): AuthState {
+    if (revision === this.revision && this.agentToken) {
+      const token = this.agentToken
+      this.clear()
+      this.rejectedToken = token
+    }
+    return this.authState
+  }
+
   clear(): void {
+    this.rejectedToken = null
     if (this.renewTimer) this.cancel(this.renewTimer)
     this.renewTimer = null
     this.bundle = null

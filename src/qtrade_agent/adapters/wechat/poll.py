@@ -17,37 +17,23 @@
   而是 ``degraded(KEY_FAIL)``,由 ``WechatAdapter.get_state`` 按本计数判定;poller 自己不改账号状态。
 """
 from __future__ import annotations
-
-import asyncio
-import logging
-import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
-
 from ...alerts import Alerts
 from ...config import AgentConfig
-from ...events import Events, message_payload
+from ...events import Events
 from ...store import CursorUpdate, Store
 from ...text import norm
 from .client import WeChatCallFailed, WeChatNotReady, WeChatWinAgent
 from .normalize import to_message
 from .settings import WechatAdapterConfig
+import asyncio
+import logging
+import re
 
 log = logging.getLogger("qtrade.adapters.wechat.poll")
 
-CURSOR_PREFIX = "chatlog_seq:"
 READ_FAIL_STREAK = 3          # 05 §2.5.4:连续 3 次 wechat/read 异常 ⇒ degraded(KEY_FAIL)(不是掉线)
-READ_LIMIT = 200              # 单轮取回上限(#39 `limit`);剩下的下一轮继续,水位保证不丢
-
-
-@dataclass
-class WechatAccountView:
-    """poll 只需要的账号字段,由适配器从 store 取后传入(与企点 ``QidianAccountView`` 同形)。"""
-    id: str
-    state: str
-    self_uid: Optional[str] = None
-    self_nick: Optional[str] = None
-
 
 @dataclass
 class AccountPollState:
@@ -62,44 +48,28 @@ class AccountPollState:
     last_error: Optional[str] = None
     seen_talkers: set[str] = field(default_factory=set)
 
+CURSOR_PREFIX = "chatlog_seq:"
+
+READ_LIMIT = 200              # 单轮取回上限(#39 `limit`);剩下的下一轮继续,水位保证不丢
+
+
+@dataclass
+class WechatAccountView:
+    """poll 只需要的账号字段,由适配器从 store 取后传入(与企点 ``QidianAccountView`` 同形)。"""
+    id: str
+    state: str
+    self_uid: Optional[str] = None
+    self_nick: Optional[str] = None
 
 class WechatPoller:
     def __init__(self, *, store: Store, events: Events, client: WeChatWinAgent, cfg: AgentConfig,
                  wechat_cfg: Optional[WechatAdapterConfig] = None, clock: Callable[[], int]):
-        self.store = store
-        self.events = events
-        self.client = client
+        self.store, self.events, self.client = store, events, client
         self.cfg = cfg
         self.wechat_cfg = wechat_cfg or cfg.wechat_adapter
         self.clock = clock
         self.alerts = Alerts(events, clock=clock)
         self.state: dict[str, AccountPollState] = {}
-
-    # ------------------------------------------------------------------ 内存态与周期
-    def st(self, account_id: str) -> AccountPollState:
-        s = self.state.get(account_id)
-        if s is None:
-            s = self.state[account_id] = AccountPollState()
-        return s
-
-    def note_send(self, account_id: str) -> None:
-        """``send`` 之后开发送确认期:窗口 = ``[bus] confirm_timeout_wechat_ms``(05 §2.4.4 ⑦「send 后 10s 窗口」)。"""
-        self.st(account_id).confirm_until_ms = self.clock() + self.cfg.bus.confirm_timeout_wechat_ms
-
-    def interval_s(self, account_id: str) -> float:
-        """当前该账号的拉取周期:确认期内 ``confirm_poll_interval_ms``,否则 ``poll_interval_s``。"""
-        s = self.st(account_id)
-        if s.retry_exhausted:
-            return float(self.wechat_cfg.poll_interval_s)
-        if s.retry_started_ms is not None:
-            return max(0.0, (s.next_retry_ms - self.clock()) / 1000)
-        if self.clock() < s.confirm_until_ms:
-            return self.wechat_cfg.confirm_poll_interval_ms / 1000
-        return float(self.wechat_cfg.poll_interval_s)
-
-    def degraded_key_fail(self, account_id: str) -> bool:
-        """05 §2.5.4:连续 3 次 ``wechat/read`` 异常(而主窗口仍在)⇒ ``degraded(KEY_FAIL)``。"""
-        return self.st(account_id).read_fail_streak >= READ_FAIL_STREAK
 
     # ------------------------------------------------------------------ 游标(06 §2.9.3)
     def cursor_seq(self, account_id: str, talker: str) -> int:
@@ -127,14 +97,13 @@ class WechatPoller:
             if now < st.next_retry_ms:
                 return 0
             before = self.store.get_account_full(acct.id)
-            started = now
             batches = [(t, self.cursor_seq(acct.id, t)) for t in only_sessions] if only_sessions else [(None, self.account_seq(acct.id))]
             rows: list[dict[str, Any]] = []
             try:
                 for talker, since in batches:
                     rows.extend(await self.client.read(talker=talker, since_seq=since, limit=READ_LIMIT))
             except (WeChatNotReady, WeChatCallFailed) as error:
-                self._read_failed(acct.id, error, started)
+                self._read_failed(acct.id, error, now)
                 return 0
             current = self.store.get_account_full(acct.id)
             if before and (not current or current.get("deleted_ms") or not current.get("enabled")
@@ -143,13 +112,75 @@ class WechatPoller:
                            or current.get("desired_state") != before.get("desired_state")):
                 return 0
             result = self._ingest(acct, rows)
-            st.read_fail_streak = st.retry_attempts = 0
-            st.retry_started_ms = None
+            st.read_fail_streak = st.retry_attempts = st.next_retry_ms = 0
+            st.retry_started_ms = st.last_error = None
             st.retry_exhausted = False
-            st.next_retry_ms = 0
-            st.last_error = None
             self.alerts.resolve("WECHAT_READ_RETRY_EXHAUSTED", subject="account:" + acct.id, account_id=acct.id)
             return result
+
+    def _ingest(self, acct: WechatAccountView, rows: list[dict[str, Any]]) -> int:
+        """按 talker 分组:每组一次 ``ingest_batch``(会话 → 消息 → 该会话水位,同一事务)。"""
+        by_talker: dict[str, list[dict[str, Any]]] = {}
+        for r in rows:
+            by_talker.setdefault(str(r["talker"]), []).append(r)
+        n = 0
+        for talker, group in by_talker.items():
+            group.sort(key=lambda r: int(r["seq"]))
+            msgs = [to_message(acct.id, r, self_uid=acct.self_uid, self_nick=acct.self_nick) for r in group]
+            for message in msgs:
+                message._native_account_uid = acct.self_uid
+            last_seq, last_ts = int(group[-1]["seq"]), msgs[-1].ts_ms
+            watermark = max(self.cursor_seq(acct.id, talker), last_seq)
+            now_ms = self.clock()
+            cursor = CursorUpdate(acct.id, CURSOR_PREFIX + talker, watermark,
+                                  _cursor_value(last_ts, watermark), native_account_uid=acct.self_uid)
+            results = self.events.ingest_batch(msgs, cursor, now_ms=now_ms, late_after_s=self.cfg.messages.late_after_s)
+            self.st(acct.id).seen_talkers.add(talker)
+            # 重叠窗重复取到的边界行:不重放事件(与企点同口径,R6-40)
+            n += sum(1 for inserted, changed, _ in results if inserted or changed)
+        return n
+
+    def _sent_by_us(self, msg) -> bool:
+        """06 §2.9.5 掉线续读条(三通道同口径):``dir='out' AND trace_id IS NULL`` 且窗内无同文本带 trace_id 的出向行 ⇒ external。
+        合并进出向行(changed)的读回行 id 就是那条出向行,其 ``trace_id`` 非空 ⇒ rpa(别的端/人用微信自己发的 ⇒ external)。"""
+        row = self.store.get_message(msg.id) if msg.id else None
+        if row is None:
+            return False
+        if row.get("trace_id"):
+            return True
+        n = norm(row.get("text"))
+        if not n:
+            return False
+        others = self.store.con.execute(
+            "SELECT text FROM messages WHERE account_id=? AND session_id=? AND dir='out' AND trace_id IS NOT NULL AND ABS(ts_ms-?) <= ?",
+            (row["account_id"], row["session_id"], row["ts_ms"], self.cfg.bus.out_merge_window_s * 1000)).fetchall()
+        return any(norm(o["text"]) == n for o in others)
+
+    # ------------------------------------------------------------------ 内存态与周期
+    def st(self, account_id: str) -> AccountPollState:
+        s = self.state.get(account_id)
+        if s is None:
+            s = self.state[account_id] = AccountPollState()
+        return s
+
+    def note_send(self, account_id: str) -> None:
+        """``send`` 之后开发送确认期:窗口 = ``[bus] confirm_timeout_wechat_ms``(05 §2.4.4 ⑦「send 后 10s 窗口」)。"""
+        self.st(account_id).confirm_until_ms = self.clock() + self.cfg.bus.confirm_timeout_wechat_ms
+
+    def interval_s(self, account_id: str) -> float:
+        """当前该账号的拉取周期:确认期内 ``confirm_poll_interval_ms``,否则 ``poll_interval_s``。"""
+        s = self.st(account_id)
+        if s.retry_exhausted:
+            return float(self.wechat_cfg.poll_interval_s)
+        if s.retry_started_ms is not None:
+            return max(0.0, (s.next_retry_ms - self.clock()) / 1000)
+        if self.clock() < s.confirm_until_ms:
+            return self.wechat_cfg.confirm_poll_interval_ms / 1000
+        return float(self.wechat_cfg.poll_interval_s)
+
+    def degraded_key_fail(self, account_id: str) -> bool:
+        """05 §2.5.4:连续 3 次 ``wechat/read`` 异常(而主窗口仍在)⇒ ``degraded(KEY_FAIL)``。"""
+        return self.st(account_id).read_fail_streak >= READ_FAIL_STREAK
 
     def _read_failed(self, account_id: str, error: Exception, started_ms: int) -> None:
         st = self.st(account_id)
@@ -190,54 +221,6 @@ class WechatPoller:
         st = self.st(account_id)
         return st.retry_exhausted or st.read_fail_streak >= READ_FAIL_STREAK or (
             st.retry_attempts >= READ_FAIL_STREAK and st.last_error != "wechat_read_catching_up")
-
-
-    def _ingest(self, acct: WechatAccountView, rows: list[dict[str, Any]]) -> int:
-        """按 talker 分组:每组一次 ``ingest_batch``(会话 → 消息 → 该会话水位,同一事务)。"""
-        by_talker: dict[str, list[dict[str, Any]]] = {}
-        for r in rows:
-            by_talker.setdefault(str(r["talker"]), []).append(r)
-        n = 0
-        for talker, group in by_talker.items():
-            group.sort(key=lambda r: int(r["seq"]))
-            msgs = [to_message(acct.id, r, self_uid=acct.self_uid, self_nick=acct.self_nick) for r in group]
-            for message in msgs:
-                message._native_account_uid = acct.self_uid
-            last_seq = int(group[-1]["seq"])
-            last_ts = msgs[-1].ts_ms
-            prev = self.cursor_seq(acct.id, talker)
-            now_ms = self.clock()
-            cursor = CursorUpdate(acct.id, CURSOR_PREFIX + talker, max(prev, last_seq),
-                                  _cursor_value(last_ts, max(prev, last_seq)), native_account_uid=acct.self_uid)
-            results = self.store.ingest_batch(msgs, cursor, now_ms=now_ms)
-            self.st(acct.id).seen_talkers.add(talker)
-            for inserted, changed, msg in results:
-                if not (inserted or changed):
-                    continue                        # 重叠窗重复取到的边界行:不重放事件(与企点同口径,R6-40)
-                n += 1
-                origin = None
-                if msg.dir == "out":
-                    origin = "rpa" if self._sent_by_us(msg) else "external"
-                self.events.emit("message", payload=message_payload(msg, late_after_s=self.cfg.messages.late_after_s, origin=origin),
-                                 account_id=acct.id, channel="wechat", trace_id=msg.trace_id, now_ms=now_ms)
-        return n
-
-    def _sent_by_us(self, msg) -> bool:
-        """06 §2.9.5 掉线续读条(三通道同口径):``dir='out' AND trace_id IS NULL`` 且窗内无同文本带 trace_id 的出向行 ⇒ external。
-        合并进出向行(changed)的读回行 id 就是那条出向行,其 ``trace_id`` 非空 ⇒ rpa(别的端/人用微信自己发的 ⇒ external)。"""
-        row = self.store.get_message(msg.id) if msg.id else None
-        if row is None:
-            return False
-        if row.get("trace_id"):
-            return True
-        n = norm(row.get("text"))
-        if not n:
-            return False
-        others = self.store.con.execute(
-            "SELECT text FROM messages WHERE account_id=? AND session_id=? AND dir='out' AND trace_id IS NOT NULL AND ABS(ts_ms-?) <= ?",
-            (row["account_id"], row["session_id"], row["ts_ms"], self.cfg.bus.out_merge_window_s * 1000)).fetchall()
-        return any(norm(o["text"]) == n for o in others)
-
 
 def _cursor_value(last_ts_ms: int, last_seq: int) -> str:
     import json

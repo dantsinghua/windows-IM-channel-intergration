@@ -5,6 +5,7 @@ from qtrade_agent.ossbox.institution import InstitutionCollectorHost
 
 def test_deleted_wechat_slot_does_not_generate_qidian_presence():
     host = InstitutionCollectorHost.__new__(InstitutionCollectorHost)
+    host.retention_errors = {}
     host.rows = lambda: [{"id": "wx07", "channel": "wechat", "self_uid": "synthetic-wx"}]
     host.config = {"contract": "its-relay-path-v1"}
     host.active = True
@@ -24,6 +25,7 @@ def test_deleted_wechat_slot_does_not_generate_qidian_presence():
 
 def test_retained_slot_with_changed_uid_does_not_publish_old_identity():
     host = InstitutionCollectorHost.__new__(InstitutionCollectorHost)
+    host.retention_errors = {}
     host.rows = lambda: [{"id": "wx07", "channel": "wechat", "self_uid": "new-uid"}]
     host.config = {"contract": "its-relay-path-v1"}
     host.active = True

@@ -6,6 +6,7 @@ from dataclasses import replace
 import pytest
 
 from qtrade_agent.adapters.qidian.ui import QidianUi, load_profiles
+from tests.test_qidian_private_direct_identity import navigation_commands, navigation_taps, native_profile_pages
 from tests.test_qidian_ui import PKG, Clk, acct, node, tree
 from tests.test_qidian_verified_search_title import (
     BODY, NAME, UID, SessionNames, VerifiedTitleAdb,
@@ -23,6 +24,11 @@ class RetainedChatAdb(VerifiedTitleAdb):
         self.has_chat_input = has_chat_input
 
     async def shell(self, serial, cmd):
+        if self.stage == "retained_chat" and getattr(self, "retained_peer_uid", None):
+            return await native_profile_pages(type(self)._retained_shell)(self, serial, cmd)
+        return await self._retained_shell(serial, cmd)
+
+    async def _retained_shell(self, serial, cmd):
         if cmd.startswith("am start"):
             self.cmds.append(cmd)
             return ""
@@ -68,7 +74,7 @@ async def test_unverified_retained_chat_uses_one_back_then_verifies_search_card(
     assert outcome.ok, outcome
     assert outcome.evidence["expect_title"] == NAME
     assert len(adb.back_commands) == 1
-    assert adb.taps == ["input tap 50 50", "input tap 150 260", "input tap 150 420"]
+    assert navigation_taps(adb, searches=1, proofs=0) == ["input tap 50 50", "input tap 150 260", "input tap 150 420"]
     assert adb.typed == [UID]
     assert adb.sent == []
 
@@ -111,13 +117,14 @@ async def test_chat_activity_without_chat_input_marker_never_uses_back(activity)
 async def test_proven_target_chat_is_reused_without_back_or_relaunch(chat_name, store_name):
     ui, adb, profile = make_ui(chat_name=chat_name, store_name=store_name)
 
+    adb.retained_peer_uid = UID
     outcome = await ui._open_chat(acct(), profile, UID, ui._expected_title(acct(), UID))
 
     assert outcome.ok
     assert outcome.evidence["reused"] is True
-    assert adb.back_commands == []
+    assert [cmd for cmd in navigation_commands(adb, searches=0, proofs=1, focus=True) if cmd == "input keyevent 4"] == []
     assert not any(cmd.startswith("am start") for cmd in adb.cmds)
-    assert adb.taps == []
+    assert navigation_taps(adb, searches=0, proofs=1, focus=True) == []
     assert adb.typed == []
     assert adb.sent == []
 

@@ -318,6 +318,11 @@ class LoginSession:
     narrator_started_ms: Optional[int] = None
     narrator_rounds: int = 0
     narrator_stop_pending: bool = False   # 会话代理停不掉讲述人(高完整性),等服务侧提权结束(#33 响应随带)
+    narrator_owned: bool = False
+    narrator_target: Optional[dict[str, Any]] = None
+    narrator_generation: int = 0
+    chatlog_generation: int = 0
+    cleanup_pending: bool = False
     narrator_early_attempt: bool = False  # R6-90:本次关讲述人是「未满 min 的提前探测」(失败不扣轮次)
     narrator_early_tried: bool = False    # R6-90:提前探测已试过一次,之后必须满 min 才关
     key_rounds: int = 0
@@ -327,6 +332,14 @@ class LoginSession:
     key_error: Optional[str] = None
     cancelled: bool = False
     events: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ResourceAttempt:
+    """Private cleanup ownership for self-heal; never a login/UI session."""
+    login_session_id: str
+    account_id: Optional[str] = None
+    chatlog_generation: int = 0
 
 
 class WeChatSession:
@@ -342,6 +355,7 @@ class WeChatSession:
         self._operation_task: Optional[asyncio.Task] = None
         self._operation_name: Optional[str] = None
         self._operation_session: Optional[LoginSession] = None
+        self._operation_login_session_id: Optional[str] = None
         self._operation_claimed = False
         self._closing = False
         self._status_task: Optional[asyncio.Task] = None
@@ -349,6 +363,12 @@ class WeChatSession:
         self._narrator_snapshot = False
         self._cleanup_error = False
         self._supported_versions: tuple[str, ...] = ()
+        self.register_resource = None
+        self.reserve_resource = None
+        self.complete_resource = None
+        self._chatlog_cleanup_owner = None
+        self._selfheal_owner: Optional[ResourceAttempt] = None
+        self.handoff_cleanup = None
         # R6-118:回收状态(05 §2.4.10)
         self._server_started_ms: Optional[int] = None
         self._startup_swept = False
@@ -404,6 +424,11 @@ class WeChatSession:
             if task.cancelled():
                 raise WaError(BUSY, "辅助进程清理被中断，请检查用户代理日志", reason="wechat_cleanup_pending")
             task.result()
+            owner = self._chatlog_cleanup_owner
+            if owner is not None and self.complete_resource is not None:
+                if not await self.complete_resource(*owner):
+                    raise WaError(BUSY, "Chatlog cleanup receipt pending", reason="wechat_cleanup_pending")
+                self._chatlog_cleanup_owner = None
             self._cleanup_error = False
         except Exception:
             self._cleanup_error = True
@@ -411,10 +436,94 @@ class WeChatSession:
         if cancelled:
             raise asyncio.CancelledError
 
-    async def _operation(self, name: str, action, *, budget: float, snapshot: bool = False):
+    async def _cleanup_owned(self, s: Optional[LoginSession]) -> None:
+        """锁内独立收尾两个辅助资源；等待者取消不丢清理任务或原会话目标。"""
+        if s is not None:
+            s.cleanup_pending = True
+
+        async def cleanup():
+            receipt_pending = False
+            try:
+                await self._cleanup_chatlog()
+            except Exception:
+                log.exception("Owned chatlog cleanup failed")
+            if s is not None and s.narrator_owned:
+                try:
+                    s.narrator_stop_pending = not await self._wx.narrator_stop()
+                except Exception:
+                    s.narrator_stop_pending = True
+                    log.exception("Owned Narrator cleanup failed")
+                if not s.narrator_stop_pending:
+                    s.narrator_owned = False
+                    s.narrator_target = None
+                self._narrator_snapshot = s.narrator_stop_pending
+            if s is not None:
+                if not s.narrator_stop_pending and self.complete_resource is not None:
+                    receipt_pending = not await self.complete_resource(s, "narrator", s.narrator_generation)
+                s.cleanup_pending = self._cleanup_error or s.narrator_stop_pending or receipt_pending
+                if s.cancelled and s.cleanup_pending and self.handoff_cleanup is not None:
+                    await self.handoff_cleanup(s.login_session_id)
+
+        task = asyncio.create_task(cleanup(), name="wechat-owned-cleanup")
+        cancelled = False
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                cancelled = True
+        task.result()
+        if cancelled:
+            raise asyncio.CancelledError
+
+    async def _start_narrator(self, s: LoginSession) -> None:
+        self._operation_claimed = True
+        s.narrator_generation += 1
+        get_target = getattr(self._wx, "narrator_stop_target", None)
+        if get_target is not None and self.reserve_resource is not None:
+            await self.reserve_resource(s, "narrator", s.narrator_generation)
+        before = get_target() if get_target is not None else None
+        acquired = False
+        try:
+            await self._wx.narrator_start()
+            acquired = True
+            s.narrator_owned = True
+        finally:
+            # 原生获取被取消也会先登记完整 target；仅交给发起该获取的会话。
+            if get_target is not None:
+                target = get_target()
+                if acquired or (target is not None and target != before):
+                    s.narrator_target = target
+                    s.narrator_owned = target is not None
+            if s.narrator_owned and s.narrator_target and self.register_resource is not None:
+                await self.register_resource(s, "narrator", s.narrator_generation, s.narrator_target)
+
+    async def _acquire_chatlog(self, s: Optional[LoginSession], *, dll: Optional[str] = None):
+        get_target = getattr(self._wx, "chatlog_stop_target", None)
+        if s is None:
+            if self._selfheal_owner is None:
+                self._selfheal_owner = ResourceAttempt(new_login_session_id(self._clock()))
+            s = self._selfheal_owner
+        if s is not None:
+            s.chatlog_generation += 1
+            kind = "chatlog-key" if dll is not None else "chatlog-server"
+            # Retain the owner even for old peers and while reserve ACK is in flight.
+            self._chatlog_cleanup_owner = (s, kind, s.chatlog_generation)
+            if get_target is not None and self.reserve_resource is not None:
+                await self.reserve_resource(s, kind, s.chatlog_generation)
+        try:
+            return await (self._wx.chatlog_start(dll) if dll is not None else self._wx.chatlog_serve())
+        finally:
+            get_target = getattr(self._wx, "chatlog_stop_target", None)
+            if s is not None and self.register_resource is not None and get_target is not None:
+                target = await self._probe(get_target)
+                if target is not None:
+                    await self.register_resource(s, "chatlog-" + target["mode"], s.chatlog_generation, target)
+
+    async def _operation(self, name: str, action, *, budget: float, snapshot: bool = False,
+                         login_session_id: Optional[str] = None):
         if self._closing:
             raise WaError(BUSY, "用户代理正在退出，请稍后重试", reason="wechat_agent_stopping")
-        if self._cleanup_error and name != "cancel":
+        if (self._cleanup_error or (self.session is not None and self.session.cleanup_pending)) and name != "cancel":
             if snapshot:
                 return self.login_status()
             raise WaError(BUSY, "前次辅助进程未完成清理，请检查用户代理日志", reason="wechat_cleanup_pending")
@@ -423,6 +532,8 @@ class WeChatSession:
             if snapshot:
                 return self.login_status()
             raise WaError(BUSY, "前次微信操作仍在执行或收尾，请稍后重试", reason="wechat_operation_busy", retryable=True)
+        if name == "start" and self.session is not None and self.session.narrator_owned:
+            raise WaError(BUSY, "前次讲述人尚未完成收尾，请先取消原登录尝试", reason="wechat_operation_busy", retryable=True)
 
         async def run():
             async with self._operation_lock:
@@ -430,7 +541,7 @@ class WeChatSession:
                     return await action()
                 except asyncio.CancelledError:
                     # 阻塞线程已由 _probe/后端等待退场，锁内只清理本对象持有的子进程。
-                    if self._operation_claimed:
+                    if self._operation_claimed or (name == "poll" and self._operation_session is not None):
                         await self._cleanup_after_failure(name)
                     raise
                 except Exception as exc:
@@ -445,10 +556,12 @@ class WeChatSession:
                         self._operation_task = None
                         self._operation_name = None
                         self._operation_session = None
+                        self._operation_login_session_id = None
                         self._operation_claimed = False
 
         task = asyncio.create_task(run(), name=f"wechat-{name}")
         self._operation_task, self._operation_name = task, name
+        self._operation_login_session_id = login_session_id
         # 回收失败不是取钥失败:不能把登录会话打成 key_failed(R6-118 不判 KEY_FAIL)
         self._operation_session = None if name in ("start", "recycle") else self.session
         self._operation_claimed = False
@@ -484,7 +597,20 @@ class WeChatSession:
                 task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         async with self._operation_lock:
-            await self._cleanup_chatlog()
+            await self._cleanup_owned(self.session)
+
+    def cleanup_status(self) -> dict[str, Any]:
+        """Read-only resource cleanup view, independent of the login wizard."""
+        attempts = set()
+        owner = self._chatlog_cleanup_owner
+        if owner is not None:
+            attempts.add(owner[0].login_session_id)
+        s = self.session
+        if s is not None and (s.narrator_owned or s.narrator_stop_pending):
+            attempts.add(s.login_session_id)
+        return {"cleanup_pending": bool(self._cleanup_error or attempts or (s is not None and s.cleanup_pending)),
+                "attempt_ids": sorted(attempts),
+                "untracked_pending": self._cleanup_error and owner is None}
 
     async def read_status(self, *, screen_locked: bool = False) -> dict[str, Any]:
         """控制台纯读；慢探测合并，超时后不再堆积线程。"""
@@ -549,9 +675,10 @@ class WeChatSession:
                     (self._operation_name == "start" and self._operation_task is not None
                      and not self._operation_task.done() and not self._operation_task.cancelling()))):
             return {"login_session_id": s.login_session_id, "phase": s.phase}
+        login_session_id = login_session_id or new_login_session_id(self._clock())
         return await self._operation("start", lambda: self._login_start(
             account_id=account_id, login_session_id=login_session_id, main_wnd_class=main_wnd_class,
-            supported_versions=supported_versions), budget=58.0)
+            supported_versions=supported_versions), budget=58.0, login_session_id=login_session_id)
 
     async def _login_start(self, *, account_id: Optional[str] = None, login_session_id: Optional[str] = None,
                            main_wnd_class: Optional[str] = None,
@@ -580,7 +707,7 @@ class WeChatSession:
         #    于是死等 2×5 分钟再判 WAIT_UI_TREE,永远到不了取钥。现在默认(auto)直接起 hook 取钥;
         #    只有显式 narrator_ritual="always"(老版本 / 兜底)才走阻塞仪式。发送前另行检查 UI 树(见 send)。
         if self._cfg.narrator_ritual == "always":
-            await self._wx.narrator_start()
+            await self._start_narrator(s)
             self._narrator_snapshot = True
             s.narrator_started_ms = self._clock()
             s.narrator_rounds += 1
@@ -599,7 +726,7 @@ class WeChatSession:
         await self._preflight_key(dll)
         await self._ensure_wechat_running()
         self._operation_claimed = True
-        await self._wx.chatlog_start(dll)
+        await self._acquire_chatlog(s, dll=dll)
         s.dll = dll
         s.key_rounds += 1
         await self._wx.launch()
@@ -635,7 +762,7 @@ class WeChatSession:
         await self._startup_sweep()
         try:
             self._operation_claimed = True
-            await self._wx.chatlog_serve()
+            await self._acquire_chatlog(s)
         except Exception as e:                                          # noqa: BLE001 —— 原因透给向导,不吞
             await self._cleanup_chatlog()
             s.key_error = f"已取到密钥,但 chatlog 读服务没起来:{e}"
@@ -686,7 +813,7 @@ class WeChatSession:
         self._serve_tried_ms = now
         try:
             self._operation_claimed = True
-            await self._wx.chatlog_serve()
+            await self._acquire_chatlog(self.session)
         except Exception as e:                                          # noqa: BLE001
             await self._cleanup_chatlog()
             log.warning("自愈拉起 chatlog server 失败", extra={"op": "wechat.serve", "code": "SERVE_FAILED", "error": repr(e)})
@@ -719,12 +846,14 @@ class WeChatSession:
         if not facts.get("running") or facts.get("mode") != "server" or not facts.get("owned"):
             return None
         cfg = self._cfg
-        copy_bytes = int(facts.get("copy_bytes") or 0)
-        has_copies = copy_bytes > 0 or int(facts.get("copy_files") or 0) > 0
+        copy_bytes, copy_files = facts.get("copy_bytes"), facts.get("copy_files")
+        known_bytes = isinstance(copy_bytes, int) and not isinstance(copy_bytes, bool) and copy_bytes >= 0
+        known_files = isinstance(copy_files, int) and not isinstance(copy_files, bool) and copy_files >= 0
+        has_copies = (known_bytes and copy_bytes > 0) or (known_files and copy_files > 0)
         free = facts.get("temp_free_bytes")
         if isinstance(free, int) and not isinstance(free, bool) and free < cfg.chatlog_recycle_min_free_bytes and has_copies:
             return "min_free"
-        if cfg.chatlog_recycle_copy_bytes > 0 and copy_bytes >= cfg.chatlog_recycle_copy_bytes:
+        if known_bytes and cfg.chatlog_recycle_copy_bytes > 0 and copy_bytes >= cfg.chatlog_recycle_copy_bytes:
             return "copy_bytes"
         started = self._server_started_ms
         if (cfg.chatlog_recycle_max_uptime_s > 0 and started is not None
@@ -913,7 +1042,9 @@ class WeChatSession:
             cooldown_s = self._note_recycle_done(sweep.get("freed_bytes"), reason=reason)
             noted = True
             out = {"recycled": True, "reason": reason, "criterion": RECYCLE_CRITERIA.get(reason), "forced": forced,
-                   "copy_bytes": int(facts.get("copy_bytes") or 0), "before_bytes": sweep.get("before_bytes"),
+                   "copy_bytes": facts.get("copy_bytes"), "copy_files": facts.get("copy_files"),
+                   "scan_complete": facts.get("scan_complete"), "scan_errors": facts.get("scan_errors"),
+                   "before_bytes": sweep.get("before_bytes"),
                    "freed_bytes": sweep.get("freed_bytes"), "failed": sweep.get("failed"),
                    "complete": sweep.get("complete"), "restarted": restarted, "cleanup_failed": cleanup_failed,
                    "cooldown_s": cooldown_s, "effect": self._recycle_effect,
@@ -939,7 +1070,7 @@ class WeChatSession:
     async def _cleanup_after_failure(self, name: str) -> None:
         """``_operation`` 出错/超时/取消后的收尾。回收操作停进程失败按 E9 复位标记、不外抛;其它操作沿用既有粘住语义。"""
         if name != "recycle":
-            await self._cleanup_chatlog()
+            await self._cleanup_owned(self._operation_session)
             return
         try:
             await self._cleanup_chatlog()
@@ -999,17 +1130,23 @@ class WeChatSession:
         R6-90:提前探测(未满 min 就关)失败**不扣轮次**——重开讲述人、标记已试过提前,下次必须满 min 才关,
         免得「开着可见 → 关了不可见」在几秒内把 narrator_max_rounds 耗光。"""
         self._narrator_snapshot = False
+        s.narrator_owned = False
+        s.narrator_target = None
+        if self.complete_resource is not None:
+            if not await self.complete_resource(s, "narrator", s.narrator_generation):
+                s.cleanup_pending = True
+                raise WaError(BUSY, "Narrator cleanup receipt pending", reason="wechat_cleanup_pending")
         if await self._probe(self._wx.ui_tree_visible):
             await self._start_hook_then_qrcode(s)
         elif s.narrator_early_attempt:
             s.narrator_early_tried, s.narrator_early_attempt = True, False
-            await self._wx.narrator_start()
+            await self._start_narrator(s)
             self._narrator_snapshot = True
             s.narrator_started_ms = self._clock()                  # 重开后按满 min 重新计时(轮次不变)
         elif s.narrator_rounds >= self._cfg.narrator_max_rounds:
             self._set_phase(s, "key_failed", "WAIT_UI_TREE")
         else:
-            await self._wx.narrator_start()
+            await self._start_narrator(s)
             self._narrator_snapshot = True
             s.narrator_started_ms = self._clock()
             s.narrator_rounds += 1
@@ -1024,7 +1161,7 @@ class WeChatSession:
         await self._preflight_key(dll)
         await self._cleanup_chatlog()
         await self._ensure_wechat_running()
-        await self._wx.chatlog_start(dll)
+        await self._acquire_chatlog(s, dll=dll)
         s.dll = dll
         if reason:
             s.key_rounds += 1
@@ -1041,7 +1178,7 @@ class WeChatSession:
         await self._preflight_key(dll)
         await self._cleanup_chatlog()
         await self._ensure_wechat_running()
-        await self._wx.chatlog_start(dll)
+        await self._acquire_chatlog(s, dll=dll)
         s.dll = dll
         s.key_rounds += 1
         s.key_error = reason                           # 上一轮为什么没成,随状态带给向导
@@ -1080,7 +1217,7 @@ class WeChatSession:
         """把相位往前推一格。每一步的判据都取自后端的**客观事实**,不靠计时器猜。"""
         s = self.session
         if s is None or s.cancelled:
-            return {"phase": "idle"}
+            return self.login_status()
         self._key_snapshot = await self._probe(self._wx.key_state)
         self._narrator_snapshot = await self._probe(self._wx.narrator_running)
         was_ready = s.phase == "ready"
@@ -1156,6 +1293,7 @@ class WeChatSession:
         if s.narrator_started_ms is not None:
             narrator_remaining = max(0, self._cfg.narrator_min_seconds - int((self._clock() - s.narrator_started_ms) / 1000))
         return {"login_session_id": s.login_session_id, "phase": s.phase, "state_code": s.state_code,
+                "cleanup_pending": s.cleanup_pending,
                 "wxid": s.wxid, "account_id": s.account_id, "nickname": s.nickname, "countdown_s": countdown,
                 "narrator": {"state": "running" if self._narrator_snapshot else "stopped",
                              "remaining_s": narrator_remaining, "rounds": s.narrator_rounds,
@@ -1173,12 +1311,24 @@ class WeChatSession:
         ``login_session_id`` 可选:不带 = 取消「当前这次」;带 = **只取消指定的那一次**——
         用户点取消与后台自动重开新尝试可能撞车,不带 id 会误杀刚重开的那次(00 §10 N-14)。
         """
+        task = self._operation_task
+        reserved = (self._operation_login_session_id
+                    if task is not None and not task.done() else None)
         s = self.session
+        current = reserved or (s.login_session_id if s is not None else None)
+        if login_session_id and current and login_session_id != current:
+            return {"cancelled": False, "reason": "stale_login_session_id", "current": current}
+        if reserved and (s is None or s.login_session_id != reserved):
+            # 子任务尚未运行，尚无本次资源；不能把旧 session 当作新预约。
+            if not task.cancelling():
+                task.cancel()
+            return {"cancelled": True, "login_session_id": reserved, "cleanup_pending": False}
         if s is None:
             return {"cancelled": False, "reason": "no_active_session"}
         if login_session_id and login_session_id != s.login_session_id:
             return {"cancelled": False, "reason": "stale_login_session_id", "current": s.login_session_id}
         s.cancelled = True
+        s.cleanup_pending = True
         task = self._operation_task
         if task is not None and not task.done():
             self._operation_claimed = True
@@ -1189,13 +1339,10 @@ class WeChatSession:
         return await self._operation("cancel", lambda: self._finish_cancel(s), budget=8.0)
 
     async def _finish_cancel(self, s: LoginSession) -> dict[str, Any]:
-        stop_pending = False
-        await self._cleanup_chatlog()
-        if await self._probe(self._wx.narrator_running):
-            stop_pending = not await self._wx.narrator_stop() and await self._probe(self._wx.narrator_running)
-        self._narrator_snapshot = bool(stop_pending)
         self._set_phase(s, "idle", None)
-        return {"cancelled": True, "login_session_id": s.login_session_id, "narrator_stop_pending": stop_pending}
+        await self._cleanup_owned(s)
+        return {"cancelled": True, "login_session_id": s.login_session_id,
+                "cleanup_pending": s.cleanup_pending, "narrator_stop_pending": s.narrator_stop_pending}
 
     # ---------------------------------------------------------------- #34 logout
     async def logout(self) -> dict[str, Any]:
@@ -1234,7 +1381,7 @@ class WeChatSession:
         await self._preflight_key(dll)
         await self._cleanup_chatlog()
         await self._ensure_wechat_running()
-        await self._wx.chatlog_start(dll)
+        await self._acquire_chatlog(s, dll=dll)
         s.dll = dll
         s.key_rounds += 1
         s.key_error = None

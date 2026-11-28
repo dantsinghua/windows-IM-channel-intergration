@@ -264,6 +264,8 @@ function registerIpc(): void {
 
   ipcMain.handle('qt:auth.state', () => tokens.ensureFresh())   // 到期先续签再回答,不让渲染进程先看到 no_token
   ipcMain.handle('qt:auth.refresh', () => tokens.refresh())
+  ipcMain.handle('qt:auth.refreshForReplay', () => tokens.refreshForReplay())
+  ipcMain.handle('qt:auth.rejectReplay', (_event, revision: number) => tokens.rejectReplay(revision))
 
   ipcMain.handle('qt:config.read', () => readConfig())
   ipcMain.handle('qt:config.patch', (_e, patch: Record<string, Record<string, unknown>>) => patchConfig(patch))

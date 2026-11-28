@@ -1,5 +1,6 @@
 /** `workflows` store:定义、运行、步骤(M5 只做直线流程,R-13) */
 import { defineStore } from 'pinia'
+import { useLoadState } from './load-state'
 import { ref } from 'vue'
 import { workflowsApi } from '@/api/client'
 import type { QtEvent, WorkflowDef, WorkflowRun } from '@/api/types'
@@ -8,19 +9,10 @@ import { useEventsStore } from './events'
 export const useWorkflowsStore = defineStore('workflows', () => {
   const items = ref<WorkflowDef[]>([])
   const currentRun = ref<WorkflowRun | null>(null)
-  const loading = ref(false)
-  const error = ref<string | null>(null)
+  const { loading, error, runLoad } = useLoadState()
 
-  async function load(): Promise<void> {
-    loading.value = true
-    error.value = null
-    try {
-      items.value = (await workflowsApi.list()).items
-    } catch (e) {
-      error.value = e instanceof Error ? e.message : String(e)
-    } finally {
-      loading.value = false
-    }
+  function load(): Promise<void> {
+    return runLoad(() => workflowsApi.list(), page => { items.value = page.items })
   }
 
   async function loadRun(runId: string): Promise<void> {

@@ -126,15 +126,14 @@ init_db_and_start_agent() {
 #    **后置结果**,绝不能反过来当选段的前置闸门(挂反了选段永远晚于 dockerd、
 #    172.17 早被占走、选段白做)。所以这一步在最后。
 write_imported() {
-    local pkg_ver rootfs_ver
-    pkg_ver="$PACKAGE_VERSION"
+    local rootfs_ver
     rootfs_ver="$(cat /etc/qtrade/rootfs-version)" || die "Missing rootfs version"
     [ -n "$rootfs_ver" ] && [ "$rootfs_ver" != unknown ] || die "Invalid rootfs version"
 
-    jq -n --arg p "$pkg_ver" --arg r "$rootfs_ver" --arg t "$(date -Is)" \
+    jq -n --arg p "$PACKAGE_VERSION" --arg r "$rootfs_ver" --arg t "$(date -Is)" \
         '{package_version:$p, rootfs_version:$r, imported_at:$t}' > "$IMPORTED"
     chmod 0644 "$IMPORTED"
-    log ".imported 已写:package_version=$pkg_ver rootfs_version=$rootfs_ver"
+    log ".imported 已写:package_version=$PACKAGE_VERSION rootfs_version=$rootfs_ver"
 }
 
 main() {

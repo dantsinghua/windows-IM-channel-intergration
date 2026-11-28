@@ -13,7 +13,6 @@
 不占事件循环;**不带任何凭据**(04 §2.8.1 末条:只回答「网络到不到得了」)。
 """
 from __future__ import annotations
-
 import asyncio
 import http.client
 import logging

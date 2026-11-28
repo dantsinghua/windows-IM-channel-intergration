@@ -12,7 +12,6 @@
 - 值为非空串 ⇒ 写 Vault;空串/``null``/非字符串 ⇒ 不写 Vault、不落值;嵌套时沿用上一版同位置的 ``<key>_ref``(与顶层「留空不动原引用」同义)。
 """
 from __future__ import annotations
-
 import json
 import logging
 from dataclasses import dataclass, field

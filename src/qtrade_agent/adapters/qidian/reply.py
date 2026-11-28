@@ -7,7 +7,6 @@
 - 原消息关联只做同会话表内 ``shmsgseq`` + ``msgUid`` 恰 1 行的确定性查询;``resolved_message_id`` 由 store 入库时填。
 """
 from __future__ import annotations
-
 import json
 import logging
 import re
@@ -34,8 +33,8 @@ TC_NULL, TC_REFERENCE, TC_CLASSDESC, TC_OBJECT, TC_STRING, TC_ARRAY, TC_ENDBLOCK
 BASE_WIRE_HANDLE = 0x7E0000
 SC_WRITE_METHOD, SC_SERIALIZABLE, SC_EXTERNALIZABLE, SC_ENUM = 0x01, 0x02, 0x04, 0x10
 
-_PRIM_SIZES = {"B": 1, "C": 2, "D": 8, "F": 4, "I": 4, "J": 8, "S": 2, "Z": 1}
-_INT_FMT = {"B": ">b", "C": ">H", "I": ">i", "J": ">q", "S": ">h", "Z": ">?"}
+_PRIMITIVES = {code: struct.Struct(">" + fmt) for code, fmt in
+               {"B": "b", "C": "H", "D": "d", "F": "f", "I": "i", "J": "q", "S": "h", "Z": "?"}.items()}
 _HEX = re.compile(r"[0-9A-Fa-f]*")
 
 _warned: set[str] = set()
@@ -116,7 +115,9 @@ class _Reader:
 
     def string_or_ref(self) -> str:
         """字段描述里的类型串:只许新字符串或指向已出现字符串的引用。"""
-        tc = self.u1()
+        return self.string_from_marker(self.u1())
+
+    def string_from_marker(self, tc: int) -> str:
         if tc in (TC_STRING, TC_LONGSTRING):
             return self.string_after_tc(tc)
         if tc == TC_REFERENCE:
@@ -144,7 +145,7 @@ def _read_fields(r: _Reader) -> list[tuple[str, str]]:
         if name in seen:
             raise SourceMsgInfoError("bad_class_desc")
         seen.add(name)
-        if code in _PRIM_SIZES:
+        if code in _PRIMITIVES:
             fields.append((code, name))
         elif code in ("L", "["):
             r.string_or_ref()             # 字段类型串;只用来推进流,不据此加载任何东西
@@ -183,23 +184,14 @@ def _read_byte_array(r: _Reader) -> None:
 
 
 def _read_value(r: _Reader, code: str) -> Any:
-    if code in _PRIM_SIZES:
-        raw = r.take(_PRIM_SIZES[code])
-        if code == "D":
-            return struct.unpack(">d", raw)[0]
-        if code == "F":
-            return struct.unpack(">f", raw)[0]
-        return struct.unpack(_INT_FMT[code], raw)[0]
+    if code in _PRIMITIVES:
+        primitive = _PRIMITIVES[code]
+        return primitive.unpack(r.take(primitive.size))[0]
     tc = r.u1()
     if tc == TC_NULL:
         return None
-    if code == "L" and tc in (TC_STRING, TC_LONGSTRING):
-        return r.string_after_tc(tc)
-    if code == "L" and tc == TC_REFERENCE:
-        h = r.handle()
-        if h.kind != "string":
-            raise SourceMsgInfoError("forbidden_marker")
-        return h.value
+    if code == "L":
+        return r.string_from_marker(tc)
     if code == "[" and tc == TC_ARRAY:
         _read_byte_array(r)
         return None
@@ -241,9 +233,7 @@ def parse_source_msg_info(value: Any) -> dict[str, Any]:
         raise SourceMsgInfoError("trailing_bytes")
     return out
 
-
 # ---------------------------------------------------------------- 字段映射(06 §2.9.5 表)
-
 def _int_field(fields: dict[str, Any], name: str) -> Optional[int]:
     v = fields.get(name)
     return v if isinstance(v, int) and not isinstance(v, bool) else None
@@ -264,11 +254,7 @@ def _clean(v: Any, limit: int) -> Optional[str]:
 def reply_from_fields(fields: dict[str, Any]) -> dict[str, Any]:
     """受限解析出的字段 → 存储形九键(``state="ok"``;关联两键先置 null)。"""
     ts = _int_field(fields, "mSourceMsgTime")
-    name = None
-    for key in ("senderName", "mSourceQdMsgUserName"):
-        name = _clean(fields.get(key), SENDER_NAME_MAX)
-        if name is not None:
-            break
+    name = _clean(fields.get("senderName"), SENDER_NAME_MAX) or _clean(fields.get("mSourceQdMsgUserName"), SENDER_NAME_MAX)
     out: dict[str, Any] = dict.fromkeys(REPLY_STORE_KEYS)
     out.update(
         state="ok",

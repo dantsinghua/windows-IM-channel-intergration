@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@/stores/load-state'
 import { onMounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { useUiStore } from '@/stores/ui'
@@ -18,7 +19,7 @@ async function save(key:'notify'|'tray'|'launch',value:boolean):Promise<void>{
     else if(key==='tray'){await ui.persist({app:{minimize_to_tray_on_close:value}});ui.trayOnClose=value}
     else{await ui.persist({notify:{enabled:value}});ui.notifyEnabled=value}
     message.success('偏好已保存')
-  }catch(e){message.error(e instanceof Error?e.message:String(e))}finally{busy.value=false}
+  }catch(e){message.error(errorMessage(e))}finally{busy.value=false}
 }
 onMounted(()=>{void setup.loadNotice()})
 </script>

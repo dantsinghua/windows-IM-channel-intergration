@@ -5,6 +5,7 @@
  * 2026-10-10 安琳裁决(R6-84):原第 1 步「阅读须知」整步删除;使用告知只保留在偏好设置里按需查看
  * (#86 `GET /system/notice` 仍由 `stores/setup` 提供),向导与路由守卫**不再**以告知确认为门。
  */
+import { errorMessage, useExclusiveAction } from '@/stores/load-state'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
@@ -30,7 +31,9 @@ const step = computed({ get: () => store.step, set: (v: number) => { store.step 
 const autoLaunch = ref(true)
 const trayOnClose = ref(true)
 const running = ref(false)
-const startingService = ref(false)
+const { busy: startingService, run: runStartService } = useExclusiveAction(error => {
+  message.error(`启动服务失败：${errorMessage(error)}`)
+})
 
 const STEPS = ['连接服务', '检查环境', '添加账号', '准备完成']
 const LAST_STEP = STEPS.length - 1
@@ -63,24 +66,12 @@ async function runSelfcheck(): Promise<void> {
   try { await env.runSelftest() } finally { running.value = false }
 }
 
-async function startService(): Promise<void> {
-  if (startingService.value) return
-  startingService.value = true
-  try {
-    await session.startWsl()
-  } catch (e) {
-    message.error(`启动服务失败：${e instanceof Error ? e.message : String(e)}`)
-  } finally {
-    startingService.value = false
-  }
-}
-
 async function finish(): Promise<void> {
   try {
     await store.finish(autoLaunch.value, trayOnClose.value)
   } catch (e) {
     // 写不进 console.toml ⇒ 下次启动还会进向导,不能一声不吭地放人走
-    message.error(`没能保存「向导已完成」:${e instanceof Error ? e.message : String(e)}`)
+    message.error(`没能保存「向导已完成」:${errorMessage(e)}`)
     return
   }
   ui.autoLaunch = autoLaunch.value
@@ -88,16 +79,8 @@ async function finish(): Promise<void> {
   void router.replace('/dash')
 }
 
-function goNext(): void {
-  step.value += 1
-}
-
 function quitApp(): void {
   void window.qt?.app.quit()
-}
-
-function addAccount(ch: string): void {
-  void router.push({ path: '/acct/new', query: { ch, from: 'setup' } })
 }
 
 onMounted(async () => {
@@ -140,7 +123,7 @@ onMounted(async () => {
       </div>
       <p v-if="!session.userAgentOnline" class="qt-warn">{{ session.GATE_LOGIN_HINT }}</p>
       <a-button class="retry-connection" :data-testid="T.connRetry" @click="session.retryToken()"><template #icon><QtIcon name="refresh" :size="16" /></template>重新连接</a-button>
-      <a-button v-if="!session.agentReachable && session.winagentOnline" :loading="startingService" :disabled="!session.userAgentOnline || startingService" @click="startService">启动服务</a-button>
+      <a-button v-if="!session.agentReachable && session.winagentOnline" :loading="startingService" :disabled="!session.userAgentOnline || startingService" @click="runStartService(() => session.startWsl())">启动服务</a-button>
     </section>
 
     <!-- 步 2 自检 -->
@@ -181,7 +164,7 @@ onMounted(async () => {
             type="primary"
             :data-testid="T.loginAdd(ch)"
             :disabled="ch === 'wechat' && session.wechatDisabled"
-            @click="addAccount(ch)"
+            @click="void router.push({ path: '/acct/new', query: { ch, from: 'setup' } })"
           >添加{{ CHANNEL_TEXT[ch] }}账号</a-button>
         </div>
       </div>
@@ -208,7 +191,7 @@ onMounted(async () => {
         type="primary"
         :data-testid="T.next"
         :disabled="nextDisabled"
-        @click="goNext"
+        @click="step++"
       >下一步</a-button>
     </footer>
   </div>

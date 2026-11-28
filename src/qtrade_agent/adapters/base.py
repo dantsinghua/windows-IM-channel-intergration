@@ -1,10 +1,9 @@
 """适配器契约 —— 规格:docs/02 §2.2.3(所有适配器同签名;R6-38/R6-39 的企点例外写在 qidian/adapter.py)。"""
 from __future__ import annotations
-
 from dataclasses import dataclass, field
 from typing import Any, Optional, Protocol
 
-from ..models import Command, CommandResult
+from ..models import Channel, Command, CommandResult, Session, Source
 
 
 @dataclass
@@ -18,6 +17,11 @@ class Account:
     state_code: Optional[str] = None
     app_version: Optional[str] = None
     extra: dict[str, Any] = field(default_factory=dict)
+
+
+def native_message_fields(account_id: str, session: Session, channel: Channel, source: Source, is_self: bool) -> dict[str, Any]:
+    return {"account_id": account_id, "channel": channel, "session": session, "source": source,
+            "dir": "out" if is_self else "in", "self": is_self, "state": "DELIVERED", "dedup_kind": "native"}
 
 
 class Adapter(Protocol):

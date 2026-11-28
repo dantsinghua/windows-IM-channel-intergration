@@ -17,7 +17,6 @@
    **不显式置 >0 就一次都不出网**;HTTP 客户端可注入(测试注 ``webhook.FakeHttp`` 同款协议)。
 """
 from __future__ import annotations
-
 import json
 import logging
 import os
@@ -49,11 +48,9 @@ def cgroup_candidates(cgroup_root: str, container: str, container_id: Optional[s
     ``system.slice/docker-<ID>.scope``、cgroupfs 驱动 ``docker/<ID>``;此前按**容器名**拼路径,永远不存在,
     容器内存一行样本都没写 ⇒ 资源池漂移把「没样本」算成「实占 0」恒报 100%、内存压力 LRU 拿不到读数。
     名字只作最后兜底(个别发行版 / rootless 布局)。"""
-    out: list[str] = []
-    for ident in ([container_id] if container_id else []) + [container]:
-        out.append(os.path.join(cgroup_root, "system.slice", f"docker-{ident}.scope"))
-        out.append(os.path.join(cgroup_root, "docker", ident))
-    return out
+    ids = ([container_id] if container_id else []) + [container]
+    return [path for ident in ids for path in (os.path.join(cgroup_root, "system.slice", f"docker-{ident}.scope"),
+                                               os.path.join(cgroup_root, "docker", ident))]
 
 
 class LinuxProcReader:
@@ -112,12 +109,10 @@ class LinuxProcReader:
         if base is None:
             return {}
         out: dict[str, float] = {}
-        cur = self._read(os.path.join(base, "memory.current")).strip()
-        if cur.isdigit():
-            out["mem_mb"] = float(cur) / 1048576
-        mx = self._read(os.path.join(base, "memory.max")).strip()
-        if mx.isdigit():
-            out["mem_max_mb"] = float(mx) / 1048576
+        for filename, metric in (("memory.current", "mem_mb"), ("memory.max", "mem_max_mb")):
+            value = self._read(os.path.join(base, filename)).strip()
+            if value.isdigit():
+                out[metric] = float(value) / 1048576
         for line in self._read(os.path.join(base, "memory.stat")).splitlines():
             k, _, v = line.partition(" ")
             if k == "anon" and v.strip().isdigit():
@@ -164,11 +159,9 @@ class Sampler:
     def _insert(self, c, *, now: int, scope: str, subject: str, resolution: str = "raw", **cols: Any) -> None:
         names = ["ts_ms", "resolution", "scope", "subject", "extra_json"]
         vals: list[Any] = [now, resolution, scope, subject, json.dumps(cols.pop("extra", {}), ensure_ascii=False)]
-        for k, v in cols.items():
-            if v is not None:
-                names.append(k)
-                vals.append(float(v))
-        c.execute(f"INSERT INTO health_samples({','.join(names)}) VALUES ({','.join('?' * len(names))})", vals)
+        numeric = {key: float(value) for key, value in cols.items() if value is not None}
+        names.extend(numeric)
+        c.execute(f"INSERT INTO health_samples({','.join(names)}) VALUES ({','.join('?' * len(names))})", [*vals, *numeric.values()])
 
     def _free_mb(self) -> Optional[float]:
         if self._disk is not None:
@@ -239,17 +232,14 @@ class Sampler:
         rows = self._store.con.execute(
             f"SELECT scope, subject, {avg}, {mx} FROM health_samples WHERE resolution=? AND ts_ms >= ? AND ts_ms < ? "
             "GROUP BY scope, subject", (src, since, now)).fetchall()
-        n = 0
         with self._store._tx() as c:
-            for r in rows:
-                d = dict(r)
+            for d in map(dict, rows):
                 cols = {col: d[f"avg_{col}"] for col in self.NUMERIC if d[f"avg_{col}"] is not None}
                 agg_max = {col: d[f"max_{col}"] for col in self.NUMERIC if d[f"max_{col}"] is not None}
                 self._insert(c, now=now, scope=d["scope"], subject=d["subject"], resolution=dst, **cols)
                 c.execute("UPDATE health_samples SET agg_max_json=? WHERE id=(SELECT MAX(id) FROM health_samples)",
                           (json.dumps(agg_max, ensure_ascii=False),))
-                n += 1
-        return n
+        return len(rows)
 
 
 # ══════════════════════════════════════════════════════════════════ jobs_reclaimer(02 §3.1 R6-16)
@@ -346,17 +336,15 @@ class PublicEndpointProbe:
                     ip, used = text.splitlines()[0].strip(), url
                     break
         st = dict(prev)
-        st["probe_url"] = used or (self.urls[0] if self.urls else None)
-        st["checked_ms"] = now
+        st.update(probe_url=used or (self.urls[0] if self.urls else None), checked_ms=now)
         if ip is None:
             st["unreachable_rounds"] = int(prev.get("unreachable_rounds") or 0) + 1
         else:
             st["unreachable_rounds"] = 0
+            st["public_ip"] = ip
             if ip != prev.get("public_ip"):
-                st["public_ip"], st["changed_ms"] = ip, now
+                st["changed_ms"] = now
                 self._emit_changed(prev.get("public_ip"), ip, now)
-            else:
-                st["public_ip"] = ip
         self._store.settings_set(SETTINGS_KEY, st, actor="system:public_endpoint", now_ms=now)
         return st
 

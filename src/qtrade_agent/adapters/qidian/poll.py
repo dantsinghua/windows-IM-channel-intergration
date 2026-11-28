@@ -9,7 +9,6 @@
 - 任何 sqlite 报错:全量轮 → ``fail(open_failed|schema_mismatch)``;加速轮 → 直接 return;已提交的表不回滚。
 """
 from __future__ import annotations
-
 import hashlib
 import json
 import logging
@@ -19,7 +18,7 @@ from typing import Callable, Optional
 
 from ...alerts import QIDIAN_DB_UNAVAILABLE, QIDIAN_MSG_GAP, QIDIAN_TABLE_DECODE_STUCK, Alerts
 from ...config import AgentConfig
-from ...events import Events, message_payload
+from ...events import Events
 from ...timing import timing_span
 from ...store import CursorUpdate, Store
 from ..base import Account
@@ -135,12 +134,10 @@ class QidianPoller:
             else:
                 # ① 表发现:每轮枚举
                 names = set(db.list_message_tables())
-                for t in list(st.table_map):
-                    if t not in names:
-                        del st.table_map[t]
-                for t in list(st.bad_rounds):
-                    if t not in names:
-                        del st.bad_rounds[t]        # 连它的自检失败计数一起摘,否则 stuck 永不为空
+                for index in (st.table_map, st.bad_rounds):
+                    for t in list(index):
+                        if t not in names:
+                            del index[t]        # 连它的自检失败计数一起摘,否则 stuck 永不为空
                 # ② 表 → native_id
                 for t in names - st.table_map.keys():
                     parts = t.split("_")
@@ -227,22 +224,17 @@ class QidianPoller:
                         m._native_account_uid = acct.self_uid
                         msgs.append(m)
                 now_ms = self.clock()
-                with timing_span("collector.message.ingest", account_id=acct.id):
-                    results = self.store.ingest_batch(
-                        msgs, CursorUpdate(acct.id, "qidian_rowid:" + nid, rows[-1].id, json.dumps({"last_uniseq": rows[-1].uniseq}), native_account_uid=acct.self_uid), now_ms=now_ms)
+                cursor = CursorUpdate(acct.id, "qidian_rowid:" + nid, rows[-1].id,
+                                      json.dumps({"last_uniseq": rows[-1].uniseq}), native_account_uid=acct.self_uid)
+                results = self.events.ingest_batch(msgs, cursor, now_ms=now_ms,
+                                                   late_after_s=self.cfg.messages.late_after_s,
+                                                   ingest_span=timing_span("collector.message.ingest", account_id=acct.id))
                 for inserted, changed, msg in results:
                     if (inserted or changed) and msg.dir == "in":
                         log.info(
                             "企点入站未调用Dify account=%s native_id=%s text_len=%s reason=采集端没有Dify",
                             acct.id, nid, len(msg.text or ""),
                         )
-                    if inserted or changed:         # 三通道统一的发出条件;重扫撞键、内容无变化的已存在行不发
-                        origin = None
-                        if msg.dir == "out":
-                            origin = "rpa" if self._sent_by_us(msg) else "external"
-                        with timing_span("collector.message.publish", account_id=acct.id, trace_id=msg.trace_id) as timing:
-                            timing["event_id"] = self.events.emit("message", payload=message_payload(msg, late_after_s=self.cfg.messages.late_after_s, origin=origin),
-                                                                account_id=acct.id, channel="qidian", trace_id=msg.trace_id, now_ms=now_ms)
             if gated or n_unknown:
                 log.info("qidian poll counters account=%s gated=%d n_unknown=%d", acct.id, gated, n_unknown)
                 if gated and self.clock() - boot.value_int > GATED_WARN_AFTER_MS:
@@ -265,11 +257,17 @@ class QidianPoller:
             return False
         if row.get("trace_id"):
             return True
+        strict_origin = self.store.qidian_event_origin(self.store.con, row["account_id"], row["session_id"],
+                                                     row["identity_epoch"], row["ext_msg_id"])
+        if strict_origin:
+            return strict_origin == "rpa"
         n = norm_text(row.get("text"))
         if not n:
             return False
         others = self.store.con.execute(
-            "SELECT text FROM messages WHERE account_id=? AND session_id=? AND dir='out' AND trace_id IS NOT NULL AND ABS(ts_ms-?) <= ?",
+            "SELECT text FROM messages WHERE account_id=? AND session_id=? AND dir='out' AND trace_id IS NOT NULL AND ABS(ts_ms-?) <= ? "
+            "AND NOT EXISTS (SELECT 1 FROM commands WHERE commands.trace_id=messages.trace_id "
+            "AND origin_actor GLOB 'xunjia-v22-qidian-private/1/*')",
             (row["account_id"], row["session_id"], row["ts_ms"], self.cfg.bus.out_merge_window_s * 1000)).fetchall()
         return any(norm_text(o["text"]) == n for o in others)
 

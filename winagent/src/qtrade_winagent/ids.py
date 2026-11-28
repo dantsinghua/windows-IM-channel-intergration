@@ -1,6 +1,5 @@
 """ID 生成 —— 规格:docs/00 §6(ULID;``ls_`` 前缀;trace_id/run_id 裸 ULID)。与 Agent 侧 ``qtrade_agent.ids`` 同一实现。"""
 from __future__ import annotations
-
 import os
 import time
 

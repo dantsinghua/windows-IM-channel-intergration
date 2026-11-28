@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 from ...config import QQAdapterConfig      # noqa: F401  (再导出:02 §7.1 [adapters.qq])
-
 # ---- 下面是「文档里是字面量、不是配置项」的常量(与 config.py 里 WS_PING_INTERVAL_S/H13_INTERVAL_S 同款处理)
 H08_INTERVAL_S = 15
 """04 §2.3 H08 行字面:napcat WS 心跳每 15 s 探一次。"""

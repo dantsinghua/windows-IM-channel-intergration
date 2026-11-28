@@ -3,8 +3,9 @@
 时间一律 ISO 8601 带 +08:00(00 §6);``GET /messages`` 不带事件专属的 lag_s/late/origin(00 §7.4 / R6-49)。
 """
 from __future__ import annotations
-
 import base64
+import csv
+import io
 import json
 from typing import Any, Optional
 
@@ -14,8 +15,12 @@ from ..models import CommandResult, json_safe
 PORT_BASE = {"adb": 16000, "stream": 16500, "frida": 16600, "ws": 16100, "http": 16200, "webui": 16300}   # 00 §3:段基址 + NN
 
 
-def _iso(ms: Optional[int]) -> Optional[str]:
-    return iso8601(ms) if ms is not None else None
+def csv_rows(columns, rows) -> str:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(columns)
+    writer.writerows(rows)
+    return buffer.getvalue()
 
 
 def account_view(row: dict[str, Any], capabilities: list[str]) -> dict[str, Any]:
@@ -31,10 +36,7 @@ def account_view(row: dict[str, Any], capabilities: list[str]) -> dict[str, Any]
                         "ws_port": row.get("ws_port") or PORT_BASE["ws"] + seq, "http_port": row.get("http_port") or PORT_BASE["http"] + seq})
     else:
         runtime.update({"wechat_version": row.get("wechat_version"), "wxkey_dll": row.get("wxkey_dll")})
-    try:
-        identity = json.loads(row.get("identity_json") or "{}")
-    except ValueError:
-        identity = {}
+    identity = json_column(row, "identity_json", {})
     error_since = row.get("runtime_error_since_ms")
     return {
         "id": row["id"], "channel": ch, "label": row["label"], "host": row["host"],
@@ -65,13 +67,11 @@ def sender_display_name(row: dict[str, Any]) -> Optional[str]:
     stored = str(row.get("sender_name") or "").strip()
     if stored:
         return stored
-    is_self = bool(row.get("is_self")) or row.get("dir") == "out"
-    if is_self:
+    if bool(row.get("is_self")) or row.get("dir") == "out":
         nick = str(row.get("account_self_nick") or "").strip()
         if nick:
             return nick
-        label = str(row.get("account_label") or "").strip()
-        return label or None
+        return str(row.get("account_label") or "").strip() or None
     if row.get("session_kind") == "private":
         title = str(row.get("session_name") or "").strip()
         native = str(row.get("session_native_id") or "").strip()
@@ -81,10 +81,7 @@ def sender_display_name(row: dict[str, Any]) -> Optional[str]:
 
 
 def message_view(row: dict[str, Any]) -> dict[str, Any]:
-    try:
-        media = json.loads(row.get("media_json") or "[]")
-    except ValueError:
-        media = []
+    media = json_column(row, "media_json", [])
     return {
         "id": row["id"], "ext_msg_id": row.get("ext_msg_id"), "account_id": row["account_id"], "channel": row["channel"],
         "session": {"id": row["session_id"], "name": row.get("session_name"), "kind": row.get("session_kind")},
@@ -116,10 +113,7 @@ def result_view(res: CommandResult) -> dict[str, Any]:
 
 
 def command_view(row: dict[str, Any]) -> dict[str, Any]:
-    try:
-        args = json.loads(row.get("args_json") or "{}")
-    except ValueError:
-        args = {}
+    args = json_column(row, "args_json", {})
     return {"trace_id": row["trace_id"], "account_id": row["account_id"], "op": row["op"], "args": args,
             "idempotency_key": row.get("idempotency_key"), "confirm": bool(row.get("confirm")), "timeout_ms": row.get("timeout_ms"),
             "origin": {"transport": row.get("origin_transport"), "actor": row.get("origin_actor"), "ip": row.get("origin_ip")},
@@ -130,16 +124,75 @@ def command_view(row: dict[str, Any]) -> dict[str, Any]:
 def stored_result_view(row: dict[str, Any]) -> Optional[dict[str, Any]]:
     if row.get("code") is None:
         return None
-    try:
-        data = json.loads(row.get("data_json") or "{}")
-    except ValueError:
-        data = {}
+    data = json_column(row, "data_json", {})
     out = {"ok": bool(row["ok"]), "code": row["code"], "data": data, "cost_ms": row.get("cost_ms"), "trace_id": row["trace_id"],
            "source": row.get("source"), "confirmed_by": row.get("confirmed_by")}
     if row.get("error_message") is not None:
         out["error"] = {"message": row["error_message"], "retryable": bool(row.get("error_retryable")), "needs_human": bool(row.get("error_needs_human"))}
     return out
 
+
+# ════════════════════════════════════════════ 第六批(S-4~S-9):其它域同型的出参视图
+# 口径同 #58/#65/#68b:不把库行原样透出;`*_ms` → `*_at`(ISO 8601 +08:00,00 §6);`*_json` → 解成对象、去 `_json`
+# 后缀;整数主键 `id` → 字符串。键集显式列出 ⇒ 库里以后加列不会自动外露。
+
+def workflow_view(row: dict[str, Any], *, with_yaml: bool = True) -> dict[str, Any]:
+    """#38(``with_yaml=False``,02 #38「不含 yaml 全文」)/ #39 / #40 / #41 的工作流定义。``id`` 本就是 ULID 字符串。"""
+    out: dict[str, Any] = {"id": row["id"], "name": row["name"], "version": row["version"]}
+    if with_yaml:
+        out["yaml"] = row.get("yaml")
+    out.update({"checksum": row.get("checksum"), "enabled": bool(row.get("enabled", 1)), "schedule_cron": row.get("schedule_cron"),
+                "created_at": _iso(row.get("created_ms")), "updated_at": _iso(row.get("updated_ms")),
+                "updated_by": row.get("updated_by")})
+    return out
+
+
+def workflow_run_view(row: dict[str, Any]) -> dict[str, Any]:
+    """#44 的行 / #45 的 ``run``(02 §3.1 `workflow_runs`;``args_json`` → ``args`` 对象)。"""
+    return {"run_id": row["run_id"], "workflow_id": row.get("workflow_id"), "workflow_version": row.get("workflow_version"),
+            "trigger": row.get("trigger"), "actor": row.get("actor"), "args": _obj(row.get("args_json"), {}),
+            "status": row.get("status"), "pause_reason": row.get("pause_reason"), "error": row.get("error"),
+            "started_at": _iso(row.get("started_ms")), "finished_at": _iso(row.get("finished_ms"))}
+
+
+def workflow_step_view(row: dict[str, Any]) -> dict[str, Any]:
+    """#45 的 ``steps[]``(02 §3.1 `workflow_steps` 全列,时间换 ISO)。"""
+    return {"step_id": row["step_id"], "run_id": row.get("run_id"), "idx": row.get("idx"), "step_name": row.get("step_name"),
+            "op": row.get("op"), "account_id": row.get("account_id"), "trace_id": row.get("trace_id"),
+            "status": row.get("status"), "attempt": row.get("attempt"), "result_code": row.get("result_code"),
+            "note": row.get("note"), "started_at": _iso(row.get("started_ms")), "finished_at": _iso(row.get("finished_ms"))}
+
+
+def encode_cursor(ts_ms: int, id: str) -> str:
+    """02 §3.4 通用 G-16:``cursor = base64url(JSON{"ts_ms":…,"id":…})``(R6-53:R6-52 曾写 "ts_ms:id",按 G-16 改回)。"""
+    raw = json.dumps({"ts_ms": int(ts_ms), "id": id}, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def decode_cursor(cur: str) -> tuple[int, str]:
+    pad = "=" * (-len(cur) % 4)
+    obj = json.loads(base64.urlsafe_b64decode(cur + pad).decode())
+    return int(obj["ts_ms"]), str(obj["id"])
+
+
+def _iso(ms: Optional[int]) -> Optional[str]:
+    return iso8601(ms) if ms is not None else None
+
+
+def _obj(text: Any, default: Any) -> Any:
+    """``*_json`` 库列 → 对象;坏 JSON / 空 → ``default``(与 #65 ``detail`` 同套路,不让前端再 parse 一次)。"""
+    try:
+        return json.loads(text) if text else default
+    except ValueError:
+        return default
+
+
+def json_column(row: Any, key: str, default: Any, *, indexed: bool = False) -> Any:
+    try:
+        value = row[key] if indexed else row.get(key)
+    except ValueError:
+        return default
+    return _obj(value, default)
 
 # ---------------------------------------------------------------- 邮件出参视图(02 #58/#59/#61)
 #: 收件行的时间列 → 出参键(00 §6 表逐字:「时间(API/事件/**邮件**)= ISO 8601 带时区偏移」;
@@ -162,9 +215,7 @@ def mail_inbox_row_view(row: dict[str, Any], *, route: Optional[str] = None, wit
     for k, v in row.items():
         if k in INBOX_TIME_COLS:
             out[INBOX_TIME_COLS[k]] = _iso(v)
-        elif k in INBOX_BODY_COLS:
-            continue
-        else:
+        elif k not in INBOX_BODY_COLS:
             out[k] = v
     out["id"] = str(row["id"])
     out["first_inbox_id"] = None if row.get("first_inbox_id") is None else str(row["first_inbox_id"])
@@ -211,54 +262,12 @@ def mail_cleanup_log_row_view(row: dict[str, Any]) -> dict[str, Any]:
     (与本文件 `args_json→args`、`media_json→media` 同一套路;06 §2.6.8 要求它必带 `skipped_oversize`/`skipped_out_of_scope`,
     是 R6-26 门生效的唯一可观测证据,给字符串等于让前端再 parse 一次)。键集显式列出,库里以后加列不会自动外露。
     """
-    try:
-        detail = json.loads(row.get("detail_json") or "{}")
-    except ValueError:
-        detail = {}
+    detail = json_column(row, "detail_json", {})
     out: dict[str, Any] = {"id": str(row["id"]), "started_at": _iso(row.get("started_ms")),
                            "finished_at": _iso(row.get("finished_ms"))}
     out.update({k: row.get(k) for k in CLEANUP_LOG_PLAIN_COLS})
     out["detail"] = detail
     return out
-
-
-def _obj(text: Any, default: Any) -> Any:
-    """``*_json`` 库列 → 对象;坏 JSON / 空 → ``default``(与 #65 ``detail`` 同套路,不让前端再 parse 一次)。"""
-    try:
-        return json.loads(text) if text else default
-    except ValueError:
-        return default
-
-
-# ════════════════════════════════════════════ 第六批(S-4~S-9):其它域同型的出参视图
-# 口径同 #58/#65/#68b:不把库行原样透出;`*_ms` → `*_at`(ISO 8601 +08:00,00 §6);`*_json` → 解成对象、去 `_json`
-# 后缀;整数主键 `id` → 字符串。键集显式列出 ⇒ 库里以后加列不会自动外露。
-
-def workflow_view(row: dict[str, Any], *, with_yaml: bool = True) -> dict[str, Any]:
-    """#38(``with_yaml=False``,02 #38「不含 yaml 全文」)/ #39 / #40 / #41 的工作流定义。``id`` 本就是 ULID 字符串。"""
-    out: dict[str, Any] = {"id": row["id"], "name": row["name"], "version": row["version"]}
-    if with_yaml:
-        out["yaml"] = row.get("yaml")
-    out.update({"checksum": row.get("checksum"), "enabled": bool(row.get("enabled", 1)), "schedule_cron": row.get("schedule_cron"),
-                "created_at": _iso(row.get("created_ms")), "updated_at": _iso(row.get("updated_ms")),
-                "updated_by": row.get("updated_by")})
-    return out
-
-
-def workflow_run_view(row: dict[str, Any]) -> dict[str, Any]:
-    """#44 的行 / #45 的 ``run``(02 §3.1 `workflow_runs`;``args_json`` → ``args`` 对象)。"""
-    return {"run_id": row["run_id"], "workflow_id": row.get("workflow_id"), "workflow_version": row.get("workflow_version"),
-            "trigger": row.get("trigger"), "actor": row.get("actor"), "args": _obj(row.get("args_json"), {}),
-            "status": row.get("status"), "pause_reason": row.get("pause_reason"), "error": row.get("error"),
-            "started_at": _iso(row.get("started_ms")), "finished_at": _iso(row.get("finished_ms"))}
-
-
-def workflow_step_view(row: dict[str, Any]) -> dict[str, Any]:
-    """#45 的 ``steps[]``(02 §3.1 `workflow_steps` 全列,时间换 ISO)。"""
-    return {"step_id": row["step_id"], "run_id": row.get("run_id"), "idx": row.get("idx"), "step_name": row.get("step_name"),
-            "op": row.get("op"), "account_id": row.get("account_id"), "trace_id": row.get("trace_id"),
-            "status": row.get("status"), "attempt": row.get("attempt"), "result_code": row.get("result_code"),
-            "note": row.get("note"), "started_at": _iso(row.get("started_ms")), "finished_at": _iso(row.get("finished_ms"))}
 
 
 def _is_secret_key(k: str) -> bool:
@@ -290,15 +299,3 @@ def mail_route_row_view(row: dict[str, Any], *, status: Optional[dict[str, Any]]
             "enabled": bool(row.get("enabled", 1)),
             "created_at": _iso(row.get("created_ms")), "updated_at": _iso(row.get("updated_ms")),
             "status": status}
-
-
-def encode_cursor(ts_ms: int, id: str) -> str:
-    """02 §3.4 通用 G-16:``cursor = base64url(JSON{"ts_ms":…,"id":…})``(R6-53:R6-52 曾写 "ts_ms:id",按 G-16 改回)。"""
-    raw = json.dumps({"ts_ms": int(ts_ms), "id": id}, separators=(",", ":")).encode()
-    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
-
-
-def decode_cursor(cur: str) -> tuple[int, str]:
-    pad = "=" * (-len(cur) % 4)
-    obj = json.loads(base64.urlsafe_b64decode(cur + pad).decode())
-    return int(obj["ts_ms"]), str(obj["id"])

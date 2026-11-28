@@ -1401,17 +1401,22 @@ async def test_T05_duplicate_register_rejected():
     assert set(s.snapshot()) == {"dup"} and s.snapshot()["dup"]["interval_s"] == 1
 
 
-async def test_T06_stop_cancels_running_round():
+async def test_T06_stop_drains_running_round():
     """R6-52 ⑤:计时循环与执行分离,`stop` 同时取消两者 —— 正在跑的一轮被取消、之后不再有新轮。"""
     s = Scheduler()
     active = 0
     cancelled = False
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    completed = asyncio.Event()
 
     async def slow():
         nonlocal active, cancelled
         active += 1
         try:
-            await asyncio.sleep(5)
+            entered.set()
+            await release.wait()
+            completed.set()
         except asyncio.CancelledError:
             cancelled = True
             raise
@@ -1420,10 +1425,24 @@ async def test_T06_stop_cancels_running_round():
 
     s.register("slow", 0.05, slow, run_immediately=True)
     await s.start()
-    await asyncio.sleep(0.1)
+    await asyncio.wait_for(entered.wait(), timeout=2)
     assert active == 1
-    await s.stop()
-    assert active == 0 and cancelled
+    job = s.jobs['slow']
+    timer, runner = job._task, job._runner
+    stop_task = asyncio.create_task(s.stop())
+    try:
+        await asyncio.wait_for(asyncio.gather(timer, return_exceptions=True), timeout=2)
+        assert timer.cancelled() and not runner.done() and not stop_task.done()
+        assert not completed.is_set() and not cancelled and active == 1
+        s.trigger('slow')
+        await asyncio.sleep(0)
+        assert job._runner is runner and active == 1
+    finally:
+        release.set()
+        await asyncio.wait_for(stop_task, timeout=2)
+    assert completed.is_set() and not runner.cancelled() and runner.done()
+    assert job._task is None and job._runner is None and not job._running
+    assert active == 0 and (not cancelled)
     runs = s.snapshot()["slow"]["runs"]
     await asyncio.sleep(0.15)
     assert s.snapshot()["slow"]["runs"] == runs

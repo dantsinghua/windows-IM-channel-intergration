@@ -5,13 +5,20 @@
 ``error.details[0].pointer='/text'``,发生在写 SENDING 行之前——不进 commands、不占幂等键。
 """
 from __future__ import annotations
-
+import hashlib
+import json
 from typing import Any, Optional
 
 from ..models import CommandError
 from ..text import has_control_chars
 
 TEXT_HAS_CONTROL_CHARS = "text_has_control_chars"
+
+
+def canonical_args_hash(args: dict[str, Any]) -> str:
+    """与 ``bus.canonical_args_hash`` 同一套规范化(键序升序、无多余空白、UTF-8),两处必须同一份算法。"""
+    canonical = json.dumps(args, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def validate_send_text(args: dict[str, Any]) -> Optional[CommandError]:
@@ -31,9 +38,7 @@ def validate_send_text(args: dict[str, Any]) -> Optional[CommandError]:
     return None
 
 
-VALIDATORS = {
-    "send_text": validate_send_text,
-}
+VALIDATORS = {"send_text": validate_send_text}
 
 
 def validate_args(op: str, args: dict[str, Any]) -> Optional[CommandError]:

@@ -68,7 +68,7 @@ $script:QtExitTable = [ordered]@{
 $script:QtStates = @(
     'PRECHECK', 'PAYLOAD_STAGED', 'WSL_FEATURE', 'REBOOT_PENDING', 'WSL_MSI',
     'KERNEL_STAGED', 'WSLCONFIG_WRITTEN', 'KERNEL_VERIFIED', 'KERNEL_ROLLED_BACK',
-    'DISTRO_IMPORTED', 'IMAGES_LOADED', 'WINAGENT_INSTALLED', 'CLIENTS_CHECKED',
+    'DISTRO_IMPORTED', 'WINAGENT_INSTALLED', 'IMAGES_LOADED', 'CLIENTS_CHECKED',
     'SELFTEST_OK', 'DONE'
 )
 
@@ -76,7 +76,7 @@ $script:QtStates = @(
 $script:QtStateChain = @(
     'PRECHECK', 'PAYLOAD_STAGED', 'WSL_FEATURE', 'WSL_MSI',
     'KERNEL_STAGED', 'WSLCONFIG_WRITTEN', 'KERNEL_VERIFIED',
-    'DISTRO_IMPORTED', 'IMAGES_LOADED', 'WINAGENT_INSTALLED', 'CLIENTS_CHECKED',
+    'DISTRO_IMPORTED', 'WINAGENT_INSTALLED', 'IMAGES_LOADED', 'CLIENTS_CHECKED',
     'SELFTEST_OK', 'DONE'
 )
 
@@ -137,10 +137,7 @@ function New-QtFailedState {
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param(
-        [Parameter(Mandatory)][string] $Step,
-        [Parameter(Mandatory)][string] $Reason
-    )
+    param([Parameter(Mandatory)][string] $Step, [Parameter(Mandatory)][string] $Reason)
     if ($script:QtStates -notcontains $Step) { throw ('未知步名:{0}' -f $Step) }
     return ('FAILED:{0}:{1}' -f $Step, (Get-QtReasonCode -Name $Reason))
 }

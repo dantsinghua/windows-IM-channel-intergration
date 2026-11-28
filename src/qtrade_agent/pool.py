@@ -11,7 +11,6 @@ WinAgent 服务不在线 ⇒ ``windows`` 池 ``unknown``、``can_add(wechat)=fal
 ``reserve`` 的「检查+写库」用数据库行级 claim(R-08:条件 UPDATE + rowcount),不用内存锁。
 """
 from __future__ import annotations
-
 import time
 from typing import Any, Callable, Optional
 

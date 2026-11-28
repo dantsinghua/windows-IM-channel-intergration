@@ -13,16 +13,22 @@ BeforeAll {
     if ($errors.Count) { throw 'Parse failed.' }
     $switches = $ast.FindAll({ param($n) $n -is [Management.Automation.Language.SwitchStatementAst] -and $n.Condition.Extent.Text -eq '$Step' }, $true)
     $body = @($switches[0].Clauses | Where-Object { $_.Item1.Value -eq 'DISTRO_IMPORTED' })[0].Item2.Extent.Text
+    $transition = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Save-QtStepTransition' }, $true)
+    Set-Item function:Save-QtStepTransition -Value $transition.Body.GetScriptBlock()
     Set-Item Function:Invoke-FixtureDistroStep -Value ([scriptblock]::Create($body.Substring(1, $body.Length - 2)))
     function Get-QtOpt { param($Name, $Default); return $Default }
     function Write-QtStepResult { param($Ok,$State,$Reason,$ExitName,$Message,$Data); throw 'Unmocked result.' }
 }
 Describe 'Exhausted network candidates preserve their public exit code' {
     BeforeEach {
-        $script:paths = Get-QtPaths -Root (Join-Path $TestDrive 'live')
+        $script:paths = Get-QtPaths -Root (Join-Path $TestDrive ([guid]::NewGuid().ToString('N')))
         $script:state = New-QtInstallState -PackageVersion '1.0.2'
         $script:Result = $null
-        Mock Read-QtManifest { [pscustomobject]@{ files = @() } }
+        $archive = Join-Path $paths.Wsl 'rootfs.tar'
+        New-Item -Path $paths.Wsl -ItemType Directory -Force | Out-Null
+        [IO.File]::WriteAllText($archive, 'fixture-rootfs')
+        $script:rootfs = [pscustomobject]@{ path = 'wsl/rootfs.tar'; sha256 = (Get-QtFileHash -Path $archive); version = $state.package_version }
+        Mock Read-QtManifest { [pscustomobject]@{ files = @($script:rootfs) } }
         Mock Invoke-QtWsl { [pscustomobject]@{ ExitCode = 0; TimedOut = $false; StdOut = ''; StdErr = '' } }
         Mock -ModuleName QTrade.Native Invoke-QtProcess { throw 'Forbidden real native process.' }
         Mock Import-QtDistro { [pscustomobject]@{ Ok = $true } }

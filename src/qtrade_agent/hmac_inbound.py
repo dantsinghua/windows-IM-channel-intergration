@@ -27,7 +27,6 @@
 :func:`fastapi_dependency`(鸭子类型接 ``Request``,不 import fastapi),由总控在 ``api/app.py`` 挂上去。
 """
 from __future__ import annotations
-
 import asyncio
 import hashlib
 import hmac
@@ -40,8 +39,7 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Iterable, Optional, Union
 from urllib.parse import quote, urlsplit
 
-from .api.auth import ApiError, Principal, principal_from_row
-
+from .api.auth import ApiError, Principal, address_in_networks, principal_from_row
 # ---------------------------------------------------------------- 头名(§3.5 Header 行)
 H_APP_ID = "x-qt-appid"
 H_TIMESTAMP = "x-qt-timestamp"
@@ -55,6 +53,14 @@ NONCE_MIN_LEN, NONCE_MAX_LEN = 16, 64   # §3.5:16~64 字符随机串
 CAPS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "capabilities")
 
 
+async def signing_secret_bytes(value, async_api) -> Optional[bytes]:
+    if async_api.isfuture(value) or async_api.iscoroutine(value):
+        value = await value                          # type: ignore[misc]
+    if value is None:
+        return None
+    return value.encode("utf-8") if isinstance(value, str) else bytes(value)
+
+
 @dataclass(frozen=True)
 class HmacConfig:
     """02 §7.1 ``[api]`` 里与 HMAC 有关的三键(逐字默认值)。"""
@@ -62,15 +68,12 @@ class HmacConfig:
     nonce_ttl_s: int = 600
     rate_default_per_min: int = 120
 
-
 # ---------------------------------------------------------------- canonical string(§3.5,webhook 共用)
 def sha256_hex(body: Optional[Union[bytes, str]]) -> str:
     """``sha256hex(BODY 或空串)``:无 body 时算空串的 sha256(不是空串本身)。"""
-    if body is None:
-        body = b""
     if isinstance(body, str):
         body = body.encode("utf-8")
-    return hashlib.sha256(body).hexdigest()
+    return hashlib.sha256(b"" if body is None else body).hexdigest()
 
 
 def _rfc3986(s: str) -> str:
@@ -86,16 +89,11 @@ def canonical_query(query: Optional[Union[str, Iterable[tuple[str, str]]]]) -> s
         return ""
     if isinstance(query, str):
         raw = query[1:] if query.startswith("?") else query
-        pairs: list[tuple[str, str]] = []
-        for part in raw.split("&"):
-            if not part:
-                continue
-            k, sep, v = part.partition("=")
-            pairs.append((k, v if sep else ""))
+        parsed = (part.partition("=") for part in raw.split("&") if part)
+        pairs = [(key, value) for key, _, value in parsed]
     else:
         pairs = [(str(k), "" if v is None else str(v)) for k, v in query]
-    if not pairs:
-        return ""
+
     return "&".join(f"{_rfc3986(k)}={_rfc3986(v)}" for k, v in sorted(pairs, key=lambda kv: (kv[0], kv[1])))
 
 
@@ -120,7 +118,6 @@ def signatures_equal(expect_hex: str, got_header: str) -> bool:
     """常量时间比较;``got_header`` 允许带或不带 ``v1=`` 前缀,大小写不敏感(hex)。"""
     got = got_header[len(SIG_PREFIX):] if got_header.startswith(SIG_PREFIX) else got_header
     return hmac.compare_digest(expect_hex.lower(), got.strip().lower())
-
 
 # ---------------------------------------------------------------- nonce LRU / 限流
 class NonceCache:
@@ -168,7 +165,6 @@ class RateLimiter:
         q.append(now_ms)
         return True
 
-
 # ---------------------------------------------------------------- allow_ops(00 §11.17 ②)
 def load_danger_ops(caps_dir: str = CAPS_DIR) -> frozenset[str]:
     """能力目录里 ``danger=true`` 的 op 集合(02 §3.10;00 §11.17 ① 十项)。"""
@@ -200,13 +196,7 @@ def expand_allow_ops(allow_ops: Iterable[str], all_ops: Iterable[str], danger_op
 def op_allowed(allow_ops: Iterable[str], op: str, danger_ops: Iterable[str]) -> bool:
     """只判单个 op(不需要完整目录):星号对 ``danger=true`` 无效,必须逐条列名。"""
     danger = set(danger_ops)
-    for item in allow_ops:
-        if item == op:
-            return True
-        if item == "*" and op not in danger:
-            return True
-    return False
-
+    return any(item == op or (item == "*" and op not in danger) for item in allow_ops)
 
 # ---------------------------------------------------------------- 校验主体
 SecretProvider = Callable[[dict[str, Any]], Union[None, str, bytes, Awaitable[Optional[Union[str, bytes]]]]]
@@ -257,43 +247,24 @@ class HmacVerifier:
 
     @staticmethod
     def _json_list(raw: Optional[str], default: list[str]) -> list[str]:
-        if not raw:
-            return list(default)
         try:
-            val = json.loads(raw)
+            val = json.loads(raw) if raw else default
         except ValueError:
-            return list(default)
-        return list(val) if isinstance(val, list) else list(default)
+            val = default
+        return list(val if isinstance(val, list) else default)
 
     @staticmethod
     def _ip_allowed(client_ip: Optional[str], cidrs: list[str]) -> bool:
         if not cidrs:                       # 空 = 不限(02 §3.1 ip_allow_json 注)
             return True
-        if not client_ip:
-            return False
-        try:
-            ip = ipaddress.ip_address(client_ip)
-        except ValueError:
-            return False
-        for c in cidrs:
-            try:
-                if ip in ipaddress.ip_network(c, strict=False):
-                    return True
-            except ValueError:
-                continue
-        return False
+        return bool(client_ip) and address_in_networks(ipaddress, client_ip, cidrs)
 
     def _server_date(self, now_ms: int) -> str:
         """RFC 7231 ``Date`` 头(§3.5「把服务端时间放在 Date 头让对方校时」)。"""
         return time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(now_ms / 1000))
 
     async def _secret(self, row: dict[str, Any]) -> Optional[bytes]:
-        val = self._secret_provider(row)
-        if asyncio.isfuture(val) or asyncio.iscoroutine(val):
-            val = await val                          # type: ignore[misc]
-        if val is None:
-            return None
-        return val.encode("utf-8") if isinstance(val, str) else bytes(val)
+        return await signing_secret_bytes(self._secret_provider(row), asyncio)
 
     async def verify(self, *, method: str, path: str, query: Optional[Union[str, Iterable[tuple[str, str]]]] = None,
                      body: Optional[Union[bytes, str]] = None, headers: Optional[dict[str, str]] = None,
@@ -354,7 +325,6 @@ class HmacVerifier:
             raise ApiError(403, "FORBIDDEN", f"能力 {op} 不在该调用方的 allow_ops 内", reason="op_not_allowed")
         if account_id is not None and not principal.allows_account(account_id):
             raise ApiError(403, "FORBIDDEN", f"当前令牌无权访问账号 {account_id}", reason="account_not_allowed")
-
         return HmacResult(principal=principal, app_id=app_id, row=row, server_date=date, nonce=nonce, timestamp=ts)
 
 

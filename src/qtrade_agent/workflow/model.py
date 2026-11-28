@@ -25,23 +25,16 @@
         args: { url_ref: "settings.callback_url" }
 """
 from __future__ import annotations
-
 import hashlib
 import re
 from dataclasses import dataclass, field
-from typing import Any, Callable, Optional
+from typing import Any, Optional, Callable
 
 from . import yaml_min
 
+
 # §3.1 workflow_steps.account_id 注:「内置步骤(webhook/sleep)为 NULL」
 BUILTIN_OPS = ("webhook", "sleep")
-# R-13 推迟到 M5 之后的四类写法(出现即报错,不静默忽略)
-DEFERRED_KEYS = ("for_each", "where", "on_error", "parallel")
-EXPR_RE = re.compile(r"\{\{.*?\}\}")
-STEP_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-NAME_RE = re.compile(r"^[A-Za-z0-9_\-.]{1,64}$")
-
-Loader = Callable[[str], Any]
 
 
 @dataclass
@@ -93,12 +86,18 @@ class WorkflowDef:
         return hashlib.sha256(self.yaml.encode("utf-8")).hexdigest()
 
 
+# R-13 推迟到 M5 之后的四类写法(出现即报错,不静默忽略)
+DEFERRED_KEYS = ("for_each", "where", "on_error", "parallel")
+EXPR_RE = re.compile(r"\{\{.*?\}\}")
+STEP_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+NAME_RE = re.compile(r"^[A-Za-z0-9_\-.]{1,64}$")
+
+Loader = Callable[[str], Any]
+
+
 def _line_of(yaml_text: str, needle: str, default: int = 1) -> int:
     """在原文里找 ``needle`` 所在行号(报错带行号用;找不到回 ``default``)。"""
-    for i, raw in enumerate(yaml_text.splitlines(), start=1):
-        if needle in raw:
-            return i
-    return default
+    return next((i for i, raw in enumerate(yaml_text.splitlines(), 1) if needle in raw), default)
 
 
 def _scan_deferred(yaml_text: str, errors: list[WorkflowError]) -> None:

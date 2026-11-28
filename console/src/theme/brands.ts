@@ -1,24 +1,9 @@
 /** 工作台机构配色。光大沿用现有紫黄，南银主体红与存款端一致：#B01C24。 */
 export type BrandId = 'ceb' | 'ny'
 
-export interface BrandTheme {
-  id: BrandId
-  label: string
-  primary: string
-  primaryStrong: string
-  text: string
-  textSecondary: string
-  bg: string
-  border: string
-  accent: string
-  headerBg: string
-  rowHover: string
-  primaryShadow: string
-}
-
-export const BRANDS: Record<BrandId, BrandTheme> = {
+const palettes = {
   ceb: {
-    id: 'ceb',
+    id: 'ceb' as const,
     label: '光大理财',
     primary: '#7547A8',
     primaryStrong: '#583180',
@@ -32,7 +17,7 @@ export const BRANDS: Record<BrandId, BrandTheme> = {
     primaryShadow: '0 4px 12px #7547a824',
   },
   ny: {
-    id: 'ny',
+    id: 'ny' as const,
     label: '南银理财',
     primary: '#B01C24',
     primaryStrong: '#87141A',
@@ -46,6 +31,12 @@ export const BRANDS: Record<BrandId, BrandTheme> = {
     primaryShadow: '0 4px 12px #b01c2424',
   },
 }
+
+export interface BrandTheme extends Omit<typeof palettes.ceb, 'id'> {
+  id: BrandId
+}
+
+export const BRANDS: Record<BrandId, BrandTheme> = palettes
 
 export function brandOf(value: string | null | undefined): BrandId {
   return value === 'ny' ? 'ny' : 'ceb'

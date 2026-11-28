@@ -9,11 +9,11 @@
 - 其它任何 msgtype:不产出;计数 + 每种首次出现打一条 WARNING(进程内集合)
 """
 from __future__ import annotations
-
 import logging
 from dataclasses import dataclass
 from typing import Iterator, Optional
 
+from ..base import native_message_fields
 from ...models import Message, Session
 from ...text import IMAGE_PLACEHOLDER, clean_text
 from .reply import decode_reply
@@ -52,9 +52,7 @@ class Decoded:
     unknown: bool              # 命中「其它」行,或 Java 序列化行里 msgtype ∉ {-2017,-2011}
     kind: str                  # 命中的路由行,便于日志/测试:java_serial | text | mixed | silent | other
 
-
 # ---------------------------------------------------------------- protobuf 最小解析(只认 varint 与 length-delimited)
-
 def _read_varint(b: bytes, i: int) -> tuple[int, int]:
     shift, val = 0, 0
     while True:
@@ -166,13 +164,9 @@ def decode_mixed(b: bytes) -> Optional[str]:
                 parts.append(image_placeholder(elem))   # type: ignore[arg-type]  # 目前 105/105 非文本段全是图片;将来语音/短视频再按样本分化
     except ValueError:
         return None
-    if not has_text:
-        return None
-    return "".join(parts)
-
+    return "".join(parts) if has_text else None
 
 # ---------------------------------------------------------------- 路由
-
 def decode(msgtype: int, msgdata: bytes) -> Decoded:
     """06 §2.9.5 权威表,自上而下先命中先用。``msgdata`` 是 XOR 解码后的原始字节。"""
     if msgdata[:4] == JAVA_SERIAL_MAGIC:
@@ -182,9 +176,8 @@ def decode(msgtype: int, msgdata: bytes) -> Decoded:
     if msgtype == MIXED_TEXT_IMAGE:
         text = decode_mixed(msgdata)
         return Decoded(text is not None, "text" if text is not None else None, text, False, "mixed")
-    if msgtype in SILENT_TYPES:
-        return Decoded(False, None, None, False, "silent")
-    return Decoded(False, None, None, True, "other")
+    silent = msgtype in SILENT_TYPES
+    return Decoded(False, None, None, not silent, "silent" if silent else "other")
 
 
 class MessageFactory:
@@ -213,21 +206,16 @@ class MessageFactory:
         except ValueError:
             sender = ""
         is_self = r.issend == 1
+        session = Session(self.account_id, native_id, kind, name=native_id)
         msg = Message(
-            account_id=self.account_id,
-            channel="qidian",
-            session=Session(self.account_id, native_id, kind, name=native_id),   # 读库路没有会话标题;标题仅控件树兜底路用
-            dir="out" if is_self else "in",
+            # 读库路没有会话标题;标题仅控件树兜底路用
+            **native_message_fields(self.account_id, session, "qidian", "qidian_db", is_self),
             type="text",
             text=d.text,
             ts_ms=r.time * 1000,
-            source="qidian_db",
             ext_msg_id=f"qd:{r.uniseq}",
-            dedup_kind="native",
             sender_id=sender or None,
             sender_name=self.self_nick if is_self else None,
-            self=is_self,
-            state="DELIVERED",
             reply=decode_reply(r.extstr_hex, table=table, row_id=r.id),   # R6-116:不看 msgtype;失败只置 unparsed
         )
         return msg, d.unknown

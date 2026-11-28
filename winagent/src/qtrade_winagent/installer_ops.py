@@ -13,7 +13,6 @@
   每半各记一行 ``wa_audit_log``(``actor='svc'`` 与 ``actor='svc→user'``),``trace_id`` 贯穿。
 """
 from __future__ import annotations
-
 import json
 import os
 import shutil
@@ -39,6 +38,11 @@ KERNEL_FILE = "bzImage"
 # 02 §2.5「超时」:wsl 30s(经会话代理再减 1s,由 PipeHub.call 统一做)
 WSL_TIMEOUT_S = 30.0
 
+_SECTIONS = ("parked", "env", "wslconfig", "distro", "clients", "resume")
+_STATE_COLUMNS = ("state", "substate", "parked_json", "package_version", *(key + "_json" for key in _SECTIONS[1:]), "updated_ms")
+_SAVE_STATE = (f"INSERT INTO install_state(key, {', '.join(_STATE_COLUMNS)}) VALUES ('current',{','.join('?' * len(_STATE_COLUMNS))}) "
+               "ON CONFLICT(key) DO UPDATE SET " + ", ".join(f"{col}=excluded.{col}" for col in _STATE_COLUMNS))
+
 
 class InstallerOps:
     def __init__(self, db: Db, *, kernel_dir: str, wsl_backup_dir: str, package_version: str,
@@ -56,26 +60,18 @@ class InstallerOps:
     # ---------------------------------------------------------------- install_state / install_history
     def state(self) -> Optional[dict[str, Any]]:
         row = self._db.one("SELECT * FROM install_state WHERE key='current'")
-        if row is None:
-            return None
-        for col in ("parked_json", "env_json", "wslconfig_json", "distro_json", "clients_json", "resume_json"):
-            row[col[:-5]] = json.loads(row.pop(col) or "{}")
+        if row is not None:
+            for section in _SECTIONS:
+                row[section] = json.loads(row.pop(section + "_json") or "{}")
         return row
 
     def put_state(self, *, state: str, substate: Optional[str] = None, **sections: Any) -> None:
         """03 的 ``install_state.json`` 与本表双写;**以 json 为准、表落后时按 json 回填**(C-36)。这里只管表这一份。"""
         cur = self.state() or {}
-        merged = {k: sections.get(k, cur.get(k, {})) for k in ("parked", "env", "wslconfig", "distro", "clients", "resume")}
+        merged = {k: sections.get(k, cur.get(k, {})) for k in _SECTIONS}
         with self._db.tx() as con:
-            con.execute(
-                "INSERT INTO install_state(key, state, substate, parked_json, package_version, env_json, wslconfig_json, "
-                "distro_json, clients_json, resume_json, updated_ms) VALUES ('current',?,?,?,?,?,?,?,?,?,?) "
-                "ON CONFLICT(key) DO UPDATE SET state=excluded.state, substate=excluded.substate, "
-                "parked_json=excluded.parked_json, package_version=excluded.package_version, env_json=excluded.env_json, "
-                "wslconfig_json=excluded.wslconfig_json, distro_json=excluded.distro_json, "
-                "clients_json=excluded.clients_json, resume_json=excluded.resume_json, updated_ms=excluded.updated_ms",
-                (state, substate, _j(merged["parked"]), self._pkg, _j(merged["env"]), _j(merged["wslconfig"]),
-                 _j(merged["distro"]), _j(merged["clients"]), _j(merged["resume"]), self._clock()))
+            con.execute(_SAVE_STATE, (state, substate, _j(merged["parked"]), self._pkg,
+                                      *[_j(merged[k]) for k in _SECTIONS[1:]], self._clock()))
 
     def history(self, *, to_state: str, from_state: Optional[str] = None, actor: str = "winagent",
                 note: Optional[str] = None, detail: Optional[dict[str, Any]] = None) -> int:

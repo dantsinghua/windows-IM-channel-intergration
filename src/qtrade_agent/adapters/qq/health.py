@@ -13,17 +13,15 @@ H08 行逐字:
 - 🔴 **动作止于「重连 WS + 置状态 + 推事件」**:不重启容器、不出码、不重发凭据(D-2;05 §2.5.4 QQ 行「容器保持运行、不自动重启」)。
 """
 from __future__ import annotations
-
-import logging
 import time
-from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Optional
-
 from ...config import AgentConfig
 from ..base import Account
 from .adapter import QQAdapter, seq_of
 from .config import H08_INTERVAL_S, H08_OFFLINE_TO_LOGIN_REQUIRED_S
 from .onebot import OneBotClosed, OneBotError, http_url
+import logging
+from dataclasses import dataclass
 
 log = logging.getLogger("qtrade.adapters.qq.health")
 
@@ -34,6 +32,15 @@ H08_NAPCAT_HEARTBEAT_LOST = "H08_NAPCAT_HEARTBEAT_LOST"
 
 H08_LOGIN_REQUIRED_STATE_CODE = "TOKEN_EXPIRED"
 """05 §2.5.4「掉线原因」组(``KICKED / LOGGED_OUT / TOKEN_EXPIRED / LOGIN_TIMEOUT``)里 QQ 行给的两码之一。"""
+
+@dataclass
+class H08State:
+    """每账号一份的进程内内存态(**不落库**,与 H06 的 ``h06_fail_streak`` 同款)。"""
+    offline_since_ms: Optional[int] = None
+    login_required_sent: bool = False
+    reconnects: int = 0
+    heartbeat_losses: int = 0
+    disconnected_since_ms: Optional[int] = None      # WS 断连起点(05 §2.5.4 QQ 行 ①:超 qq_reconnect_grace_s 转 login_required)
 
 WATCH_STATES = ("starting", "login_required", "logging_in", "running", "degraded", "error")
 
@@ -46,17 +53,6 @@ def status_url(account_id: str) -> str:
     from ...runtime import port_plan
     return f"{http_url(port_plan('qq', seq_of(account_id))['http'])}/get_status"
 
-
-@dataclass
-class H08State:
-    """每账号一份的进程内内存态(**不落库**,与 H06 的 ``h06_fail_streak`` 同款)。"""
-    offline_since_ms: Optional[int] = None
-    login_required_sent: bool = False
-    reconnects: int = 0
-    heartbeat_losses: int = 0
-    disconnected_since_ms: Optional[int] = None      # WS 断连起点(05 §2.5.4 QQ 行 ①:超 qq_reconnect_grace_s 转 login_required)
-
-
 class QQHealth:
     """H08 探测器。``check()`` 可直接被 ``scheduler.register('health_napcat', H08_INTERVAL_S, qqhealth.check)`` 注册。"""
 
@@ -66,9 +62,7 @@ class QQHealth:
                  busy: Callable[[str], bool] = lambda account_id: False,
                  on_recovery: Optional[LoginRequiredFn] = None,
                  clock: Callable[[], int] = lambda: int(time.time() * 1000)):
-        self._adapter = adapter
-        self._store = store
-        self._alerts = alerts
+        self._adapter, self._store, self._alerts = adapter, store, alerts
         self.cfg = cfg
         self._on_login_required = on_login_required
         self._on_recovery = on_recovery                # R6-111:H08 恢复后回调(transition running;不自动重登)
@@ -90,14 +84,9 @@ class QQHealth:
         return {"H08": "firing" if firing else "ok"}
 
     def watched(self) -> list[dict[str, Any]]:
-        out = []
-        for row in self._store.list_accounts(channel="qq"):
-            if row.get("host") != "wsl" or not row.get("enabled") or row.get("desired_state") != "running":
-                continue
-            if row.get("state") not in WATCH_STATES or self._busy(row["id"]):
-                continue
-            out.append(row)
-        return out
+        return [row for row in self._store.list_accounts(channel="qq") if row.get("host") == "wsl"
+                and row.get("enabled") and row.get("desired_state") == "running"
+                and row.get("state") in WATCH_STATES and not self._busy(row["id"])]
 
     # ------------------------------------------------------------------ 一轮
     async def check(self) -> None:
@@ -127,10 +116,7 @@ class QQHealth:
             # 这是与「心跳丢 / get_status.online=false」并列的第三条判据(rulings R6-58 (n-qq));
             # 判在 H08 这一轮里(04 H08 行只管心跳与 get_status,但 `OneBotClient` 会一直退避重连、自己不会判)。
             grace_ms = self.cfg.accounts.qq_reconnect_grace_s * 1000
-            if not client.connected:
-                st.disconnected_since_ms = st.disconnected_since_ms or now
-            else:
-                st.disconnected_since_ms = None
+            st.disconnected_since_ms = None if client.connected else (st.disconnected_since_ms or now)
             disconnected_s = ((now - st.disconnected_since_ms) // 1000) if st.disconnected_since_ms else 0
             self.last[aid] = {"silence_ms": silence, "lost": lost, "online": online, "checked_ms": now,
                               "connected": client.connected, "disconnected_s": disconnected_s}
@@ -138,6 +124,28 @@ class QQHealth:
                 await self._reconnect_grace_exceeded(aid, subject, st, disconnected_s=disconnected_s, now=now)
                 continue
             await self._judge(aid, subject, st, lost=lost, online=online, silence=silence, now=now)
+
+    async def _probe_status(self, acct: Account, sess) -> Optional[bool]:
+        """先走 WS ``get_status``(重连成功时它是通的);不通再走 04 指定的备用 HTTP 探针(未注入 ⇒ 判不出、回 None)。"""
+        if sess.client.connected:
+            try:
+                data = await sess.client.call_action("get_status")
+                if isinstance(data, dict) and "online" in data:
+                    return data["online"] if type(data["online"]) is bool else None
+            except (OneBotClosed, OneBotError) as e:
+                log.info("H08 WS get_status 未取到 account=%s: %s", acct.id, e)
+        if self._status_probe is None:
+            return None
+        try:
+            data = await self._status_probe(acct)
+        except Exception as e:                                   # 备用探针异常不杀本轮
+            log.info("H08 备用 get_status 探测失败 account=%s: %s", acct.id, e)
+            return None
+        return data["online"] if isinstance(data, dict) and type(data.get("online")) is bool else None
+
+    def _fire(self, account_id, subject, severity, evidence):
+        self._alerts.firing(H08_NAPCAT_HEARTBEAT_LOST, subject=subject, severity=severity, account_id=account_id,
+                            evidence=evidence, hint_actions=["open_acct_detail"])
 
     def _resolve_unwatched(self, watched_ids: set[str]) -> None:
         """停机、删除、不再期望在线的号没有心跳是正常的。告警不跟着消掉，抽屉会一直挂着。"""
@@ -173,37 +181,18 @@ class QQHealth:
     async def _reconnect_grace_exceeded(self, account_id: str, subject: str, st: H08State, *,
                                         disconnected_s: int, now: int) -> None:
         """WS 断连超 ``qq_reconnect_grace_s``:crit 告警 + 转 ``login_required``(**不自动重登**,D-2)。"""
-        self._alerts.firing(H08_NAPCAT_HEARTBEAT_LOST, subject=subject, severity="crit", account_id=account_id,
-                            evidence={"connected": False, "disconnected_s": disconnected_s,
-                                      "qq_reconnect_grace_s": self.cfg.accounts.qq_reconnect_grace_s},
-                            hint_actions=["open_acct_detail"])
+        self._fire(account_id, subject, "crit", {"connected": False, "disconnected_s": disconnected_s,
+                                                "qq_reconnect_grace_s": self.cfg.accounts.qq_reconnect_grace_s})
+        await self._require_login_once(account_id, st, disconnected_s,
+            "H08:账号 %s 的 OneBot WS 断连已 %d s(> qq_reconnect_grace_s),置 login_required(%s);**不自动重登**(D-2)")
+
+    async def _require_login_once(self, account_id: str, st: H08State, seconds: int, message: str) -> None:
         if st.login_required_sent:
             return
         st.login_required_sent = True
-        log.warning("H08:账号 %s 的 OneBot WS 断连已 %d s(> qq_reconnect_grace_s),置 login_required(%s);**不自动重登**(D-2)",
-                    account_id, disconnected_s, H08_LOGIN_REQUIRED_STATE_CODE)
+        log.warning(message, account_id, seconds, H08_LOGIN_REQUIRED_STATE_CODE)
         if self._on_login_required is not None:
             await self._on_login_required(account_id, H08_LOGIN_REQUIRED_STATE_CODE)
-
-    async def _probe_status(self, acct: Account, sess) -> Optional[bool]:
-        """先走 WS ``get_status``(重连成功时它是通的);不通再走 04 指定的备用 HTTP 探针(未注入 ⇒ 判不出、回 None)。"""
-        if sess.client.connected:
-            try:
-                data = await sess.client.call_action("get_status")
-                if isinstance(data, dict) and "online" in data:
-                    return data["online"] if type(data["online"]) is bool else None
-            except (OneBotClosed, OneBotError) as e:
-                log.info("H08 WS get_status 未取到 account=%s: %s", acct.id, e)
-        if self._status_probe is None:
-            return None
-        try:
-            data = await self._status_probe(acct)
-        except Exception as e:                                   # 备用探针异常不杀本轮
-            log.info("H08 备用 get_status 探测失败 account=%s: %s", acct.id, e)
-            return None
-        if isinstance(data, dict) and "online" in data:
-            return data["online"] if type(data["online"]) is bool else None
-        return None
 
     async def _judge(self, account_id: str, subject: str, st: H08State, *, lost: bool, online: Optional[bool],
                      silence: Optional[int], now: int) -> None:
@@ -214,23 +203,15 @@ class QQHealth:
                 st.offline_since_ms = now
             offline_s = (now - st.offline_since_ms) // 1000
             evidence["offline_s"] = offline_s
-            if offline_s >= H08_OFFLINE_TO_LOGIN_REQUIRED_S:
-                self._alerts.firing(H08_NAPCAT_HEARTBEAT_LOST, subject=subject, severity="crit", account_id=account_id,
-                                    evidence=evidence, hint_actions=["open_acct_detail"])
-                if not st.login_required_sent:
-                    st.login_required_sent = True
-                    log.warning("H08:账号 %s 的 napcat 报离线已 %d s,置 login_required(%s);**不自动重登**(D-2)",
-                                account_id, offline_s, H08_LOGIN_REQUIRED_STATE_CODE)
-                    if self._on_login_required is not None:
-                        await self._on_login_required(account_id, H08_LOGIN_REQUIRED_STATE_CODE)
-            else:
-                self._alerts.firing(H08_NAPCAT_HEARTBEAT_LOST, subject=subject, severity="warn", account_id=account_id,
-                                    evidence=evidence, hint_actions=["open_acct_detail"])
+            critical = offline_s >= H08_OFFLINE_TO_LOGIN_REQUIRED_S
+            self._fire(account_id, subject, "crit" if critical else "warn", evidence)
+            if critical:
+                await self._require_login_once(account_id, st, offline_s,
+                    "H08:账号 %s 的 napcat 报离线已 %d s,置 login_required(%s);**不自动重登**(D-2)")
             return
         st.offline_since_ms = None
         if lost:
-            self._alerts.firing(H08_NAPCAT_HEARTBEAT_LOST, subject=subject, severity="warn", account_id=account_id,
-                                evidence=evidence, hint_actions=["open_acct_detail"])
+            self._fire(account_id, subject, "warn", evidence)
             return
         self._alerts.resolve(H08_NAPCAT_HEARTBEAT_LOST, subject=subject, account_id=account_id)
         # R6-111:H08 恢复后自动回 running(连接恢复≠自动重登,不触发扫码/重建登录会话,不违反 D-2)
@@ -243,6 +224,5 @@ class QQHealth:
                 and self._on_recovery is not None):
             await self._on_recovery(account_id, "RECOVERED")
             st.login_required_sent = False
-
 
 __all__ = ["H08_INTERVAL_S", "H08_LOGIN_REQUIRED_STATE_CODE", "H08_NAPCAT_HEARTBEAT_LOST", "H08State", "QQHealth", "status_url"]

@@ -8,40 +8,22 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.error import HTTPError
-from urllib.request import ProxyHandler, Request, build_opener
-from common import manifest, verify, save, fingerprint
+from common import fingerprint, manifest, save
 from launcher_lock import LauncherLock
 from prepare import prepare
 from context import LocalContext, ContextError, load_context
-from runtime_guard import user_config, health_ready
-from diagnostics import StartupFailure, exception_reason, health_reason, http_reason
+from diagnostics import StartupFailure, exception_reason, health_reason, http_reason, request_json
+from runtime_guard import user_config
 
 REPO = Path(__file__).resolve().parents[2]
+
+# Native desktop process ownership, startup and foreground handling.
 NO_WINDOW = 0x08000000
 
 
 def message(text: str, flags: int = 0x10) -> int:
     return ctypes.windll.user32.MessageBoxW(None, text, "QTrade latest local E2E", flags)
 
-def run(command, log: Path, timeout: int = 600) -> None:
-    with log.open("wb") as output:
-        result = subprocess.run([str(arg) for arg in command], stdout=output, stderr=subprocess.STDOUT,
-                                timeout=timeout, creationflags=NO_WINDOW)
-    if result.returncode:
-        raise RuntimeError("Step failed; see " + str(log))
-
-def request(url: str, token: str | None = None):
-    headers = {"Authorization": "Bearer " + token} if token else {}
-    try:
-        with build_opener(ProxyHandler({})).open(Request(url, headers=headers), timeout=15) as response:
-            payload = response.read(1048577)
-            if len(payload) > 1048576: raise RuntimeError("Oversized readiness response")
-            return response.status, json.loads(payload)
-    except HTTPError as error:
-        status = error.code
-        error.close()
-        return status, {}
 
 def stop_owned_desktop(context: LocalContext) -> None:
     DEV = Path(context.dev_root)
@@ -68,15 +50,14 @@ def stop_owned_desktop(context: LocalContext) -> None:
             process.wait(timeout=15)
         except psutil.NoSuchProcess: pass
 
+
 def start_user(logs: Path, context: LocalContext) -> int:
     ROOT = Path(context.service_root)
     DEV = Path(context.dev_root)
     import psutil
     executable = ROOT / "app/qtrade-winagent-user.exe"
-    existing = []
-    for process in psutil.process_iter(["exe"]):
-        if process.info["exe"] and os.path.normcase(process.info["exe"]) == os.path.normcase(str(executable)):
-            existing.append(process.pid)
+    expected_exe = os.path.normcase(str(executable))
+    existing = [p.pid for p in psutil.process_iter(["exe"]) if p.info["exe"] and os.path.normcase(p.info["exe"]) == expected_exe]
     if existing: raise RuntimeError("User agent still running after controlled service restart")
     configured = user_config((ROOT / "winagent.toml").read_text(encoding="utf-8-sig"))
     target = DEV / "user-session/winagent-user.toml"
@@ -92,41 +73,6 @@ def start_user(logs: Path, context: LocalContext) -> int:
     save(logs / "user.json", {"pid": process.pid, "config": str(target), "autostart": False})
     return process.pid
 
-def wait_ready(plan: dict, logs: Path, context: LocalContext) -> dict:
-    DATA = context.guest_path(context.linux_data)
-    origin = context.agent_origin
-    api_token = (DATA / "api.token").read_text(encoding="utf-8-sig").strip()
-    deadline = time.monotonic() + 150
-    samples = []
-    while time.monotonic() < deadline:
-        sample = {"time": time.time()}
-        try:
-            status, version = request(origin + "/__local_e2e/version")
-            sample["version_matches"] = status == 200 and version.get("source_fingerprint") == plan["revision"]
-            status, health = request(origin + "/api/v1/system/health", api_token)
-            sample["authenticated_health"] = status
-            sample["winagent"] = health.get("winagent")
-            sample["dockerd"] = health.get("dockerd")
-            reason = health_reason(status, health, sample["version_matches"])
-            sample["reason"] = reason
-            ok = not reason
-            if ok:
-                status, settings = request(origin + "/api/v1/settings/ossbox", api_token)
-                sample["sts_settings_status"] = status
-                ok = status == 200 and "sts_url" in settings.get("data", {})
-                if not ok: sample["reason"] = http_reason(status, "SETTINGS") if status != 200 else "SETTINGS_RESPONSE_INVALID"
-            samples.append(sample)
-            save(logs / "readiness.json", samples)
-            if ok: return sample
-        except (OSError, ValueError, RuntimeError) as error:
-            sample["reason"] = exception_reason(error)
-            sample["native_code"] = getattr(error, "winerror", None) or getattr(error, "errno", 0)
-            samples.append(sample)
-            save(logs / "readiness.json", samples)
-        time.sleep(3)
-    last = samples[-1] if samples else {}
-    raise StartupFailure(last.get("reason", "READINESS_NOT_OBSERVED"), "authenticated_readiness",
-                         native_code=last.get("native_code", 0) or 0, http_status=last.get("authenticated_health", 0))
 
 def start_desktop(plan: dict, logs: Path, context: LocalContext) -> int:
     DEV = Path(context.dev_root)
@@ -147,10 +93,6 @@ def start_desktop(plan: dict, logs: Path, context: LocalContext) -> int:
     if process.poll() is not None: raise RuntimeError("Latest Electron process exited during startup")
     return process.pid
 
-def read_state(context: LocalContext):
-    BUILD = Path(context.build_root)
-    try: return json.loads((BUILD / "current-run.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError): return {}
 
 def activate_desktop(pid):
     import psutil
@@ -166,6 +108,64 @@ def activate_desktop(pid):
         return 1
     api.EnumWindows(callback_type(activate), 0)
     return True
+
+
+def wait_for_services(plan: dict, logs: Path, context: LocalContext, request) -> dict:
+    DATA = context.guest_path(context.linux_data)
+    origin = context.agent_origin
+    api_token = (DATA / "api.token").read_text(encoding="utf-8-sig").strip()
+    deadline = time.monotonic() + 150
+    samples = []
+    while time.monotonic() < deadline:
+        sample = {"time": time.time()}
+        try:
+            status, version = request(origin + "/__local_e2e/version")
+            sample["version_matches"] = status == 200 and version.get("source_fingerprint") == plan["revision"]
+            status, health = request(origin + "/api/v1/system/health", api_token)
+            sample["authenticated_health"] = status
+            sample["winagent"] = health.get("winagent")
+            sample["dockerd"] = health.get("dockerd")
+            sample["reason"] = health_reason(status, health, sample["version_matches"])
+            ok = not sample["reason"]
+            if ok:
+                status, settings = request(origin + "/api/v1/settings/ossbox", api_token)
+                sample["sts_settings_status"] = status
+                ok = status == 200 and "sts_url" in settings.get("data", {})
+                if not ok: sample["reason"] = http_reason(status, "SETTINGS") if status != 200 else "SETTINGS_RESPONSE_INVALID"
+            samples.append(sample)
+            save(logs / "readiness.json", samples)
+            if ok: return sample
+        except (OSError, ValueError, RuntimeError) as error:
+            sample["reason"] = exception_reason(error)
+            sample["native_code"] = getattr(error, "winerror", None) or getattr(error, "errno", 0)
+            samples.append(sample)
+            save(logs / "readiness.json", samples)
+        time.sleep(3)
+    last = samples[-1] if samples else {}
+    raise StartupFailure(last.get("reason", "READINESS_NOT_OBSERVED"), "authenticated_readiness",
+                         native_code=last.get("native_code", 0) or 0, http_status=last.get("authenticated_health", 0))
+
+
+def run(command, log: Path, timeout: int = 600) -> None:
+    with log.open("wb") as output:
+        result = subprocess.run([str(arg) for arg in command], stdout=output, stderr=subprocess.STDOUT,
+                                timeout=timeout, creationflags=NO_WINDOW)
+    if result.returncode:
+        raise RuntimeError("Step failed; see " + str(log))
+
+def request(url: str, token: str | None = None):
+    return request_json(url, token, "Oversized readiness response")
+
+
+def wait_ready(plan: dict, logs: Path, context: LocalContext) -> dict:
+    return wait_for_services(plan, logs, context, request)
+
+
+def read_state(context: LocalContext):
+    BUILD = Path(context.build_root)
+    try: return json.loads((BUILD / "current-run.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError): return {}
+
 
 def main() -> int:
     parser = argparse.ArgumentParser()
@@ -222,8 +222,7 @@ def main() -> int:
             plan = prepare(progress=checkpoint, context=context)
             result["revision"] = plan["revision"]
             if options.prepare_only:
-                result.update(success=True, deployed=False)
-                checkpoint("prepared")
+                checkpoint("prepared", success=True, deployed=False)
                 print(json.dumps(result), flush=True)
                 return 0
             checkpoint("awaiting_restart_confirmation")
@@ -244,8 +243,7 @@ def main() -> int:
             if deployment.get("success") is not True or deployment.get("credential_bound") is not True:
                 raise RuntimeError("Administrator deployment did not verify the Agent-role credential")
             checkpoint("start_user_session")
-            result["user_pid"] = start_user(logs, context)
-            checkpoint("restart_guest_processes")
+            checkpoint("restart_guest_processes", user_pid=start_user(logs, context))
             run(context.wsl_command(plan["linux_release"] + "/source/scripts/local_e2e/guest.py", "restart",
                                     "--release", plan["linux_release"], "--context",
                                     plan["linux_release"] + "/context.json"), logs / "guest-restart.log", timeout=130)
@@ -253,16 +251,14 @@ def main() -> int:
             result["readiness"] = wait_ready(plan, logs, context)
             if manifest(REPO) != expected: raise RuntimeError("Source changed while restarting; this run is not the latest saved version")
             checkpoint("start_latest_desktop")
-            result["electron_pid"] = start_desktop(plan, logs, context)
-            result.update(success=True, sts_live_test_run=False, real_im_test_run=False)
-            checkpoint("ready")
+            checkpoint("ready", electron_pid=start_desktop(plan, logs, context), success=True,
+                       sts_live_test_run=False, real_im_test_run=False)
             save(BUILD / "active.json", {**plan, "run": result})
             print(json.dumps(result), flush=True)
             return 0
         except Exception as error:
-            result.update(error=exception_reason(error), failed_phase=result["phase"],
-                          native_code=getattr(error, "native_code", 0), http_status=getattr(error, "http_status", 0))
-            checkpoint("failed")
+            checkpoint("failed", error=exception_reason(error), failed_phase=result["phase"],
+                       native_code=getattr(error, "native_code", 0), http_status=getattr(error, "http_status", 0))
             if not options.prepare_only: message(str(error) + "\nLog: " + str(logs))
             print(json.dumps(result), file=sys.stderr)
             return 1

@@ -4,7 +4,6 @@
 改某一份通讯录时，其它账号的对象正文保持不变。
 """
 from __future__ import annotations
-
 from typing import Any
 
 from .keys import book_object_name, index_object_name
@@ -39,11 +38,7 @@ def catalog_pieces(catalog: Any) -> list[tuple[str, dict[str, Any]]]:
         head["book"] = name[len(f"wb/{workbench_id}/"):]
         index_accounts.append(head)
         books.append((name, _book(account, str(channel), uid, workbench_id)))
-    index = {
-        "v": 1,
-        "workbench_id": workbench_id,
-        "accounts": index_accounts,
-    }
+    index = {"v": 1, "workbench_id": workbench_id, "accounts": index_accounts}
     if data.get("updated_at") not in (None, ""):
         index["updated_at"] = data["updated_at"]
     return [(index_object_name(workbench_id), index), *books]
@@ -51,20 +46,11 @@ def catalog_pieces(catalog: Any) -> list[tuple[str, dict[str, Any]]]:
 
 def _book(account: dict[str, Any], channel: str, uid: str, workbench_id: str) -> dict[str, Any]:
     if channel == "wechat":
-        return {
-            "v": 1,
-            "workbench_id": workbench_id,
-            "channel": "wechat",
-            "account_uid": uid,
-            "groups": account.get("groups") or [],
-        }
-    book: dict[str, Any] = {
-        "v": 1,
-        "workbench_id": workbench_id,
-        "channel": channel,
-        "account_uid": uid,
-        "contacts": account.get("contacts") or [],
-    }
-    if "org" in account and account["org"] is not None:
+        channel, field = "wechat", "groups"
+    else:
+        field = "contacts"
+    book = {"v": 1, "workbench_id": workbench_id, "channel": channel, "account_uid": uid,
+            field: account.get(field) or []}
+    if field == "contacts" and "org" in account and account["org"] is not None:
         book["org"] = account["org"]
     return book

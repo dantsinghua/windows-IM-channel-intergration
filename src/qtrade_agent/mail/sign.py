@@ -6,7 +6,6 @@
   🔴 **R6-7:v1 里这把钥只生成、只保管、无消费者**——``console`` 批准不用它签/验任何东西,本模块因此**不提供**任何用它签名的函数。
 """
 from __future__ import annotations
-
 import hashlib
 import hmac
 import json

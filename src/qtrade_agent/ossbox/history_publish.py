@@ -1,14 +1,13 @@
 """Durable native-history publication, separate from live negotiation watermarks."""
 from __future__ import annotations
-import base64
-from contextlib import contextmanager
-import hashlib
-import json
+from contextlib import closing, contextmanager
 from pathlib import Path
 import sqlite3
 import time
 from ..adapters.qidian.history_native import NativeHistoryReader
 from ..adapters.qidian.history_media import NativeMediaResolver, AdbMediaReader
+import base64
+import hashlib
 
 class NativeHistoryPublisher:
     def __init__(self, root, source, adapter, *, clock=time.time, media_reader=None):
@@ -27,57 +26,8 @@ class NativeHistoryPublisher:
     def db(self):
         db = sqlite3.connect(self.path, timeout=20); db.row_factory = sqlite3.Row
         db.execute('PRAGMA synchronous=FULL')
-        try:
-            with db: yield db
-        finally: db.close()
-
-    def _publish_media(self, items):
-        from relay.gateway_paths import CONTRACT, CHUNK_BYTES
-        for item in items:
-            if item.get('state') != 'ready': continue
-            h, size = item['sha256'], item['size']
-            with self.db() as db:
-                old = db.execute('SELECT size FROM history_media WHERE hash=?', (h,)).fetchone()
-            if old:
-                if old[0] != size: raise ValueError('HISTORY_MEDIA_SIZE_CONFLICT')
-                continue
-            p = self.media.blobs.get(h) or self.media.root / h
-            if not p.is_file() or p.stat().st_size != size: raise ValueError('HISTORY_MEDIA_SOURCE_LOST')
-            hashing = hashlib.sha256()
-            count = (size + CHUNK_BYTES - 1) // CHUNK_BYTES
-            with p.open('rb') as f:
-                for pos in range(count):
-                    raw = f.read(CHUNK_BYTES); hashing.update(raw)
-                    self.adapter.publish_manifest({'contract': CONTRACT, 'op': 'media_chunk', 'sha256': h,
-                        'size': size, 'position': pos, 'chunks': count, 'data': base64.b64encode(raw).decode('ascii')},
-                        message_id='media-' + h + '-' + str(pos))
-            if hashing.hexdigest() != h: raise ValueError('HISTORY_MEDIA_LOCAL_HASH_MISMATCH')
-            with self.db() as db: db.execute('INSERT OR IGNORE INTO history_media VALUES(?,?,?)', (h, size, self.clock()))
-            self.stats['media_bytes'] += size
-
-    def _publish_rows(self, rows):
-        from relay.gateway_paths import CONTRACT
-        from relay.protocol import canonical, digest
-        groups, batch, size = [], [], 0
-        for message in rows:
-            n = len(canonical(message))
-            if batch and (size + n > 512 * 1024 or len(batch) >= 100):
-                groups.append(batch); batch, size = [], 0
-            batch.append(message); size += n
-        if batch: groups.append(batch)
-        for items in groups:
-            for message in items: self._publish_media(message['media'])
-            body = {'contract': CONTRACT, 'op': 'history', 'items': items}
-            self.adapter.publish_manifest(body, message_id='history-' + digest(body))
-            with self.db() as db:
-                for message in items:
-                    db.execute('INSERT INTO history_sent VALUES(?,?,?,?) ON CONFLICT(native,direction) DO UPDATE SET fingerprint=excluded.fingerprint,stamp=excluded.stamp',
-                        (message['native_id'], message['direction'], digest(message), message['occurred_at']))
-                    db.execute('DELETE FROM history_media_ref WHERE native=? AND direction=?', (message['native_id'],message['direction']))
-                    for item in message['media']:
-                        if item.get('state') == 'ready':
-                            db.execute('INSERT INTO history_media_ref VALUES(?,?,?,?)', (message['native_id'],message['direction'],item['sha256'],message['occurred_at']))
-            self.stats['published'] += len(items); self.stats['last_publish_at'] = self.clock()
+        with closing(db), db:
+            yield db
 
     def tick(self, *, limit=50):
         from relay.protocol import digest
@@ -96,9 +46,8 @@ class NativeHistoryPublisher:
             if retry is None: retry = db.execute('SELECT position FROM history_retry WHERE name=? ORDER BY position LIMIT 1', (table.name,)).fetchone()
         after = cursor['position'] if cursor else 0
         reset = bool(cursor and self.reader.anchor(table, after) != cursor['anchor'])
-        if reset:
-            after = 0  # Only this backfill cursor; live capture cursors are untouched.
-        raw = self.reader.page(table, after=after, now=self.clock(), limit=limit)
+        # Only this backfill cursor; live capture cursors are untouched.
+        raw = self.reader.page(table, after=0 if reset else after, now=self.clock(), limit=limit)
         # New native rows always advance first. Failed old media is a bounded,
         # separate pass and cannot keep the first page at the head forever.
         if not raw and retry and self.clock() >= self._retry_due.get(table.name, 0):
@@ -168,3 +117,51 @@ class NativeHistoryPublisher:
         with self.db() as db:
             pending = db.execute('SELECT reason,count(*) n FROM history_retry GROUP BY reason').fetchall()
         return {**self.stats, 'retention_days': 7, 'source': 'qidian_main_database', 'unresolved_media': [dict(r) for r in pending]}
+
+    def _publish_media(self, items):
+        from relay.gateway_paths import CONTRACT, CHUNK_BYTES
+        for item in items:
+            if item.get('state') != 'ready': continue
+            h, size = item['sha256'], item['size']
+            with self.db() as db:
+                old = db.execute('SELECT size FROM history_media WHERE hash=?', (h,)).fetchone()
+            if old:
+                if old[0] != size: raise ValueError('HISTORY_MEDIA_SIZE_CONFLICT')
+                continue
+            p = self.media.blobs.get(h) or self.media.root / h
+            if not p.is_file() or p.stat().st_size != size: raise ValueError('HISTORY_MEDIA_SOURCE_LOST')
+            hashing = hashlib.sha256()
+            count = (size + CHUNK_BYTES - 1) // CHUNK_BYTES
+            with p.open('rb') as f:
+                for pos in range(count):
+                    raw = f.read(CHUNK_BYTES); hashing.update(raw)
+                    self.adapter.publish_manifest({'contract': CONTRACT, 'op': 'media_chunk', 'sha256': h,
+                        'size': size, 'position': pos, 'chunks': count, 'data': base64.b64encode(raw).decode('ascii')},
+                        message_id='media-' + h + '-' + str(pos))
+            if hashing.hexdigest() != h: raise ValueError('HISTORY_MEDIA_LOCAL_HASH_MISMATCH')
+            with self.db() as db: db.execute('INSERT OR IGNORE INTO history_media VALUES(?,?,?)', (h, size, self.clock()))
+            self.stats['media_bytes'] += size
+
+    def _publish_rows(self, rows):
+        from relay.gateway_paths import CONTRACT
+        from relay.protocol import canonical, digest
+        groups, batch, size = [], [], 0
+        for message in rows:
+            n = len(canonical(message))
+            if batch and (size + n > 512 * 1024 or len(batch) >= 100):
+                groups.append(batch); batch, size = [], 0
+            batch.append(message); size += n
+        if batch: groups.append(batch)
+        for items in groups:
+            for message in items: self._publish_media(message['media'])
+            body = {'contract': CONTRACT, 'op': 'history', 'items': items}
+            self.adapter.publish_manifest(body, message_id='history-' + digest(body))
+            with self.db() as db:
+                for message in items:
+                    db.execute('INSERT INTO history_sent VALUES(?,?,?,?) ON CONFLICT(native,direction) DO UPDATE SET fingerprint=excluded.fingerprint,stamp=excluded.stamp',
+                        (message['native_id'], message['direction'], digest(message), message['occurred_at']))
+                    db.execute('DELETE FROM history_media_ref WHERE native=? AND direction=?', (message['native_id'],message['direction']))
+                    for item in message['media']:
+                        if item.get('state') == 'ready':
+                            db.execute('INSERT INTO history_media_ref VALUES(?,?,?,?)', (message['native_id'],message['direction'],item['sha256'],message['occurred_at']))
+            self.stats['published'] += len(items); self.stats['last_publish_at'] = self.clock()

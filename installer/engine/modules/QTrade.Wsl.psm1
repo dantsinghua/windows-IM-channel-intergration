@@ -5,10 +5,7 @@
 #requires -Version 5.1
 Set-StrictMode -Version Latest
 
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Native.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Exit.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.State.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Log.psm1') -DisableNameChecking
+. (Join-Path $PSScriptRoot 'QtPart-ModuleImports.ps1') 'Native' 'Exit' 'State' 'Log'
 
 # ── 常量:docs/04 §2.7.1 的 `.wslconfig` **受管键表(10 键)**(归属 03 写的那些)与「不写、不动」集合 ──
 # 🔴 裁决(总控 2026-09-20 初裁 ②):docs/04 §2.7.1 与 docs/03 §2.6.2 行文里的「十一键」
@@ -52,10 +49,7 @@ function Get-QtMemoryByPhysical {
         微信模块开时走 `memory_by_physical_wechat_on` 列(16G 档 11→10)。
     #>
     [CmdletBinding()][OutputType([string])]
-    param(
-        [Parameter(Mandatory)][int] $PhysicalMB,
-        [switch] $WeChatOn
-    )
+    param([Parameter(Mandatory)][int] $PhysicalMB, [switch] $WeChatOn)
     $physGB = [math]::Round($PhysicalMB / 1024.0, 0)
     foreach ($row in $script:QtMemoryByPhysical) {
         if ($physGB -le $row.MaxPhysGB) {
@@ -322,12 +316,15 @@ function Merge-QtWslConfig {
         $want = $null
         if ($Desired.ContainsKey($key)) { $want = [string]$Desired[$key] }
         elseif ($spec.ContainsKey('Default')) { $want = [string]$spec.Default }
-        if ($null -eq $want -or $want -eq '') {
-            if ($rule -eq 'R7') { continue }           # crashDumpFolder 取不到数据盘 → 留系统盘默认、不写(§2.6.2 R7 ①)
-            if ($rule -eq 'R5') { continue }
+        if ($null -eq $want -or $want -eq '') { continue } # crashDumpFolder 取不到数据盘 → 留系统盘默认、不写(§2.6.2 R7 ①)
+
+        if ($idx -lt 0 -and $rule -ne 'R5') {
+            $null = Add-QtSectionIfMissing -LineList $lines -Section $section
+            $range = Get-QtSectionRange -LineList $lines -Section $section
+            $lines.Insert($range.End, ('{0}={1}' -f $key, $want))
+            $keysAdded += $key
             continue
         }
-
         switch ($rule) {
             'R5' {
                 # kernel:唯一允许改已有值的键
@@ -353,49 +350,28 @@ function Merge-QtWslConfig {
             }
             'R3prime' {
                 # memory:安装器可直接改(B-5),但只在「已有值低于查表值」时
-                if ($idx -lt 0) {
-                    $secStart = Add-QtSectionIfMissing -LineList $lines -Section $section
-                    $r = Get-QtSectionRange -LineList $lines -Section $section
-                    $lines.Insert($r.End, ('{0}={1}' -f $key, $want))
-                    $keysAdded += $key
+                $curMB = ConvertFrom-QtMemorySize -Value $existing
+                $wantMB = ConvertFrom-QtMemorySize -Value $want
+                if ($MemoryAdjust -eq 'never' -or $null -eq $curMB -or $null -eq $wantMB -or $curMB -ge $wantMB) {
+                    $kept += [pscustomobject]@{ key = $key; value = $existing; suggested = $want }
                 } else {
-                    $curMB = ConvertFrom-QtMemorySize -Value $existing
-                    $wantMB = ConvertFrom-QtMemorySize -Value $want
-                    if ($MemoryAdjust -eq 'never' -or $null -eq $curMB -or $null -eq $wantMB -or $curMB -ge $wantMB) {
-                        $kept += [pscustomobject]@{ key = $key; value = $existing; suggested = $want }
-                    } else {
-                        $changed += [pscustomobject]@{ key = $key; from = $existing; to = $want }
-                        $lines[$idx] = ('{0}={1}' -f $key, $want)
-                    }
+                    $changed += [pscustomobject]@{ key = $key; from = $existing; to = $want }
+                    $lines[$idx] = ('{0}={1}' -f $key, $want)
                 }
             }
             'R7' {
                 # crash dump 两键:①键缺失 → 必写我方值;②已有用户值 → 保留不改(>2 告警)
-                if ($idx -lt 0) {
-                    $secStart = Add-QtSectionIfMissing -LineList $lines -Section $section
-                    $r = Get-QtSectionRange -LineList $lines -Section $section
-                    $lines.Insert($r.End, ('{0}={1}' -f $key, $want))
-                    $keysAdded += $key
-                } else {
-                    $kept += [pscustomobject]@{ key = $key; value = $existing; suggested = $want }
-                    if ($key -eq 'maxCrashDumpCount') {
-                        $cur = 0
-                        if ([int]::TryParse($existing, [ref]$cur) -and $cur -gt 2) {
-                            $warnings += ('maxCrashDumpCount={0} 高于建议值 2(每个转储实测 16 GB/个,docs/03 §2.6.2 R7)' -f $cur)
-                        }
+                $kept += [pscustomobject]@{ key = $key; value = $existing; suggested = $want }
+                if ($key -eq 'maxCrashDumpCount') {
+                    $cur = 0
+                    if ([int]::TryParse($existing, [ref]$cur) -and $cur -gt 2) {
+                        $warnings += ('maxCrashDumpCount={0} 高于建议值 2(每个转储实测 16 GB/个,docs/03 §2.6.2 R7)' -f $cur)
                     }
                 }
             }
             default {
                 # R3/R4:已有值一律不动只记 kept;无值才按 04 表默认写入
-                if ($idx -lt 0) {
-                    $secStart = Add-QtSectionIfMissing -LineList $lines -Section $section
-                    $r = Get-QtSectionRange -LineList $lines -Section $section
-                    $lines.Insert($r.End, ('{0}={1}' -f $key, $want))
-                    $keysAdded += $key
-                } else {
-                    $kept += [pscustomobject]@{ key = $key; value = $existing; suggested = $want }
-                }
+                $kept += [pscustomobject]@{ key = $key; value = $existing; suggested = $want }
             }
         }
     }

@@ -1,0 +1,48 @@
+{
+  "build": [
+    "QTrade.BuildSpace.psm1", "build.ps1", "collect-payload.ps1", "portable-payload.ps1"
+  ],
+  "engine": [
+    "launch-installed.ps1", "run-step.ps1"
+  ],
+  "engine/modules": [
+    "QTrade.Acl.psm1", "QTrade.Console.psm1", "QTrade.Diag.psm1", "QTrade.Directory.psm1",
+    "QTrade.Distro.psm1", "QTrade.Exit.psm1", "QTrade.Firewall.psm1", "QTrade.Kernel.psm1",
+    "QTrade.Launch.psm1", "QTrade.Log.psm1", "QTrade.Native.psm1", "QTrade.Payload.psm1",
+    "QTrade.Preflight.psm1", "QTrade.Selftest.psm1", "QTrade.Stage.psm1", "QTrade.State.psm1",
+    "QTrade.Uninstall.psm1", "QTrade.Upgrade.psm1", "QTrade.WeChat.psm1", "QTrade.WinAgent.psm1",
+    "QTrade.Wsl.psm1"
+  ],
+  "signing": [
+    "Import-QtCodeSigningCert.ps1", "Invoke-QtSign.ps1", "New-QtSelfSignedCert.ps1",
+    "QTrade.Signing.psm1", "Remove-QtCodeSigningCert.ps1"
+  ],
+  "tests": [
+    "QTrade.Acl.Tests.ps1", "QTrade.Audit.NativeEncoding.Tests.ps1",
+    "QTrade.Build.Encoding.Tests.ps1", "QTrade.CollectPayload.Integrity.Tests.ps1",
+    "QTrade.CollectPayload.Tests.ps1", "QTrade.Compatibility20261030.BuildSpace.Tests.ps1",
+    "QTrade.Compatibility20261030.Tests.ps1", "QTrade.Diag.Tests.ps1", "QTrade.Distro.Tests.ps1",
+    "QTrade.Exit.Tests.ps1", "QTrade.Kernel.Boundary.Tests.ps1", "QTrade.Kernel.Resume.Tests.ps1",
+    "QTrade.Kernel.Tests.ps1", "QTrade.KernelFailure.Tests.ps1", "QTrade.Native.Process.Tests.ps1",
+    "QTrade.Payload.Integrity.Tests.ps1", "QTrade.Payload.Tests.ps1",
+    "QTrade.Portability.Bootstrap.Tests.ps1", "QTrade.Portability.BootstrapOrder.Tests.ps1",
+    "QTrade.Portability.CidrExit.Tests.ps1", "QTrade.Portability.CleanReinstall.Tests.ps1",
+    "QTrade.Portability.HealthContract.Tests.ps1", "QTrade.Portability.Options.Tests.ps1",
+    "QTrade.Portability.PayloadRoots.Tests.ps1", "QTrade.Portability.Remaining.Tests.ps1",
+    "QTrade.Portability.Service.Tests.ps1", "QTrade.Portability.SfxGate.Tests.ps1",
+    "QTrade.Portability.SigningDefault.Tests.ps1", "QTrade.Portability.Upgrade.Tests.ps1",
+    "QTrade.Portable.Diagnostics.Tests.ps1", "QTrade.Portable.Launch.Tests.ps1",
+    "QTrade.Portable.Payload.Tests.ps1", "QTrade.Preflight.Tests.ps1",
+    "QTrade.RehearsalDiag.Tests.ps1", "QTrade.RehearsalKernel.Tests.ps1",
+    "QTrade.Remediation20261102.DirectoryFakes.ps1", "QTrade.Remediation20261102.Facts.Tests.ps1",
+    "QTrade.Remediation20261102.InitialRoot.Tests.ps1",
+    "QTrade.Remediation20261102.Kernel.Tests.ps1",
+    "QTrade.Remediation20261102.NativePublish.Tests.ps1",
+    "QTrade.Remediation20261102.ParentAcl.Tests.ps1", "QTrade.Remediation20261102.Resume.Tests.ps1",
+    "QTrade.Remediation20261102.RollbackPersistence.Tests.ps1",
+    "QTrade.Remediation20261102.Stage.Tests.ps1", "QTrade.RunningDistros.Tests.ps1",
+    "QTrade.Selftest.Tests.ps1", "QTrade.SfxStub.Tests.ps1", "QTrade.Signing.Tests.ps1",
+    "QTrade.State.Tests.ps1", "QTrade.Upgrade.Tests.ps1", "QTrade.WeChat.Tests.ps1",
+    "QTrade.WinAgent.Tests.ps1", "QTrade.Wsl.Tests.ps1", "run-pester.ps1"
+  ]
+}

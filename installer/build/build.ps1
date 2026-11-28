@@ -69,6 +69,43 @@ $QtSignSpec = @(
     @{ Key = 'ps1_all'; Spec = 'ps1'; Step = '步 1a:引擎副本内全部 .ps1/.psm1(§2.2.3 第 3 条)' }
 )
 
+function Read-QtSfxOptions {
+    param($sfxCfg, $SfxAllowedKeys)
+    $badKeys = @()
+    $values = [ordered]@{}
+    foreach ($line in [IO.File]::ReadAllLines($sfxCfg)) {
+        $s = $line.Trim()
+        if ($s -eq '' -or $s.StartsWith(';')) { continue }
+        $m = [regex]::Match($s, '^([A-Za-z_]+)\s*=\s*"?([^"]*)"?')
+        if (-not $m.Success) { continue }
+        $k = $m.Groups[1].Value
+        if ($values.Contains($k)) { throw ('Duplicate SFX configuration key: ' + $k) }
+        $values[$k] = $m.Groups[2].Value
+        if ($SfxAllowedKeys -notcontains $k) { $badKeys += $k }
+    }
+    return [pscustomobject]@{ Seen = @($values.Keys); Unknown = $badKeys; RunProgram = [string]$values['RunProgram']; InstallPath = [string]$values['InstallPath'] }
+}
+
+function Get-QtScriptFile {
+    param([string] $Root)
+    if (-not (Test-Path -LiteralPath $Root)) { return @() }
+    return @(Get-ChildItem -Path $Root -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.Extension -in '.ps1', '.psm1' -and
+            $_.FullName -notmatch '\\(\.omc|__pycache__|out|node_modules)\\'
+        })
+}
+
+function Remove-QtScriptComments {
+    param([string] $Text)
+    $t = [regex]::Replace($Text, '<#.*?#>', '', 'Singleline')
+    $kept = ($t -split "`r?`n").Where({
+        $s = $_.TrimStart()
+        -not ($s.StartsWith('#') -or $s.StartsWith(';') -or $s.StartsWith('//'))
+    })
+    return ($kept -join "`n")
+}
+
 function Write-Section { param([string] $T) Write-Host ''; Write-Host ('== ' + $T + ' ' + ('=' * [math]::Max(0, 60 - $T.Length))) -ForegroundColor Cyan }
 function Write-Ok { param([string] $T) Write-Host ('  [OK]   ' + $T) -ForegroundColor Green }
 function Write-Bad { param([string] $T) Write-Host ('  [FAIL] ' + $T) -ForegroundColor Red }
@@ -193,33 +230,36 @@ if ($StubKind -eq 'qtrade') {
 }
 
 # ── 门 1:ps1/psm1 必须 UTF-8 with BOM(W1;验收 M0-10)──────────────────────
-Write-Section 'G1 脚本编码(W1:UTF-8 with BOM)'
+Write-Section 'G1 script encoding (W1: legacy BOM, new ASCII)'
 # ⚠️ 不用 `-LiteralPath -Recurse -Include`:PowerShell 5.1 下 -Include 会被 -LiteralPath 吃掉,
 #    结果把目录里**所有**文件都列出来(.json/.pyc 都进来)。按扩展名显式过滤。
-function Get-QtScriptFile {
-    param([string] $Root)
-    if (-not (Test-Path -LiteralPath $Root)) { return @() }
-    return @(Get-ChildItem -Path $Root -Recurse -File -ErrorAction SilentlyContinue |
-        Where-Object {
-            $_.Extension -in '.ps1', '.psm1' -and
-            $_.FullName -notmatch '\\(\.omc|__pycache__|out|node_modules)\\'
-        })
-}
 # signing\ 下的脚本**要随包发给目标机同事**(双击导入证书那一套),同样受 W1 约束
-$scriptFiles = @(Get-QtScriptFile -Root $EngineDir) +
-@(Get-QtScriptFile -Root $BuildDir) +
-@(Get-QtScriptFile -Root $SigningDir) +
-@(Get-QtScriptFile -Root (Join-Path $InstallerRoot 'tests'))
+$scriptFiles = @($EngineDir, $BuildDir, $SigningDir, (Join-Path $InstallerRoot 'tests') |
+    ForEach-Object { Get-QtScriptFile -Root $_ })
+# The fixed path list is shipped with the source so offline builds use the same baseline.
+$legacyScripts = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+$inventory = [IO.File]::ReadAllText((Join-Path $BuildDir 'w1-legacy-scripts.json')) | ConvertFrom-Json -ErrorAction Stop
+foreach ($directory in $inventory.PSObject.Properties) {
+    foreach ($name in $directory.Value) { [void]$legacyScripts.Add(($directory.Name + '/' + $name)) }
+}
 $bomBad = @()
+$asciiBad = @()
 foreach ($f in $scriptFiles) {
     $b = [IO.File]::ReadAllBytes($f.FullName)
-    if ($b.Length -lt 3 -or $b[0] -ne 0xEF -or $b[1] -ne 0xBB -or $b[2] -ne 0xBF) { $bomBad += $f.FullName }
+    $relative = $f.FullName.Substring($InstallerRoot.Length + 1).Replace('\', '/')
+    if ($legacyScripts.Contains($relative)) {
+        if ($b.Length -lt 3 -or $b[0] -ne 0xEF -or $b[1] -ne 0xBB -or $b[2] -ne 0xBF) { $bomBad += $f.FullName }
+    } elseif ($b.Where({ $_ -gt 127 }, 'First').Count) { $asciiBad += $f.FullName }
 }
 if ($bomBad.Count -gt 0) {
     foreach ($f in $bomBad) { Write-Bad ('缺 BOM:' + $f) }
     throw ('有 {0} 个脚本不是 UTF-8 with BOM —— Windows PowerShell 5.1 会按系统 ANSI(中文机=GBK)解析,中文注释会引发 ParserError(docs/03 §2.6.7 W1)' -f $bomBad.Count)
 }
-Write-Ok ('{0} 个脚本全部 UTF-8 with BOM' -f $scriptFiles.Count)
+if ($asciiBad.Count -gt 0) {
+    foreach ($f in $asciiBad) { Write-Bad ('New script contains non-ASCII bytes: ' + $f) }
+    throw ('W1_NEW_SCRIPT_NOT_ASCII: ' + $asciiBad.Count)
+}
+Write-Ok ('W1 encoding verified for {0} scripts' -f $scriptFiles.Count)
 
 # ── 门 1b:.cmd 必须 **CRLF** 且**不带 BOM** ─────────────────────────────────
 # 🔴 LF-only 的 .cmd 会让 cmd.exe 的多行结构(for/if/call/标签)解析错乱,
@@ -243,9 +283,7 @@ foreach ($f in $cmdFiles) {
     foreach ($line in ($text -split "`r?`n")) {
         $s = $line.TrimStart()
         if ($s -eq '' -or $s.ToLowerInvariant().StartsWith('rem')) { continue }
-        foreach ($ch in $line.ToCharArray()) {
-            if ([int]$ch -gt 127) { $cmdBad += ('{0}:可执行行含非 ASCII -> {1}' -f $f.Name, $line.Trim()); break }
-        }
+        if ([regex]::IsMatch($line, '[^\x00-\x7f]')) { $cmdBad += ('{0}:可执行行含非 ASCII -> {1}' -f $f.Name, $line.Trim()) }
     }
 }
 if ($cmdBad.Count -gt 0) {
@@ -277,18 +315,7 @@ Write-Ok ('{0} 个脚本语法全绿' -f $scriptFiles.Count)
 # ── 门 3/4 的公共前提:红线类检查只看**随包发行的代码**,且只看代码不看注释 ───────
 #    build/ 与 tests/ 里故意写着被禁模式的字样——它们是守门人与用例,不是违规。
 $runtimeFiles = @(Get-ChildItem -Path $EngineDir -Recurse -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.Extension -in '.ps1', '.psm1', '.iss' -and $_.FullName -notmatch '\\(\.omc|__pycache__)\\' })
-function Remove-QtScriptComments {
-    param([string] $Text)
-    $t = [regex]::Replace($Text, '<#.*?#>', '', 'Singleline')
-    $kept = @()
-    foreach ($line in ($t -split "`r?`n")) {
-        $s = $line.TrimStart()
-        if ($s.StartsWith('#') -or $s.StartsWith(';') -or $s.StartsWith('//')) { continue }
-        $kept += $line
-    }
-    return ($kept -join "`n")
-}
+    Where-Object { $_.Extension -in '.ps1', '.psm1', '.iss', '.inc', '.cs' -and $_.FullName -notmatch '\\(\.omc|__pycache__)\\' })
 
 # ── 门 3:禁止自建防火墙规则(验收 M1-14)──────────────────────────────────
 Write-Section 'G3 防火墙红线(M1-14:零处 netsh advfirewall / New-NetFirewallRule)'
@@ -329,22 +356,9 @@ Write-Ok '零处 /S 卸载调用'
 Write-Section ('G5 SFX 配置键(存根 = {0},认 {1} 个键)' -f $StubKind, $SfxAllowedKeys.Count)
 $sfxCfg = Join-Path $BuildDir $SfxConfigName
 if (-not (Test-Path -LiteralPath $sfxCfg)) { throw ('缺配置文件:{0}' -f $sfxCfg) }
-$badKeys = @()
-$seenKeys = @()
-$runProgram = ''
-$installPath = ''
-foreach ($line in [IO.File]::ReadAllLines($sfxCfg)) {
-    $s = $line.Trim()
-    if ($s -eq '' -or $s.StartsWith(';')) { continue }
-    $m = [regex]::Match($s, '^([A-Za-z_]+)\s*=\s*"?([^"]*)"?')
-    if (-not $m.Success) { continue }
-    $k = $m.Groups[1].Value
-    if ($seenKeys -contains $k) { throw ('Duplicate SFX configuration key: ' + $k) }
-    $seenKeys += $k
-    if ($k -eq 'InstallPath') { $installPath = $m.Groups[2].Value }
-    if ($k -eq 'RunProgram') { $runProgram = $m.Groups[2].Value }
-    if ($SfxAllowedKeys -notcontains $k) { $badKeys += $k }
-}
+$options = Read-QtSfxOptions $sfxCfg $SfxAllowedKeys
+$seenKeys, $badKeys = $options.Seen, $options.Unknown
+$runProgram, $installPath = $options.RunProgram, $options.InstallPath
 if ($badKeys.Count -gt 0) {
     foreach ($k in $badKeys) {
         Write-Bad ('{0} 里的 "{1}" 不是当前存根({2})认识的键,存根会**静默忽略**它' -f $SfxConfigName, $k, $StubKind)
@@ -354,15 +368,12 @@ if ($badKeys.Count -gt 0) {
 }
 if ($seenKeys -notcontains 'RunProgram') { throw ('{0} 缺 RunProgram —— 外壳不知道该拉起谁' -f $SfxConfigName) }
 # 自编存根的价值全在 InstallPath 上,缺了它就退化成官方行为、而链首脚本又不搬运 -> 装不成
-if ($StubKind -eq 'qtrade' -and $seenKeys -notcontains 'InstallPath') {
+if ($seenKeys -notcontains 'InstallPath') {
     throw ('{0} 缺 InstallPath —— 自编存根会退化成「解到 %TEMP% 跑完即删」,而 run-engine.cmd 不做搬运' -f $SfxConfigName)
 }
 # This fixed token selects the known-folder base, never a live destination.
-if ($StubKind -eq 'qtrade' -and $installPath.Replace('\\', '\') -cne '%ProgramData%\QTrade-Staging') {
+if ($installPath.Replace('\\', '\') -cne '%ProgramData%\QTrade-Staging') {
     throw 'QTrade SFX must use the exact %ProgramData%\QTrade-Staging token.'
-}
-if ($StubKind -eq 'official' -and $seenKeys -contains 'InstallPath') {
-    throw 'sfx-config.txt 里出现了 InstallPath —— 官方存根不认它,会静默忽略'
 }
 # 🔴 裁决 12:RunProgram 必须是**相对路径**。
 #    存根启动子进程时拼的是 `dirPrefix + appLaunched`(dirPrefix 缺省 ".\"),
@@ -385,11 +396,9 @@ if ($runNorm -ne $expectedRun) {
 Write-Ok ('配置键全部合法({0});链首 = {1}' -f ($seenKeys -join ', '), $ChainHeadName)
 
 # CheckOnly must prove the same native staging behavior as final assembly.
-if ($StubKind -eq 'qtrade') {
-    Import-Module (Join-Path $InstallerRoot 'sfx-stub\QTrade.SfxStub.psm1') -DisableNameChecking
-    $stageStubProof = Test-QtSfxStubBinary -Path $SfxStub
-    if (-not $stageStubProof.Ok) { throw ('Unsafe QTrade SFX stub: ' + ($stageStubProof.Problems -join '; ')) }
-}
+Import-Module (Join-Path $InstallerRoot 'sfx-stub\QTrade.SfxStub.psm1') -DisableNameChecking
+$stageStubProof = Test-QtSfxStubBinary -Path $SfxStub
+if (-not $stageStubProof.Ok) { throw ('Unsafe QTrade SFX stub: ' + ($stageStubProof.Problems -join '; ')) }
 
 if ($CheckOnly) {
     Write-Section '仅检查模式(-CheckOnly):五道门已跑完,不出包'
@@ -617,15 +626,13 @@ Write-Section '步 4 拼接自解压 EXE'
 if (-not $SfxStub) { throw "BUILD_TOOL_MISSING: SFX stub" }
 # 🔴 自编存根的二进制自证:防的是「把官方存根改名成 QTradeSD.sfx」这种最容易犯的错 ——
 #    那样 G5 会按 8 键白名单放行 InstallPath,而存根其实不认,载荷照样解到 %TEMP% 跑完即删。
-if ($StubKind -eq 'qtrade') {
-    Import-Module (Join-Path $InstallerRoot 'sfx-stub\QTrade.SfxStub.psm1')
-    $stubCheck = Test-QtSfxStubBinary -Path $SfxStub
-    if (-not $stubCheck.Ok) {
-        foreach ($pb in $stubCheck.Problems) { Write-Bad $pb }
-        throw '自编存根自检不通过 —— 它不是一个打过 QTrade 补丁的 x86 静态 CRT 存根'
-    }
-    Write-Ok ('自编存根自检通过(x86 / 静态 CRT / 含 InstallPath,sha256 {0})' -f $stubCheck.Sha256.Substring(0, 16))
+Import-Module (Join-Path $InstallerRoot 'sfx-stub\QTrade.SfxStub.psm1')
+$stubCheck = Test-QtSfxStubBinary -Path $SfxStub
+if (-not $stubCheck.Ok) {
+    foreach ($pb in $stubCheck.Problems) { Write-Bad $pb }
+    throw '自编存根自检不通过 —— 它不是一个打过 QTrade 补丁的 x86 静态 CRT 存根'
 }
+Write-Ok ('自编存根自检通过(x86 / 静态 CRT / 含 InstallPath,sha256 {0})' -f $stubCheck.Sha256.Substring(0, 16))
 $cfg = Join-Path $BuildDir $SfxConfigName
 # 🔴 **必须流式拼接,不能 `[IO.File]::ReadAllBytes($part)`** ——
 #    PowerShell 5.1 跑在 .NET Framework 上,`ReadAllBytes` 要把整个文件塞进一个
@@ -742,11 +749,7 @@ if ($Sign) {
 Write-Section '完成'
 Write-Host ('  版本      : {0}' -f $Version)
 Write-Host ('  存根      : {0}({1})' -f $StubKind, (Split-Path -Leaf $SfxStub))
-if ($StubKind -eq 'official') {
-    Write-Host '              ⚠️ 官方存根**不透传退出码**(恒 0):验收请读 <目标>\logs\last-exit-code.txt' -ForegroundColor Yellow
-} else {
-    Write-Host '              退出码由存根透传,验收可直接读 EXE 退出码' -ForegroundColor DarkGray
-}
+Write-Host '              退出码由存根透传,验收可直接读 EXE 退出码' -ForegroundColor DarkGray
 Write-Host ('  产物      : {0}' -f $FinalExe)
 Write-Host ('  轻量包    : {0}' -f $collect.Lightweight)
 if ($collect.Missing.Count -gt 0) {

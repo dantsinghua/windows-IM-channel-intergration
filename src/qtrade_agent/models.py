@@ -3,7 +3,6 @@
 只放跨模块共用的结构;DDL 见 02 §3.1(src/qtrade_agent/store/schema_agent.sql)。
 """
 from __future__ import annotations
-
 from dataclasses import dataclass, field
 from typing import Any, Literal, Optional
 
@@ -120,9 +119,7 @@ class CommandResult:
 
 # 00 §8.3 结果码 → (retryable, needs_human);仅登记本期骨架会产出的码
 RESULT_CODES: dict[str, tuple[bool, bool]] = {
-    "OK": (False, False),
-    "DELIVERED": (False, False),
-    "SEND_CALLED_BUT_UNCONFIRMED": (False, False),
+    **dict.fromkeys(("OK", "DELIVERED", "SEND_CALLED_BUT_UNCONFIRMED"), (False, False)),
     "SEND_FAILED": (True, False),
     "IDEMPOTENT_REPLAY": (False, False),
     "GATE_BLOCKED": (False, True),           # 闸拦下 = 要人改白名单/词表,不是重试能过的
@@ -133,11 +130,8 @@ RESULT_CODES: dict[str, tuple[bool, bool]] = {
     "LOGIN_REQUIRED": (False, True),
     "CAPTCHA_REQUIRED": (False, True),
     "TIMEOUT": (True, False),
-    "RESOURCE_EXHAUSTED": (False, False),
-    "INVALID_ARGS": (False, False),
-    "UNAUTHORIZED": (False, False),
-    "FORBIDDEN": (False, False),
-    "RATE_LIMITED": (False, False),
+    **dict.fromkeys(("RESOURCE_EXHAUSTED", "INVALID_ARGS", "UNAUTHORIZED", "FORBIDDEN", "RATE_LIMITED"),
+                    (False, False)),
     "DISK_FULL": (False, True),
     "CONFIRM_EXPIRED": (False, False),
     "INTERNAL": (True, False),

@@ -15,7 +15,6 @@
 删 Vault 条目放在库写成功**之后**(删失败只留孤儿条目,不留明文)。
 """
 from __future__ import annotations
-
 import json
 import logging
 import re
@@ -23,8 +22,8 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from .mail_store import MailStore
+from .routes import decode_route_json
 
-log = logging.getLogger(__name__)
 
 #: 规范路径形态(02 #105 + 附录提议 10)
 _CANON_REF = re.compile(r"^vault://mail/(route/\d+/)?(imap|pop3|smtp)$")
@@ -45,18 +44,14 @@ def is_secret_key(k: str) -> bool:
 def _strip(obj: Any) -> Any:
     if isinstance(obj, dict):
         return {k: _strip(v) for k, v in obj.items() if not is_secret_key(k)}
-    if isinstance(obj, list):
-        return [_strip(v) for v in obj]
-    return obj
+    return [_strip(v) for v in obj] if isinstance(obj, list) else obj
 
 
 def has_plaintext(obj: Any) -> bool:
     """递归看有没有任何密钥类键(值为何都算:键本身就不该在库里)。"""
     if isinstance(obj, dict):
         return any(is_secret_key(k) or has_plaintext(v) for k, v in obj.items())
-    if isinstance(obj, list):
-        return any(has_plaintext(v) for v in obj)
-    return False
+    return isinstance(obj, list) and any(has_plaintext(v) for v in obj)
 
 
 def vault_path(*, is_global: bool, route_id: Optional[int], proto: str) -> str:
@@ -111,11 +106,14 @@ def _seal(*, is_global: bool, route_id: Optional[int], inbound: dict[str, Any], 
     return out
 
 
+log = logging.getLogger(__name__)
+
+
 def check_route(ms: MailStore, *, channel: Optional[str], account_id: Optional[str], inbound: Any, outbound: Any) -> None:
     """无副作用的入参校验(非法 ``secret_ref`` ⇒ ``BadSecretRef``);多块一起写(#89 scopes)时先全部过一遍再动手。"""
     row = ms.route_find(channel=channel, account_id=account_id)
     _seal(is_global=channel is None and account_id is None, route_id=(row or {}).get("id") or 0,
-          inbound=inbound if isinstance(inbound, dict) else {}, outbound=outbound if isinstance(outbound, dict) else {},
+          inbound=inbound, outbound=outbound,
           prev_inbound=_loads(row.get("inbound_json")) if row else {},
           prev_outbound=_loads(row.get("outbound_json")) if row else {}, migrating=False)
 
@@ -186,7 +184,6 @@ async def migrate_plaintext(ms: MailStore, vault: Any) -> int:
 
 def _loads(v: Any) -> dict[str, Any]:
     try:
-        d = json.loads(v or "{}")
-    except (TypeError, ValueError):
+        return decode_route_json(v)
+    except TypeError:
         return {}
-    return d if isinstance(d, dict) else {}

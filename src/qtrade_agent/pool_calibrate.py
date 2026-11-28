@@ -22,15 +22,15 @@
 不采样(采样归 monitor,本期未接 —— 测试直接往表里插行)。
 """
 from __future__ import annotations
-
 import json
 import logging
 import time
-from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Optional
 
 from .events import iso8601
+# 薄封装:复用 ``Store`` 自己的事务与写锁(文件所有权约束:不往 ``store/`` 里加方法)。
+from .store.transactions import store_transaction as _tx  # noqa: SLF001 - 见 docstring
 
 log = logging.getLogger("qtrade.pool_calibrate")
 
@@ -50,15 +50,6 @@ CHATLOG_PREFIX = "chatlog"
 WSL_OWN_PROCS = ("dockerd", "containerd", "qtrade-agent")
 
 
-@dataclass(frozen=True)
-class CalibrationConfig:
-    """02 §7.1 ``[pool]`` 的自校准四键(逐字默认值;04 §2.5.3 owner)。"""
-    calibration_window_min: int = 10
-    calibration_drift_warn_pct: int = 30
-    quota_auto_lower: bool = False              # 自校准只上调,下调需人工(P-SET 确认)
-    autocalibrate_on_first_login: bool = True
-
-
 def p95(values: list[float]) -> Optional[float]:
     """最近邻序位 P95(样本少时退化为最大值);空集回 None。"""
     if not values:
@@ -72,11 +63,13 @@ def mean(values: list[float]) -> Optional[float]:
     return (sum(values) / len(values)) if values else None
 
 
-@contextmanager
-def _tx(store) -> Iterator[Any]:
-    """薄封装:复用 ``Store`` 自己的事务与写锁(文件所有权约束:不往 ``store/`` 里加方法)。"""
-    with store._tx() as c:                       # noqa: SLF001 - 见 docstring
-        yield c
+@dataclass(frozen=True)
+class CalibrationConfig:
+    """02 §7.1 ``[pool]`` 的自校准四键(逐字默认值;04 §2.5.3 owner)。"""
+    calibration_window_min: int = 10
+    calibration_drift_warn_pct: int = 30
+    quota_auto_lower: bool = False              # 自校准只上调,下调需人工(P-SET 确认)
+    autocalibrate_on_first_login: bool = True
 
 
 @dataclass
@@ -127,12 +120,10 @@ class PoolCalibrator:
                  subject_like: Optional[str] = None, resolution: str = "raw") -> list[dict[str, Any]]:
         sql = ("SELECT * FROM health_samples WHERE scope=? AND resolution=? AND ts_ms >= ?")
         params: list[Any] = [scope, resolution, since_ms]
-        if subject is not None:
-            sql += " AND subject=?"
-            params.append(subject)
-        if subject_like is not None:
-            sql += " AND subject LIKE ?"
-            params.append(subject_like)
+        for clause, value in ((" AND subject=?", subject), (" AND subject LIKE ?", subject_like)):
+            if value is not None:
+                sql += clause
+                params.append(value)
         return [dict(r) for r in self._store.con.execute(sql + " ORDER BY ts_ms", params)]
 
     @staticmethod
@@ -140,9 +131,8 @@ class PoolCalibrator:
         return [float(r[col]) for r in rows if r.get(col) is not None]
 
     def _subjects(self, scope: str, since_ms: int) -> list[str]:
-        rows = self._store.con.execute(
-            "SELECT DISTINCT subject FROM health_samples WHERE scope=? AND ts_ms >= ?", (scope, since_ms)).fetchall()
-        return [r[0] for r in rows]
+        return [row[0] for row in self._store.con.execute(
+            "SELECT DISTINCT subject FROM health_samples WHERE scope=? AND ts_ms >= ?", (scope, since_ms)).fetchall()]
 
     # ------------------------------------------------------------ 五个量
     def suggest_wsl_reserved_mb(self, *, now_ms: int) -> tuple[Optional[int], dict[str, Any]]:
@@ -171,8 +161,7 @@ class PoolCalibrator:
 
     def suggest_quota_mb(self, channel: str, *, now_ms: int) -> tuple[Optional[int], dict[str, Any]]:
         """同通道各账号:``P95(anon, 10min 窗) + 启动峰值缓冲``,取**最大值**;账号稳定不足 10 min 跳过。"""
-        window_ms = self.cfg.calibration_window_min * 60_000
-        since = now_ms - window_ms
+        since = now_ms - self.cfg.calibration_window_min * 60_000
         best: Optional[int] = None
         detail: dict[str, Any] = {}
         for account_id in self._running_accounts(channel):
@@ -195,9 +184,8 @@ class PoolCalibrator:
         return best, detail
 
     def _running_accounts(self, channel: str) -> list[str]:
-        rows = self._store.con.execute(
-            "SELECT id FROM accounts WHERE channel=? AND state='running' AND deleted_ms IS NULL ORDER BY seq", (channel,)).fetchall()
-        return [r[0] for r in rows]
+        return [row[0] for row in self._store.con.execute(
+            "SELECT id FROM accounts WHERE channel=? AND state='running' AND deleted_ms IS NULL ORDER BY seq", (channel,)).fetchall()]
 
     def suggest_wechat_mb(self, *, now_ms: int) -> tuple[Optional[int], dict[str, Any]]:
         """S6 微信 + chatlog 两进程 RSS 之和的 P95(10 min 窗)+ 256。"""
@@ -239,9 +227,7 @@ class PoolCalibrator:
         now = now_ms if now_ms is not None else self._clock()
         s = Suggestion()
         s.wsl_total_mb = self.suggest_wsl_total_mb(now_ms=now)
-        reserved, reserved_ev = self.suggest_wsl_reserved_mb(now_ms=now)
-        s.wsl_reserved_mb = reserved
-        s.evidence["wsl_reserved"] = reserved_ev
+        s.wsl_reserved_mb, s.evidence["wsl_reserved"] = self.suggest_wsl_reserved_mb(now_ms=now)
         for ch in channels:
             value, detail = self.suggest_quota_mb(ch, now_ms=now)
             s.evidence[f"quota_{ch}"] = detail
@@ -249,13 +235,10 @@ class PoolCalibrator:
                 s.quota_mb[ch] = value
             else:
                 s.skipped[f"quota_{ch}"] = "no_stable_account"
-        wechat_mb, wechat_ev = self.suggest_wechat_mb(now_ms=now)
-        s.evidence["quota_wechat"] = wechat_ev
+        wechat_mb, s.evidence["quota_wechat"] = self.suggest_wechat_mb(now_ms=now)
         if wechat_mb is not None:
             s.quota_mb["wechat"] = wechat_mb
-        win_total, win_reserved, win_ev = self.suggest_windows(now_ms=now)
-        s.windows_total_mb, s.windows_reserved_mb = win_total, win_reserved
-        s.evidence["windows"] = win_ev
+        s.windows_total_mb, s.windows_reserved_mb, s.evidence["windows"] = self.suggest_windows(now_ms=now)
         if apply:
             self.apply(s, now_ms=now, source=source)
         return s
@@ -279,18 +262,13 @@ class PoolCalibrator:
             quota[ch] = int(value)
             applied["quota_mb"][ch] = int(value)
         with _tx(self._store) as c:
-            c.execute("UPDATE resource_pools SET quota_json=?, calibration_json=?, calibrated_ms=?, source=?, updated_ms=? WHERE pool='wsl'",
-                      (json.dumps(quota, ensure_ascii=False), json.dumps(s.as_dict(), ensure_ascii=False), now, db_source, now))
-            if s.wsl_total_mb is not None:
-                c.execute("UPDATE resource_pools SET total_mb=? WHERE pool='wsl'", (int(s.wsl_total_mb),))
-            if s.wsl_reserved_mb is not None:
-                c.execute("UPDATE resource_pools SET reserved_mb=? WHERE pool='wsl'", (int(s.wsl_reserved_mb),))
-            c.execute("UPDATE resource_pools SET quota_json=?, calibration_json=?, calibrated_ms=?, source=?, updated_ms=? WHERE pool='windows'",
-                      (json.dumps(quota, ensure_ascii=False), json.dumps(s.as_dict(), ensure_ascii=False), now, db_source, now))
-            if s.windows_total_mb is not None:
-                c.execute("UPDATE resource_pools SET total_mb=? WHERE pool='windows'", (int(s.windows_total_mb),))
-            if s.windows_reserved_mb is not None:
-                c.execute("UPDATE resource_pools SET reserved_mb=? WHERE pool='windows'", (int(s.windows_reserved_mb),))
+            for pool in ("wsl", "windows"):
+                c.execute("UPDATE resource_pools SET quota_json=?, calibration_json=?, calibrated_ms=?, source=?, updated_ms=? WHERE pool=?",
+                          (json.dumps(quota, ensure_ascii=False), json.dumps(s.as_dict(), ensure_ascii=False), now, db_source, now, pool))
+                for column in ("total_mb", "reserved_mb"):
+                    value = getattr(s, f"{pool}_{column}")
+                    if value is not None:
+                        c.execute(f"UPDATE resource_pools SET {column}=? WHERE pool=?", (int(value), pool))
         self._store.insert_audit(kind="system", transport="local", actor="system:pool_calibrate", action="resources.calibrate",
                                  detail={"source": db_source, "applied": applied}, now_ms=now)
         self.last_auto_ms = now if source == "auto" else self.last_auto_ms
@@ -333,10 +311,8 @@ class PoolCalibrator:
         now = now_ms if now_ms is not None else self._clock()
         budget = 0
         actual = 0.0
-        wsl = self._store.pool_get("wsl") or {}
-        quota = wsl.get("quota") or {}
+        quota = (self._store.pool_get("wsl") or {}).get("quota") or {}
         since = now - self.cfg.calibration_window_min * 60_000
-        sampled = 0
         for ch in ("qidian", "qq"):
             for account_id in self._running_accounts(ch):
                 anon = self._col(self._samples(scope="container", subject=f"qtrade-{account_id}", since_ms=since), "mem_anon_mb")
@@ -346,8 +322,7 @@ class PoolCalibrator:
                     continue
                 budget += int(quota.get(ch, 0))
                 actual += p95(anon) or 0.0
-                sampled += 1
-        if budget <= 0 or sampled == 0:
+        if budget <= 0:
             self._drift_since_ms = None
             return None
         drift_pct = abs(budget - actual) / budget * 100

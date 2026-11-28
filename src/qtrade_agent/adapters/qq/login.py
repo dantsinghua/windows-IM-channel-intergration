@@ -5,7 +5,6 @@ napcat-shell/base.ts 写入 /app/napcat/cache/qrcode.png；不下载扫码 URL�
 WebUI 的 token 只从 NapCat 自己的配置读取，临时 Credential 只在内存中使用。
 """
 from __future__ import annotations
-
 import asyncio
 import hashlib
 import json

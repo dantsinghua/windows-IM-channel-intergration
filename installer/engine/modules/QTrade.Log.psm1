@@ -6,7 +6,6 @@ Set-StrictMode -Version Latest
 
 $script:QtLogPath = $null
 $script:QtLogDir = $null
-$script:QtLogPrefix = 'install'
 $script:QtLogStep = 'ENGINE'
 
 # 需要在日志里抹掉的敏感片段(docs/03 §3.1「不记密码/令牌」、§6「日志不含密码、令牌」)
@@ -49,7 +48,6 @@ function Initialize-QtLog {
         New-Item -ItemType Directory -Path $Directory -Force | Out-Null
     }
     $script:QtLogDir = $Directory
-    $script:QtLogPrefix = $Prefix
     $script:QtLogPath = Join-Path $Directory ('{0}-{1}.log' -f $Prefix, $Stamp)
     if (-not (Test-Path -LiteralPath $script:QtLogPath)) {
         [IO.File]::WriteAllText($script:QtLogPath, '', (New-Object Text.UTF8Encoding($false)))

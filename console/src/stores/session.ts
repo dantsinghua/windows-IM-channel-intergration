@@ -58,7 +58,7 @@ export const useSessionStore = defineStore('session', () => {
       localServiceMessage.value = result.ok
         ? 'WinAgent 服务与会话代理已完成启动核验。'
         : failure[result.code] ?? `启动未完成（${result.code}），请检查服务与安装状态。`
-      if (result.ok) { await window.qt.auth.refresh(); await refreshAuth(); await pingAgent() }
+      if (result.ok) await reconnect()
     } catch { localServiceStartVerified = false; localServiceMessage.value = '启动操作失败，尚未确认服务已启动。' }
     finally { localServiceBusy.value = false }
   }
@@ -105,21 +105,25 @@ export const useSessionStore = defineStore('session', () => {
   const vaultDisabled = computed(() => !winagentOnline.value)
   const wslGroupDisabled = computed(() => !winagentOnline.value || !userAgentOnline.value)
 
-  async function refreshAuth(): Promise<void> {
-    const qt = window.qt
-    if (!qt) {
-      // dev:web(浏览器)下没有主进程,视为 ok
-      authState.value = 'ok'
-      return
-    }
-    authState.value = (await qt.auth.state()) as AuthState
+  let authRead = 0
+  async function applyAuth(result: Promise<AuthState> | AuthState): Promise<void> {
+    const current = ++authRead
+    const state = await result
+    if (current === authRead) authState.value = state
+  }
+  function refreshAuth(): Promise<void> {
+    // dev:web(浏览器)下没有主进程,视为 ok
+    return applyAuth(window.qt?.auth.state() ?? 'ok')
   }
 
-  async function retryToken(): Promise<void> {
-    upgradeRequired.value = null
+  async function reconnect(): Promise<void> {
     await window.qt?.auth.refresh()
     await refreshAuth()
     await pingAgent()
+  }
+  async function retryToken(): Promise<void> {
+    upgradeRequired.value = null
+    await reconnect()
   }
 
   async function pingAgent(): Promise<void> {
@@ -136,16 +140,11 @@ export const useSessionStore = defineStore('session', () => {
     } catch {
       agentReachable.value = false
       // §5.4 / C-32 白名单⑥:只有 Agent 不可达时才直读 WinAgent 的一句话状态
-      try {
-        const r = (await window.qt?.wa.invoke('wa.health', {})) as { message?: string; user_agent?: boolean } | undefined
-        agentDownReason.value = r?.message ?? null
-        userAgentOnline.value = r?.user_agent ?? null
-        winagentOnline.value = !!r
-      } catch {
-        agentDownReason.value = null
-        winagentOnline.value = false
-        userAgentOnline.value = null
-      }
+      let health: { message?: string; user_agent?: boolean } | undefined
+      try { health = (await window.qt?.wa.invoke('wa.health', {})) as typeof health } catch { /* use unknown state */ }
+      agentDownReason.value = health?.message ?? null
+      userAgentOnline.value = health?.user_agent ?? null
+      winagentOnline.value = !!health
     } finally {
       await refreshLocalStatus()
     }
@@ -154,9 +153,7 @@ export const useSessionStore = defineStore('session', () => {
   /** 让 WinAgent 拉起 Agent(§5.4;需会话代理在线,否则 503 NOT_READY) */
   async function startWsl(): Promise<void> {
     await window.qt?.wa.invoke('wsl.start', {})
-    await window.qt?.auth.refresh()
-    await refreshAuth()
-    await pingAgent()
+    await reconnect()
   }
 
   let probe: ReturnType<typeof setInterval> | null = null
@@ -165,22 +162,16 @@ export const useSessionStore = defineStore('session', () => {
     configureHttp({
       onUnauthorized: async () => {
         // §5.2:主进程经管道重取令牌一次 → 自动重放原请求
-        const ok = await (window.qt?.auth.refresh() ?? Promise.resolve(false))
+        const auth = window.qt?.auth
+        if (auth?.refreshForReplay) return auth.refreshForReplay()
+        const ok = await auth?.refresh()
         await refreshAuth()
         return !!ok && authState.value === 'ok'
       },
-      onTokenLost: () => {
-        authState.value = 'no_token'
-      },
-      onApiVersion: (v) => {
-        apiVersion.value = v
-      },
-      onUpgradeRequired: (info) => {
-        upgradeRequired.value = info
-      },
-      onDraining: (on) => {
-        draining.value = on
-      },
+      onTokenLost: revision => applyAuth(revision === undefined ? 'no_token' : window.qt?.auth.rejectReplay?.(revision) ?? 'no_token'),
+      onApiVersion: (v) => { apiVersion.value = v },
+      onUpgradeRequired: (info) => { upgradeRequired.value = info },
+      onDraining: (on) => { draining.value = on },
     })
     void refreshAuth()
     void pingAgent()

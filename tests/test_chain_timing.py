@@ -4,6 +4,8 @@ import logging
 
 from qtrade_agent.models import Command
 from test_bus import cfg, rig as bus_rig
+from unittest.mock import AsyncMock
+from tests.test_qidian_private_direct_identity import install_static_navigation
 from test_qidian_ui import CHAT_TREE, _FakeStore, acct, chat_tree_with_input, rig as ui_rig
 
 
@@ -53,6 +55,8 @@ async def test_ui_logs_actions_but_does_not_claim_native_delivery(ui_rig, caplog
     ui, adb, _clock = ui_rig
     body = "SYNTHETIC_UI_ONLY"
     adb.dumps = [CHAT_TREE, CHAT_TREE, CHAT_TREE, chat_tree_with_input(body), CHAT_TREE, CHAT_TREE]
+    install_static_navigation(adb, peer_uid='10001')
+    adb.shell = AsyncMock(wraps=adb.shell)
     ui._store = _FakeStore({"10001": "张三-华泰固收"})
     outcome = await ui.send(acct(), "10001", body)
     assert outcome.ok
@@ -61,9 +65,15 @@ async def test_ui_logs_actions_but_does_not_claim_native_delivery(ui_rig, caplog
     stages = [event["stage"] for event in outer if event["phase"] == "end"]
     assert stages == [
         "qidian.prepare_ime", "qidian.open_chat", "qidian.verify_before_input",
-        "qidian.input_text", "qidian.verify_input", "qidian.verify_before_send", "qidian.tap_send"]
-    assert [(event["stage"], event["phase"]) for event in outer] == [
-        (stage, phase) for stage in stages for phase in ("start", "end")]
+        "qidian.input_text", "qidian.verify_input", "qidian.tap_send", "qidian.verify_before_send"]
+    expected_phases = [(stage, phase) for stage in stages[:4] for phase in ('start', 'end')]
+    expected_phases.extend([
+        ("qidian.verify_before_send", "start"),
+        ("qidian.verify_input", "start"), ("qidian.verify_input", "end"),
+        ("qidian.tap_send", "start"), ("qidian.tap_send", "end"),
+        ("qidian.verify_before_send", "end"),
+    ])
+    assert [(event['stage'], event['phase']) for event in outer] == expected_phases
     children = [(index, event) for index, event in enumerate(events)
                 if event["stage"].startswith("qidian.open_chat.")]
     assert [(event["stage"], event["phase"]) for _, event in children] == [
@@ -74,7 +84,9 @@ async def test_ui_logs_actions_but_does_not_claim_native_delivery(ui_rig, caplog
     assert [event["phase"] for _, event in opening] == ["start", "end"]
     assert opening[0][0] < children[0][0] < children[-1][0] < opening[-1][0]
     assert 0 <= children[-1][1]["elapsed_ms"] <= opening[-1][1]["elapsed_ms"]
-    assert adb._dump_i == 6 and adb.typed == [body]
+    device_commands = [call.args[1] for call in adb.shell.await_args_list]
+    assert device_commands.count("input keyevent 4") == 4
+    assert sum("uiautomator dump" in command for command in device_commands) == 8 and adb.typed == [body]
     assert adb.taps.count("input tap 660 1085") == 1
     assert all(event["account_id"] == "qd01" for event in events)
     assert all(event["status"] != "DELIVERED" for event in events)

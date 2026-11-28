@@ -36,8 +36,6 @@ try:
     env_path, daemon_path, marker = map(Path, sys.argv[1:])
     values = {}
     for line in env_path.read_text(encoding="utf-8").splitlines():
-        if not line or line.startswith("#"):
-            continue
         key, separator, value = line.partition("=")
         if separator and key in {"QTRADE_DOCKER_POOL_BASE", "QTRADE_DOCKER_BIP"}:
             if key in values:

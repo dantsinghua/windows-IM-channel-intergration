@@ -1,8 +1,9 @@
 """Safe diagnostic codes: transport, authentication, and readiness are distinct."""
 from __future__ import annotations
-
 import json
 import socket
+from urllib.error import HTTPError
+from urllib.request import ProxyHandler, Request, build_opener
 
 class StartupFailure(RuntimeError):
     def __init__(self, reason: str, stage: str, *, native_code: int = 0, http_status: int = 0):
@@ -54,6 +55,18 @@ def health_reason(status: int, health: object, version_matches: bool) -> str:
         return "USER_AGENT_NOT_READY"
     if health.get("dockerd") is not True:
         return "DOCKER_NOT_READY"
-    if not version_matches:
-        return "SOURCE_VERSION_MISMATCH"
-    return ""
+    return "" if version_matches else "SOURCE_VERSION_MISMATCH"
+
+
+def request_json(url: str, token: str | None, oversized_message: str) -> tuple[int, dict]:
+    headers = {"Authorization": "Bearer " + token} if token else {}
+    try:
+        with build_opener(ProxyHandler({})).open(Request(url, headers=headers), timeout=15) as response:
+            raw = response.read(1024 * 1024 + 1)
+            if len(raw) > 1024 * 1024:
+                raise RuntimeError(oversized_message)
+            return response.status, json.loads(raw)
+    except HTTPError as error:
+        status = error.code
+        error.close()
+        return status, {}

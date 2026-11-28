@@ -77,14 +77,9 @@ function ConvertTo-QtDiffLines {
     [CmdletBinding()]
     param([Parameter(Mandatory)][AllowEmptyString()][string] $Text)
 
-    $lines = $Text -split "`n"
-    $out = New-Object System.Collections.Generic.List[string]
-    foreach ($l in $lines) { $out.Add(($l -replace "`r+$", '')) }
     # 文本以换行结尾时,split 会多出一个空元素 —— 那不是一行。
-    if ($out.Count -gt 0 -and $out[$out.Count - 1] -eq '' -and $Text.EndsWith("`n")) {
-        $out.RemoveAt($out.Count - 1)
-    }
-    return , $out.ToArray()
+    if ($Text.EndsWith("`n")) { $Text = $Text.Substring(0, $Text.Length - 1) }
+    return , [string[]](($Text -split "`n") -replace "`r+$", '')
 }
 
 function ConvertFrom-QtUnifiedDiff {
@@ -99,9 +94,8 @@ function ConvertFrom-QtUnifiedDiff {
     $files = New-Object System.Collections.Generic.List[object]
     $current = $null
     $hunk = $null
-    $i = 0
 
-    while ($i -lt $lines.Count) {
+    for ($i = 0; $i -lt $lines.Count; $i++) {
         $line = $lines[$i]
 
         if ($line -like '--- *') {
@@ -110,16 +104,15 @@ function ConvertFrom-QtUnifiedDiff {
             $raw = ($plus.Substring(4) -split "`t")[0].Trim()
             $parts = $raw -split '[\\/]'
             if ($parts.Count -le $StripComponents) { throw "补丁里的路径层级不够剥:$raw" }
-            $rel = ($parts[$StripComponents..($parts.Count - 1)]) -join '\'
             # `--- /dev/null` = 新增文件(补丁第三处的 qtrade-sfx.manifest 就是)
             $current = [pscustomobject]@{
-                Path    = $rel
+                Path    = ($parts[$StripComponents..($parts.Count - 1)]) -join '\'
                 IsNew   = ($line.Substring(4).Trim() -split "`t")[0].Trim() -in @('/dev/null', 'NUL', 'nul')
                 Hunks   = (New-Object System.Collections.Generic.List[object])
             }
             $files.Add($current)
             $hunk = $null
-            $i += 2
+            $i++
             continue
         }
 
@@ -133,20 +126,13 @@ function ConvertFrom-QtUnifiedDiff {
                 Lines    = (New-Object System.Collections.Generic.List[string])
             }
             $current.Hunks.Add($hunk)
-            $i++
             continue
         }
 
-        if ($null -ne $hunk) {
-            if ($line -like '\ No newline at end of file*') { $i++; continue }
-            if ($line -eq '' -or $line[0] -eq ' ' -or $line[0] -eq '+' -or $line[0] -eq '-') {
-                # 空行 = 内容为空的上下文行(有的工具会把那个前导空格裁掉)
-                $hunk.Lines.Add($(if ($line -eq '') { ' ' } else { $line }))
-                $i++
-                continue
-            }
+        if ($null -ne $hunk -and ($line -eq '' -or $line[0] -in ' ', '+', '-')) {
+            # 空行 = 内容为空的上下文行(有的工具会把那个前导空格裁掉)
+            $hunk.Lines.Add($(if ($line -eq '') { ' ' } else { $line }))
         }
-        $i++
     }
 
     if ($files.Count -eq 0) { throw '补丁里一个文件段都没解析到' }
@@ -186,8 +172,6 @@ function Invoke-QtUnifiedDiff {
     $patchText = [System.IO.File]::ReadAllText($PatchPath, [System.Text.Encoding]::UTF8)
     $files = ConvertFrom-QtUnifiedDiff -PatchText $patchText -StripComponents $StripComponents
 
-    $utf8Bom   = New-Object System.Text.UTF8Encoding($true)
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     $changed = New-Object System.Collections.Generic.List[string]
 
     foreach ($file in $files) {
@@ -196,17 +180,11 @@ function Invoke-QtUnifiedDiff {
         if ($file.IsNew) {
             # 新增文件:目标**不该**已经存在 —— 存在就说明补丁已经打过一遍,
             # 或者源码版本对不上。两种都必须当场炸,不能默默覆盖。
-            if ($exists) {
-                throw "补丁要新建的文件已经存在:$($file.Path)(补丁打过两遍?)"
-            }
+            if ($exists) { throw "补丁要新建的文件已经存在:$($file.Path)(补丁打过两遍?)" }
             $src = @()
-        }
-        elseif (-not $exists) {
-            throw "补丁要改的文件不在源码树里:$($file.Path)(源码版本对不上?)"
-        }
-        else {
-            $srcText = [System.IO.File]::ReadAllText($target, [System.Text.Encoding]::UTF8)
-            $src = ConvertTo-QtDiffLines -Text $srcText
+        } else {
+            if (-not $exists) { throw "补丁要改的文件不在源码树里:$($file.Path)(源码版本对不上?)" }
+            $src = ConvertTo-QtDiffLines -Text ([IO.File]::ReadAllText($target, [Text.Encoding]::UTF8))
         }
 
         $out = New-Object System.Collections.Generic.List[string]
@@ -215,9 +193,7 @@ function Invoke-QtUnifiedDiff {
         foreach ($h in $file.Hunks) {
             # 新增文件的 hunk 头是 `@@ -0,0 +1,N @@`,OldStart = 0 -> 起点就是 0
             $start = [Math]::Max(0, $h.OldStart - 1)
-            if ($start -lt $cur) {
-                throw "补丁 hunk 顺序错乱:$($file.Path) @@ -$($h.OldStart)"
-            }
+            if ($start -lt $cur) { throw "补丁 hunk 顺序错乱:$($file.Path) @@ -$($h.OldStart)" }
             if ($start -gt $src.Count) {
                 throw "补丁 hunk 越过文件末尾:$($file.Path) @@ -$($h.OldStart),文件只有 $($src.Count) 行"
             }
@@ -257,9 +233,8 @@ function Invoke-QtUnifiedDiff {
             if ($fi.Exists -and $fi.IsReadOnly) { $fi.IsReadOnly = $false }
             $text = ($out -join "`r`n") + "`r`n"
             # 含非 ASCII 才加 BOM(理由见函数头注释)
-            $needsBom = $false
-            foreach ($ch in $text.ToCharArray()) { if ([int]$ch -gt 127) { $needsBom = $true; break } }
-            [System.IO.File]::WriteAllText($target, $text, $(if ($needsBom) { $utf8Bom } else { $utf8NoBom }))
+            $needsBom = [regex]::IsMatch($text, '[^\x00-\x7f]')
+            [System.IO.File]::WriteAllText($target, $text, [Text.UTF8Encoding]::new($needsBom))
         }
         $changed.Add($file.Path)
     }
@@ -277,17 +252,16 @@ function Find-QtMsvcToolchain {
     [CmdletBinding()]
     param([string] $VsWherePath)
 
-    $missing = New-Object System.Collections.Generic.List[string]
-
     if (-not $VsWherePath) {
         $VsWherePath = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     }
+    $probe = [pscustomobject]@{
+        Found = $false; VcVarsPath = $null; InstallPath = $null
+        VsWherePath = $VsWherePath; Missing = @()
+    }
     if (-not (Test-Path -LiteralPath $VsWherePath)) {
-        $missing.Add('vswhere.exe(Visual Studio Installer 都没有,说明本机从未装过 VS/Build Tools)')
-        return [pscustomobject]@{
-            Found = $false; VcVarsPath = $null; InstallPath = $null
-            VsWherePath = $VsWherePath; Missing = @($missing.ToArray())
-        }
+        $probe.Missing = @('vswhere.exe(Visual Studio Installer 都没有,说明本机从未装过 VS/Build Tools)')
+        return $probe
     }
 
     # -products * 才能匹配 BuildTools(它不是 Community/Professional/Enterprise)
@@ -299,30 +273,25 @@ function Find-QtMsvcToolchain {
         $anyInstance = & $VsWherePath -all -prerelease -products '*' -property installationPath 2>$null |
             Select-Object -First 1
         if ($anyInstance) {
-            $missing.Add("VS 实例在($anyInstance),但缺 C++ 工具集组件 Microsoft.VisualStudio.Component.VC.Tools.x86.x64")
+            $probe.Missing = @("VS 实例在($anyInstance),但缺 C++ 工具集组件 Microsoft.VisualStudio.Component.VC.Tools.x86.x64")
         } else {
-            $missing.Add('任何 Visual Studio / Build Tools 实例(vswhere 返回空)')
+            $probe.Missing = @('任何 Visual Studio / Build Tools 实例(vswhere 返回空)')
         }
-        return [pscustomobject]@{
-            Found = $false; VcVarsPath = $null; InstallPath = $anyInstance
-            VsWherePath = $VsWherePath; Missing = @($missing.ToArray())
-        }
+        $probe.InstallPath = $anyInstance
+        return $probe
     }
 
     # x86 静态 CRT 的产物用 vcvars32.bat(32 位目标)
+    $probe.InstallPath = $installPath
     $vcvars = Join-Path $installPath 'VC\Auxiliary\Build\vcvars32.bat'
     if (-not (Test-Path -LiteralPath $vcvars)) {
-        $missing.Add("vcvars32.bat(期望在 $vcvars)")
-        return [pscustomobject]@{
-            Found = $false; VcVarsPath = $null; InstallPath = $installPath
-            VsWherePath = $VsWherePath; Missing = @($missing.ToArray())
-        }
+        $probe.Missing = @("vcvars32.bat(期望在 $vcvars)")
+        return $probe
     }
 
-    return [pscustomobject]@{
-        Found = $true; VcVarsPath = $vcvars; InstallPath = $installPath
-        VsWherePath = $VsWherePath; Missing = @()
-    }
+    $probe.Found = $true
+    $probe.VcVarsPath = $vcvars
+    return $probe
 }
 
 function Get-QtMsvcMissingMessage {
@@ -339,8 +308,8 @@ function Get-QtMsvcMissingMessage {
     [void]$sb.AppendLine('  B) 下 VS Build Tools 安装器,勾选「使用 C++ 的桌面开发」工作负载')
     [void]$sb.AppendLine('     (最小组件集:Microsoft.VisualStudio.Component.VC.Tools.x86.x64 + Windows 10/11 SDK)')
     [void]$sb.AppendLine('')
-    [void]$sb.AppendLine('在工具链补齐之前,build/build.ps1 会回退到官方存根 + precheck-disk.cmd 搬运路径(方案 B),')
-    [void]$sb.AppendLine('那条路能出包,但退出码不透传 —— 验收请读 <目标>\logs\last-exit-code.txt,别读 EXE 退出码。')
+    [void]$sb.AppendLine('Builds require the verified QTradeSD.sfx. The precheck-disk.cmd fallback has been retired.')
+    [void]$sb.AppendLine('Use the installer process exit code. The legacy last-exit-code.txt file is no longer authoritative.')
     return $sb.ToString()
 }
 
@@ -358,7 +327,7 @@ function Get-QtPeManifestLevel {
     [CmdletBinding()][OutputType([string])]
     param([Parameter(Mandatory)][string] $Path)
 
-    if (-not ('QTradeNativeRes' -as [type])) {
+    if (-not ('QTrade.NativeRes' -as [type])) {
         Add-Type -Namespace QTrade -Name NativeRes -MemberDefinition @'
 [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
 public static extern IntPtr LoadLibraryExW(string f, IntPtr h, uint flags);
@@ -383,9 +352,7 @@ public static extern IntPtr LoadLibraryExW(string f, IntPtr h, uint flags);
         $bytes = New-Object byte[] $size
         [System.Runtime.InteropServices.Marshal]::Copy($ptr, $bytes, 0, $size)
         $xml = [System.Text.Encoding]::UTF8.GetString($bytes)
-        $m = [regex]::Match($xml, 'requestedExecutionLevel[^>]*level\s*=\s*"([^"]+)"')
-        if ($m.Success) { return $m.Groups[1].Value }
-        return ''
+        return ([regex]::Match($xml, 'requestedExecutionLevel[^>]*level\s*=\s*"([^"]+)"')).Groups[1].Value
     } finally {
         [void][QTrade.NativeRes]::FreeLibrary($h)
     }

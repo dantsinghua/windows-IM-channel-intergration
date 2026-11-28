@@ -1,6 +1,5 @@
 """Linux build/start operations with explicit, validated deployment inputs."""
 from __future__ import annotations
-
 import argparse
 import json
 import os
@@ -13,26 +12,15 @@ import tempfile
 import time
 import tomllib
 from pathlib import Path
-from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import ProxyHandler, Request, build_opener
 
-from common import digest, fingerprint, save, verify
+from common import digest, fingerprint, run_build, save, verify
+from diagnostics import request_json
 from context import LocalContext, load_context
 from runtime_guard import owned_guest
 
 def http(url: str, token: str | None = None) -> tuple[int, dict]:
-    headers = {"Authorization": "Bearer " + token} if token else {}
-    try:
-        with build_opener(ProxyHandler({})).open(Request(url, headers=headers), timeout=15) as response:
-            raw = response.read(1024 * 1024 + 1)
-            if len(raw) > 1024 * 1024:
-                raise RuntimeError("HEALTH_RESPONSE_TOO_LARGE")
-            return response.status, json.loads(raw)
-    except HTTPError as error:
-        status = error.code
-        error.close()
-        return status, {}
+    return request_json(url, token, "HEALTH_RESPONSE_TOO_LARGE")
 
 def bind(context: LocalContext) -> None:
     data = Path(context.linux_data)
@@ -71,15 +59,7 @@ def run(cmd: list[str], cwd: Path, log: Path, timeout: int) -> None:
     env = {key: value for key, value in os.environ.items()
            if not key.upper().startswith(("OSS_", "OSSBOX_", "XUNJIA_", "QT_DEV_", "VITE_DEV_", "PW_", "AGENT_BASE_URL"))}
     env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
-    try:
-        with log.open("wb") as output:
-            result = subprocess.run(cmd, cwd=cwd, stdout=output, stderr=subprocess.STDOUT, timeout=timeout, env=env)
-    except FileNotFoundError:
-        raise RuntimeError("BUILD_TOOL_MISSING: " + cmd[0]) from None
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("BUILD_STEP_TIMEOUT: " + str(log)) from None
-    if result.returncode:
-        raise RuntimeError(f"BUILD_STEP_FAILED: exit={result.returncode}; log={log}")
+    run_build(cmd, log, cwd, timeout, env=env)
 
 def build(release: Path, context: LocalContext) -> None:
     source = release / "source"

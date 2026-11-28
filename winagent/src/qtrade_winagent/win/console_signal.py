@@ -1,6 +1,5 @@
 """Send CTRL_BREAK from a short-lived helper without changing the caller's console."""
 from __future__ import annotations
-
 import sys
 
 

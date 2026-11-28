@@ -87,6 +87,10 @@ async def test_native_port_re_resolves_after_slot_change_and_refuses_conflicting
     assert native.port._account()["id"] == first.id
     inactive(registry, first.id, "stopped")
     second = account(registry, prefix + "94", channel)
+    if channel == "wechat":
+        assert native.port._account() is None
+        assert not native.port.ready()["single_bound_account"]
+        native = host._make_host(registry.get_account_full(second.id))
     assert native.port._account()["id"] == second.id
     account(registry, prefix + "95", channel, state="degraded")
     assert native.port._account() is None

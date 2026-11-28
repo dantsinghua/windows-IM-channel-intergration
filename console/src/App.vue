@@ -3,62 +3,24 @@
  * 全局外框(01 §2.7 统一外框 + §4 shell 段)。
  * 左侧 200px 导航(可折叠 56px)+ 顶栏(WS 连接灯、资源摘要芯片、告警铃、主题切换)+ 内容区。
  */
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { antTheme } from '@/theme/brands'
-import { useRoute, useRouter } from 'vue-router'
 import { shell as T } from '@/testids'
-import { useSessionStore } from '@/stores/session'
-import { useEventsStore, alertRoute } from '@/stores/events'
-import { useAccountsStore } from '@/stores/accounts'
-import { useResourcesStore } from '@/stores/resources'
-import { useMessagesStore } from '@/stores/messages'
-import { useCommandsStore } from '@/stores/commands'
-import { useWorkflowsStore } from '@/stores/workflows'
-import { useMailStore } from '@/stores/mail'
-import { useEnvStore } from '@/stores/env'
-import { useJobsStore } from '@/stores/jobs'
-import { useUiStore } from '@/stores/ui'
-import { useSetupStore } from '@/stores/setup'
-import { installGuards } from '@/router'
+import { alertRoute } from '@/stores/events'
+import { useShellRuntime } from './useShellRuntime'
 import AlertCard from '@/components/AlertCard.vue'
 import QtIcon from '@/components/QtIcon.vue'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
-import { CHANNELS, STATE_CODES } from '@/i18n/zh-CN/codes'
-import type { AccountStatePayload, QtEvent } from '@/api/types'
 
-const NAV_ITEMS = [
-  { seg: 'dash', path: '/dash', label: '首页' },
-  { seg: 'res', path: '/res', label: '资源监控' },
-  { seg: 'acct', path: '/acct', label: '账号' },
-  { seg: 'screen', path: '/screen', label: '画面' },
-  { seg: 'msg', path: '/msg', label: '消息' },
-  { seg: 'mail', path: '/mail', label: '网络联通' },
-  { seg: 'env', path: '/env', label: '环境' },
-  { seg: 'set', path: '/set', label: '设置' },
-  { seg: 'log', path: '/log', label: '日志 / 审计' },
-] as const
+const navLabels = {
+  dash: '首页', res: '资源监控', acct: '账号', screen: '画面', msg: '消息',
+  mail: '网络联通', env: '环境', set: '设置', log: '日志 / 审计',
+} as const
 
-const route = useRoute()
-const primaryNav = ['dash', 'msg', 'log', 'res', 'env']
-const router = useRouter()
-const session = useSessionStore()
-const events = useEventsStore()
-const accounts = useAccountsStore()
-const resources = useResourcesStore()
-const messages = useMessagesStore()
-const commands = useCommandsStore()
-const workflows = useWorkflowsStore()
-const mail = useMailStore()
-const env = useEnvStore()
-const jobs = useJobsStore()
-const ui = useUiStore()
+const { route, router, session, events, resources, ui, realtimeRetrying, retryRealtime, retryEventStream } = useShellRuntime()
+const primaryNav = ['dash', 'msg', 'log', 'res', 'env'] as const
+const sectionLabel = computed(() => Object.entries(navLabels).find(([seg]) => route.path.startsWith('/' + seg))?.[1] ?? '账号详情')
 const themeConfig = computed(() => antTheme(ui.brand))
-const setup = useSetupStore()
-
-const staleSeconds = ref(0)
-let staleTimer: ReturnType<typeof setInterval> | null = null
-let resourceTimer: ReturnType<typeof setInterval> | null = null
-let unsubRoute: (() => void) | undefined
 
 const isSetupRoute = computed(() => route.path === '/setup')
 /** 环境页是门禁的恢复入口,不被门禁覆盖(页内自有「拉起 Agent / 重启 WSL」等动作与状态提示) */
@@ -69,45 +31,6 @@ const resChipText = computed(() => {
   if (!p) return '资源 —'
   return `WSL ${(p.pools.wsl.used_mb / 1024).toFixed(1)}/${(p.pools.wsl.total_mb / 1024).toFixed(1)}G`
 })
-const onlineByChannel = computed(() =>
-  Object.fromEntries(CHANNELS.map((ch) => [ch, accounts.summary[ch].online])) as Record<string, number>)
-
-const realtimeRetrying = ref(false)
-
-/** 认证失败和原门禁重试仍由主进程重取令牌。 */
-async function retryRealtime(): Promise<void> {
-  if (realtimeRetrying.value) return
-  realtimeRetrying.value = true
-  try {
-    await session.retryToken()
-    events.retry()
-  } finally {
-    realtimeRetrying.value = false
-  }
-}
-
-/** 连接失败使用现有认证重连；没有认证失败证据时不要求重签令牌。 */
-async function retryEventStream(): Promise<void> {
-  if (events.authLost?.reason !== 'handshake' || session.authState !== 'ok') {
-    await retryRealtime()
-    return
-  }
-  if (realtimeRetrying.value) return
-  realtimeRetrying.value = true
-  try {
-    events.retry()
-    await session.pingAgent()
-  } finally {
-    realtimeRetrying.value = false
-  }
-}
-
-// 原15秒健康探测确认服务恢复时，仅恢复因连接失败而停下的事件流。
-watch(() => session.agentReachable && session.authState === 'ok', (ready, wasReady) => {
-  if (ready && wasReady === false && !realtimeRetrying.value && !events.connected
-      && events.authLost?.reason === 'handshake') events.retry()
-})
-
 /**
  * 门禁「去环境页」:环境页本身就是恢复入口(拉起 Agent / 重启 WSL / 看日志),到了那里门禁不能再盖着——
  * 否则按钮只换了路由、覆盖层纹丝不动(2026-10-10 安琳实测)。顺手重试一次令牌,多数情况直接恢复。
@@ -130,91 +53,12 @@ function openAlert(a: { code: string; subject: string }): void {
 async function runHintAction(act: string): Promise<void> {
   if (act === 'open_env' || act === 'wsl_restart_when_convenient') go('/env')
   else if (act === 'open_mail') go('/mail')
-  else if (act === 'open_account') go('/acct')
-  else if (act === 'wechat_switch') go('/acct')
+  else if (['open_account', 'wechat_switch', 'retry_key'].includes(act)) go('/acct')
   else if (act === 'wechat_reinstall_bundled') go('/acct/new?ch=wechat&step=reinstall')
-  else if (act === 'retry_key') go('/acct')
   else if (act === 'calibrate') go('/res')                   // POOL_CALIBRATION_DRIFT:资源页「重新校准」(02 #78)
   else if (act === 'fix_firewall') await window.qt?.wa.invoke('firewall.ensure', {})
 }
 
-/** 全量拉:首启、以及 WS 重放截断时(§5.1) */
-async function fullReload(): Promise<void> {
-  await Promise.all([accounts.load(), resources.load(), resources.loadMetrics(), mail.reloadAll().catch(() => undefined)])
-  events.markSynced()
-}
-
-onMounted(async () => {
-  session.install()
-  await ui.loadFromConfig()
-  ui.applyTheme()
-  await setup.loadConfig()
-  installGuards(() => setup.done)
-  if (!setup.done && route.path !== '/setup') void router.replace('/setup')
-  // R6-84(2026-10-10):告知改版重勾随「阅读须知」步退役;告知只在偏好设置里按需查看,启动不再核对 ack。
-
-  accounts.bindEvents()
-  resources.bindEvents()
-  messages.bindEvents()
-  commands.bindEvents()
-  workflows.bindEvents()
-  mail.bindEvents()
-  env.bindEvents()
-  jobs.bindEvents()
-  events.onReplayTruncated(() => void fullReload())
-  events.start()
-
-  await fullReload()
-  void env.loadAll()
-
-  // 资源池与监控快照来自不同端点；首屏和事件流之外均需兜底刷新。
-  resourceTimer = setInterval(() => {
-    void resources.load()
-    void resources.loadMetrics()
-  }, 30000)
-  staleTimer = setInterval(() => {
-    staleSeconds.value = events.disconnectedAt ? Math.round((Date.now() - events.disconnectedAt) / 1000) : 0
-  }, 1000)
-
-  unsubRoute = window.qt?.router.onRoute((r) => go(r))
-
-  // 系统通知:→login_required 且非向导中、→error、crit 告警(01 §2.8 / §7 notify 开关)
-  events.on('account_state', (ev: QtEvent) => {
-    const p = ev.payload as AccountStatePayload
-    const id = ev.account_id ?? ''
-    if (!ui.notifyEnabled || ev.replayed !== false || route.path.startsWith('/acct/new')) return
-    if (p.state === 'login_required') {
-      const zh = STATE_CODES[p.state_code]?.zh ?? '需要人工登录'
-      void window.qt?.notify(`${id} 需要人工登录`, zh, `/screen/${id}`)
-    } else if (p.state === 'error') {
-      void window.qt?.notify(`${id} 进入故障`, p.state_reason || '账号异常', `/acct/${id}`)
-    }
-  })
-  events.on('alert', (ev: QtEvent) => {
-    const p = ev.payload as { severity?: string; state?: string; title?: string; message?: string; code?: string; subject?: string }
-    if (!ui.notifyEnabled || ev.replayed !== false || p.state !== 'firing' || p.severity !== 'crit') return
-    void window.qt?.notify(p.title ?? p.code ?? '严重告警', p.message ?? '', alertRoute({ code: p.code ?? '', subject: p.subject ?? '' }))
-  })
-})
-
-watch(
-  () => [onlineByChannel.value, events.unreadCount] as const,
-  () => {
-    void window.qt?.tray.update({ online: onlineByChannel.value, unreadAlerts: events.unreadCount })
-  },
-  { deep: true },
-)
-
-watch(() => ui.theme, () => ui.applyTheme())
-
-onUnmounted(() => {
-  events.stop()
-  session.uninstall()
-  mail.stopPolling()
-  if (resourceTimer) clearInterval(resourceTimer)
-  if (staleTimer) clearInterval(staleTimer)
-  unsubRoute?.()
-})
 </script>
 
 <template>
@@ -230,15 +74,15 @@ onUnmounted(() => {
             <nav class="nav-menu" aria-label="机器人采集终端导航">
             <div v-if="!ui.navCollapsed" class="nav-caption">机器人采集终端</div>
             <a
-              v-for="it in primaryNav.map(seg => NAV_ITEMS.find(x => x.seg === seg)!)"
-              :key="it.seg"
+              v-for="seg in primaryNav"
+              :key="seg"
               class="nav-item"
-              :class="{ active: route.path.startsWith(it.path) }"
-              :data-testid="T.nav(it.seg)"
-              :href="`#${it.path}`"
-              :aria-current="route.path.startsWith(it.path) ? 'page' : undefined"
-              :title="it.label"
-            ><QtIcon :name="it.seg" /><span v-if="!ui.navCollapsed">{{ it.seg === 'log' ? '日志与告警' : it.label }}</span></a>
+              :class="{ active: route.path.startsWith('/' + seg) }"
+              :data-testid="T.nav(seg)"
+              :href="`#/${seg}`"
+              :aria-current="route.path.startsWith('/' + seg) ? 'page' : undefined"
+              :title="navLabels[seg]"
+            ><QtIcon :name="seg" /><span v-if="!ui.navCollapsed">{{ seg === 'log' ? '日志与告警' : navLabels[seg] }}</span></a>
             <div class="nav-divider" />
             <a class="nav-item" :class="{ active: route.path.startsWith('/acct') }" href="#/acct" :data-testid="T.nav('acct')" title="账号管理"><QtIcon name="acct" /><span v-if="!ui.navCollapsed">账号管理</span></a>
             <a class="nav-item" :class="{ active: route.path.startsWith('/mail') }" href="#/mail" :data-testid="T.nav('mail')" title="网络联通"><QtIcon name="link" /><span v-if="!ui.navCollapsed">网络联通</span></a>
@@ -252,7 +96,7 @@ onUnmounted(() => {
 
           <div class="main">
             <header class="header">
-              <span class="header-path">机器人采集终端 <span>/</span> <b>{{ NAV_ITEMS.find(x => route.path.startsWith(x.path))?.label ?? '账号详情' }}</b></span>
+              <span class="header-path">机器人采集终端 <span>/</span> <b>{{ sectionLabel }}</b></span>
               <span class="qt-grow" />
               <span class="connection-label">{{ events.connected ? '实时连接' : '连接已断开' }}</span>
               <span class="ws-dot" :data-testid="T.wsDot" :style="{ background: wsColor }"
@@ -382,8 +226,6 @@ onUnmounted(() => {
 .nav-item:hover { background: var(--qt-nav-hover); color: var(--qt-primary); }
 .nav-item.active { color: white; background: var(--qt-nav-active); box-shadow: var(--qt-nav-active-shadow); }
 .nav-divider { height: 1px; background: var(--qt-border); margin: 24px 12px 18px; flex-shrink: 0; }
-.tools-list .nav-item { font-size: 13px; min-height: 40px; padding-top: 9px; padding-bottom: 9px; }
-.tools-toggle { width: 100%; }
 .nav-footer { flex: 0 0 auto; padding-top: 16px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 .workspace-card { display: flex; align-items: center; gap: 10px; padding: 15px 10px; background: var(--qt-workspace-bg); border: 1px solid #ffffff; border-radius: 16px; font-size: 12px; color: var(--qt-text-secondary); margin-bottom: 12px; }
 .workspace-card small { display: block; font-size:12px; margin-top: 5px; color: #8a7d94; }
@@ -418,7 +260,7 @@ onUnmounted(() => {
   display: flex; align-items: center; justify-content: center; z-index: 1000;
 }
 .gate-box { padding: var(--qt-space-6); width: 520px; }
-@media (max-width: 1100px) { .nav { width: 72px !important; padding: 0 8px; } .brand-name,.nav-caption,.nav-item span,.workspace-card,.tools-toggle span { display: none; } .brand,.nav-item { justify-content: center; } .header { padding: 0 22px; height: 72px; } }
+@media (max-width: 1100px) { .nav { width: 72px !important; padding: 0 8px; } .brand-name,.nav-caption,.nav-item span,.workspace-card { display: none; } .brand,.nav-item { justify-content: center; } .header { padding: 0 22px; height: 72px; } }
 @media (max-width: 640px) { .nav { width: 58px !important; padding: 0 5px; } .brand { height: 80px; } .brand-mark { font-size: 32px; width: 30px; } .nav-item { padding: 12px 8px; } .header { height: 62px; gap: 8px; padding: 0 16px; }.header-path,.chip,.connection-label { display: none; } .nav-divider { margin: 16px 7px; } .gate-box { width: calc(100% - 24px); } }
 @media (max-height: 640px) { .brand { height: 76px; } .nav-footer { padding-top: 8px; } .workspace-card { padding: 10px; margin-bottom: 4px; } }
 </style>

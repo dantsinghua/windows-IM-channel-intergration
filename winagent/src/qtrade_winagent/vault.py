@@ -26,7 +26,7 @@ from typing import Any, Callable, Optional
 from .audit import Audit
 from .backends import CryptoBackend
 from .config import VaultConfig
-from .db import Db
+from .db import Db, filtered_rows
 from .errors import INVALID_ARGS, TARGET_NOT_FOUND, WaError
 from .logfmt import get_logger
 
@@ -103,12 +103,13 @@ class Vault:
         """启动自检:熵文件缺失 / ACL 放宽 → 返回一条 ``VAULT_ENTROPY_MISSING`` crit 告警(02 §3.7;05 §2.2.5)。"""
         path = self.entropy_path
         if not os.path.exists(path):
-            return {"code": VAULT_ENTROPY_MISSING, "severity": "crit", "subject": "host",
-                    "evidence": {"reason": "missing", "path": path}}
-        if not self._crypto.acl_is_tight(path):
-            return {"code": VAULT_ENTROPY_MISSING, "severity": "crit", "subject": "host",
-                    "evidence": {"reason": "acl_loosened", "path": path}}
-        return None
+            reason = "missing"
+        elif not self._crypto.acl_is_tight(path):
+            reason = "acl_loosened"
+        else:
+            return None
+        return {"code": VAULT_ENTROPY_MISSING, "severity": "crit", "subject": "host",
+                "evidence": {"reason": reason, "path": path}}
 
     # ---------------------------------------------------------------- 内部
     def _abs_blob(self, rel: str) -> str:
@@ -135,13 +136,8 @@ class Vault:
 
     # ---------------------------------------------------------------- #7 列表
     def list(self, *, scope: Optional[str] = None, include_deleted: bool = False) -> list[dict[str, Any]]:
-        sql = "SELECT * FROM vault_index WHERE 1=1"
-        params: list[Any] = []
-        if scope:
-            sql, _ = sql + " AND scope=?", params.append(scope)
-        if not include_deleted:
-            sql += " AND deleted_ms IS NULL"
-        rows = self._db.query(sql + " ORDER BY name", tuple(params))
+        filters = ((bool(scope), "scope=?", scope), (not include_deleted, "deleted_ms IS NULL"))
+        rows = filtered_rows(self._db, "SELECT * FROM vault_index WHERE 1=1", filters, "name")
         return [VaultEntry(r["name"], r["scope"], r["version"], r["owner"], r["created_ms"], r["updated_ms"],
                            r["last_read_ms"], r["read_count"], bool(r["suspect"]), r["deleted_ms"]).view() for r in rows]
 

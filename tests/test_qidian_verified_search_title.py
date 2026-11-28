@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 
 from qtrade_agent.adapters.qidian.ui import QidianUi, load_profiles
+from tests.test_qidian_private_direct_identity import native_profile_pages, native_search_fixture
 from tests.test_qidian_ui import PKG, Clk, UiFakeAdb, acct, node, tree
 
 
@@ -28,7 +29,9 @@ class VerifiedTitleAdb(UiFakeAdb):
     """独立模拟搜索→卡片→聊天，卡片没有尚未经实测的 chat_title 控件。"""
 
     def __init__(self, *, row_name=NAME, card_uid=UID, chat_name=NAME,
-                 decoy="category", card_name=None, after_input_name=None):
+                 decoy="category", card_name=None, after_input_name=None, peer_uid=None, after_input_uid=None):
+        self.peer_uid = peer_uid
+        self.after_input_uid = after_input_uid
         super().__init__()
         self.row_name = row_name
         self.card_uid = card_uid
@@ -65,7 +68,11 @@ class VerifiedTitleAdb(UiFakeAdb):
                       bounds="[20,260][250,300]", clickable="false") + '</node>')
         return tree(node(rid=f"{PKG}:id/et_search_keyword", text=self.query), *decoys, row)
 
+    @native_profile_pages
     async def shell(self, serial, cmd):
+        native = native_search_fixture(self, cmd)
+        if native is not None:
+            return native
         if cmd.startswith("am start"):
             self.cmds.append(cmd)
             self.stage = "main"
@@ -141,12 +148,12 @@ async def test_verified_result_alias_allows_send_when_store_is_placeholder_missi
 
 @pytest.mark.parametrize("decoy", ["category", "other_row", "outside_bounds"])
 async def test_title_outside_selected_result_bounds_cannot_authorize_another_chat(decoy):
-    ui, adb = make_ui(decoy=decoy, chat_name=DECOY)
+    ui, adb = make_ui(peer_uid="876543210", decoy=decoy, chat_name=DECOY)
 
     outcome = await ui.send(acct(), UID, BODY)
 
     assert not outcome.ok
-    assert outcome.reason == "session_mismatch"
+    assert outcome.reason in {"session_mismatch", "private_identity_unverified"}
     assert outcome.evidence["where"] == "before_input"
     assert adb.typed == [UID]
     assert adb.sent == []
@@ -166,12 +173,13 @@ async def test_search_alias_cannot_override_mismatching_card_identity(card_uid):
 
 
 async def test_missing_trusted_alias_rejects_even_when_current_chat_has_a_title():
-    ui, adb = make_ui(row_name="", store_name=UID)
+    ui, adb = make_ui(peer_uid="876543210", row_name="", store_name=UID)
 
     outcome = await ui.send(acct(), UID, BODY)
 
     assert not outcome.ok
-    assert outcome.reason == "session_mismatch"
+    assert outcome.reason in {"session_mismatch", "private_identity_unverified"}
+    assert outcome.evidence["where"] == "before_input"
     assert adb.typed == [UID]
     assert adb.sent == []
 
@@ -195,12 +203,12 @@ async def test_legacy_card_title_still_sends_without_search_or_store_alias():
 
 
 async def test_verified_search_alias_does_not_bypass_second_session_guard():
-    ui, adb = make_ui(after_input_name=DECOY)
+    ui, adb = make_ui(after_input_uid="876543210", after_input_name=DECOY)
 
     outcome = await ui.send(acct(), UID, BODY)
 
     assert not outcome.ok
-    assert outcome.reason == "session_mismatch"
+    assert outcome.reason in {"session_mismatch", "private_identity_unverified"}
     assert outcome.evidence["where"] == "before_send"
     assert adb.typed == [UID, BODY]
     assert adb.sent == []

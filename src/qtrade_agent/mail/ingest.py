@@ -8,62 +8,30 @@
 高危 op(目录 ``danger:true``)一律 ``202 待确认``(``CONFIRM_REQUIRED``),确认**不在邮件链路内闭环**(§2.3.6;v1 只有控制台一条通道)。
 """
 from __future__ import annotations
-
-import hashlib
-import json
-import logging
-from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any, Callable, Optional
 
-from ..events import iso8601
 from ..maintenance import DiskFullError
-from ..models import Command, CommandError, CommandOrigin, CommandResult, RESULT_CODES
 from .catalog import Catalog
-from .codes import (ACCEPTED, CONFIRM_REQUIRED, DONE, DUPLICATE, DUPLICATE_NONCE, EXPIRED, INGEST_ERROR,
-                    MAIL_ALERT_CODES, MAIL_PARSE_FAILED, MAIL_SENDER_DENIED, MAIL_WATERMARK_STALLED,
-                    OP_DENIED, OUT_OF_SCOPE, OVERSIZE, PARSE_FAILED, RECEIPT_SKIPPED, RECEIVED,
-                    REASON_NOT_ALLOWED, ROUTE_MISMATCH, SENDER_DENIED, SIG_INVALID, TARGET_NOT_FOUND, UNSUPPORTED)
+from .codes import (
+    ACCEPTED, CONFIRM_REQUIRED, DONE, MAIL_PARSE_FAILED, MAIL_SENDER_DENIED, OP_DENIED,
+    PARSE_FAILED, REASON_NOT_ALLOWED, ROUTE_MISMATCH, SENDER_DENIED, TARGET_NOT_FOUND, UNSUPPORTED,
+    DUPLICATE, INGEST_ERROR, MAIL_ALERT_CODES, OUT_OF_SCOPE, OVERSIZE, RECEIVED,
+)
+from .command_receipts import IDEM_KEY_MAX, PendingCommand, IngestResult, log, CommandReceipts
+from .command_validation import CommandValidation, _args_hash
 from .config import MailConfig
 from .fetcher import RawMail
 from .mail_store import MailStore
-from .parser import (ParsedCommand, ParsedMail, parse_command_body, parse_mime, pick_image_attachment,
-                     subject_in_scope, title_line_regex)
-from .routes import MailRoute, RouteTable
-from .sign import args_digest, command_canonical, receipt_canonical, sign_header, verify
+from .parser import (
+    ParsedMail, parse_command_body, pick_image_attachment, parse_mime, subject_in_scope,
+    title_line_regex,
+)
+from .routes import RouteTable
+from .sign import args_digest
 from .templates import scope_subject_prefixes
 
-log = logging.getLogger("qtrade.mail.ingest")
 
-IDEM_KEY_MAX = 128          # 02 `idempotency` 的 CHECK:改写加前缀后仍须 ≤128(99c C-01)
-
-
-def _args_hash(args: dict[str, Any]) -> str:
-    """与 ``bus.canonical_args_hash`` 同一套规范化(键序升序、无多余空白、UTF-8),两处必须同一份算法。"""
-    return hashlib.sha256(json.dumps(args, ensure_ascii=False, sort_keys=True,
-                                     separators=(",", ":")).encode("utf-8")).hexdigest()
-
-
-@dataclass
-class PendingCommand:
-    """已过三道闸、等着进总线的一条(``mail_inbox.status='ACCEPTED'``)。"""
-    inbox_id: int
-    command: Command
-    route: MailRoute
-    parsed: ParsedCommand
-    reply_to: str
-    in_reply_to: Optional[str]
-
-
-@dataclass
-class IngestResult:
-    status: str
-    inbox_id: Optional[int] = None
-    reason: str = ""
-    notes: list[str] = field(default_factory=list)
-
-
-class MailIngest:
+class MailIngest(CommandValidation, CommandReceipts):
     """一个 ``mailbox_key`` 一个实例;``ingest_raw`` 同步落库到终态或 ``ACCEPTED``,``dispatch`` 异步进总线。"""
 
     def __init__(self, mail_store: MailStore, routes: RouteTable, cfg: MailConfig, *, store: Any,
@@ -134,7 +102,6 @@ class MailIngest:
                 else self.ms.inbox_by_uid(mail.mailbox, mail.folder, mail.uidvalidity, mail.uid or 0))
         if seen is not None:
             return IngestResult(status=str(seen["status"]), inbox_id=int(seen["id"]))
-
         parsed = parse_mime(mail.raw)
         now = self.clock()
         base: dict[str, Any] = {
@@ -224,22 +191,21 @@ class MailIngest:
                 return err
             self.ms.inbox_update(inbox_id, sig_ok=1, nonce=pc.nonce or None)
 
+        def reject(status, stored_reason, code, error, *, reason=""):
+            self._finish(inbox_id, status, stored_reason)
+            self._send_receipt(inbox_id, route, parsed, pc, code=code, error=error)
+            return IngestResult(status=status, inbox_id=inbox_id, reason=reason)
+
         # ── 路由归属(§2.15.1):`账号` 必须属于该路由覆盖的账号集合
         acct = self.store.get_account(pc.account_id)
         channel = acct["channel"] if acct else pc.channel
         if not route.covers(pc.account_id, channel):
-            self._finish(inbox_id, ROUTE_MISMATCH, "route_mismatch:该账号不属于收到本封的路由")
-            self._send_receipt(inbox_id, route, parsed, pc, code="TARGET_NOT_FOUND",
-                               error="该账号不属于收到本封邮件的路由")
-            return IngestResult(status=ROUTE_MISMATCH, inbox_id=inbox_id)
+            return reject(ROUTE_MISMATCH, "route_mismatch:该账号不属于收到本封的路由",
+                          "TARGET_NOT_FOUND", "该账号不属于收到本封邮件的路由")
         if acct is None:
-            self._finish(inbox_id, TARGET_NOT_FOUND, "target_not_found:账号不存在")
-            self._send_receipt(inbox_id, route, parsed, pc, code="TARGET_NOT_FOUND", error=f"账号不存在:{pc.account_id}")
-            return IngestResult(status=TARGET_NOT_FOUND, inbox_id=inbox_id)
+            return reject(TARGET_NOT_FOUND, "target_not_found:账号不存在", "TARGET_NOT_FOUND", f"账号不存在:{pc.account_id}")
         if pc.channel and pc.channel != acct["channel"]:
-            self._finish(inbox_id, DONE, "invalid_args:通道与账号实际通道不符")
-            self._send_receipt(inbox_id, route, parsed, pc, code="INVALID_ARGS", error="通道与账号实际通道不符")
-            return IngestResult(status=DONE, inbox_id=inbox_id)
+            return reject(DONE, "invalid_args:通道与账号实际通道不符", "INVALID_ARGS", "通道与账号实际通道不符")
 
         # ── op 与参数(§2.8:取值集合与参数名唯一来源 = 02 §3.10 能力目录)
         cap = self.catalog.get(pc.op)
@@ -254,15 +220,11 @@ class MailIngest:
         # ── 闸 ③:allow_ops(默认 = 所有 danger=false;danger=true 须逐条显式配置)
         if pc.op not in self.catalog.expand_allow_ops(inb.allow_ops):
             reason = REASON_NOT_ALLOWED + f"op {pc.op} 不在 allow_ops"
-            self._finish(inbox_id, OP_DENIED, reason)
-            self._send_receipt(inbox_id, route, parsed, pc, code="FORBIDDEN", error="该操作未被允许经邮件触发")
-            return IngestResult(status=OP_DENIED, inbox_id=inbox_id, reason=reason)
+            return reject(OP_DENIED, reason, "FORBIDDEN", "该操作未被允许经邮件触发", reason=reason)
 
         args, arg_err = self._coerce_args(cap, pc)
         if arg_err is not None:
-            self._finish(inbox_id, DONE, f"invalid_args:{arg_err.reason}")
-            self._send_receipt(inbox_id, route, parsed, pc, code="INVALID_ARGS", error=arg_err.message)
-            return IngestResult(status=DONE, inbox_id=inbox_id, reason=arg_err.reason)
+            return reject(DONE, f"invalid_args:{arg_err.reason}", "INVALID_ARGS", arg_err.message, reason=arg_err.reason)
         if cap.op.startswith("send_") and parsed.attachments:
             att = pick_image_attachment(parsed.attachments, args.get("image") if isinstance(args.get("image"), str) else None)
             if att is not None:
@@ -296,220 +258,3 @@ class MailIngest:
                                            parsed=pc, reply_to=parsed.from_addr,
                                            in_reply_to=parsed.rfc_message_id))
         return IngestResult(status=ACCEPTED, inbox_id=inbox_id)
-
-    # ------------------------------------------------------------------ 验签
-    def _verify_signature(self, inbox_id: int, route: MailRoute, parsed: ParsedMail, pc: ParsedCommand,
-                          short: Optional[str]) -> Optional[IngestResult]:
-        inb = route.inbound
-        if not (pc.signature and pc.timestamp and pc.nonce):
-            self._finish(inbox_id, SIG_INVALID, "sig_invalid:缺少签名/时间戳/随机数", sig_ok=0)
-            return IngestResult(status=SIG_INVALID, inbox_id=inbox_id)
-        key = inb.hmac.get(short or "")
-        if key is None:
-            self._finish(inbox_id, SIG_INVALID, "sig_invalid:该发件人没有登记指令密钥", sig_ok=0)
-            return IngestResult(status=SIG_INVALID, inbox_id=inbox_id)
-        # 时间容差(§2.3.4):邮件是异步的,默认 600 s
-        try:
-            ts = datetime.fromisoformat(pc.timestamp.replace("Z", "+00:00"))
-            drift = abs(self.clock() / 1000 - ts.timestamp())
-        except ValueError:
-            self._finish(inbox_id, PARSE_FAILED, "timestamp:不是合法 ISO 8601")
-            return IngestResult(status=PARSE_FAILED, inbox_id=inbox_id)
-        if drift > inb.sig_time_tolerance_s:
-            self._finish(inbox_id, EXPIRED, f"expired:时间戳与 Agent 时钟差 {int(drift)} s")
-            self._alert(MAIL_PARSE_FAILED, subject=f"inbox:{inbox_id}", evidence={"reason": "expired"})
-            return IngestResult(status=EXPIRED, inbox_id=inbox_id)
-        # 防重放:(from_addr, nonce) 唯一(同 nonce 不同 req_id 是重放攻击)
-        seen = self.ms.inbox_nonce_seen(parsed.from_addr, pc.nonce)
-        if seen is not None and int(seen["id"]) != inbox_id:
-            self._finish(inbox_id, DUPLICATE_NONCE, "duplicate_nonce:随机数 24h 内重复")
-            return IngestResult(status=DUPLICATE_NONCE, inbox_id=inbox_id)
-        # ``args`` 用**解析出的原始对象**(展开形式值一律字符串),与发起方(附录 A)算的那份逐字相同;
-        # 类型转型发生在验签之后的 ``_coerce_args``,不影响签名。
-        canonical = command_canonical(
-            req_id=pc.req_id, account_id=pc.account_id, op=pc.op, session=pc.session, args=pc.args,
-            timestamp=pc.timestamp, nonce=pc.nonce,
-            attachments=[{"name": a.name, "bytes": a.data} for a in parsed.attachments])
-        if not verify(canonical, self.secret_of(key.secret_ref), pc.signature):
-            self._finish(inbox_id, SIG_INVALID, "sig_invalid:签名不符", sig_ok=0)
-            self._alert(MAIL_PARSE_FAILED, subject=f"inbox:{inbox_id}", evidence={"reason": "sig_invalid"})
-            return IngestResult(status=SIG_INVALID, inbox_id=inbox_id)
-        return None
-
-    # ------------------------------------------------------------------ 参数校验(同一份 args_schema,与 HTTP 入口同一条路)
-    def _coerce_args(self, cap: Any, pc: ParsedCommand) -> tuple[dict[str, Any], Optional[CommandError]]:
-        props = cap.properties
-        args: dict[str, Any] = {}
-        for k, v in pc.args.items():
-            if k not in props:
-                if not cap.additional_properties:
-                    return {}, CommandError(f"未知参数 {k}", reason="unknown_property", details=[{"pointer": f"/{k}"}])
-                args[k] = v
-                continue
-            want = str((props[k] or {}).get("type") or "string")
-            if isinstance(v, str) and want in ("integer", "number", "boolean"):
-                try:
-                    args[k] = (int(v) if want == "integer" else float(v) if want == "number"
-                               else v.strip().lower() in ("true", "1", "是"))
-                except ValueError:
-                    return {}, CommandError(f"参数 {k} 类型不符", reason="type_mismatch", details=[{"pointer": f"/{k}"}])
-            else:
-                args[k] = v
-        for req in cap.required:
-            if req not in args:
-                return {}, CommandError(f"缺少必填参数 {req}", reason="missing_property", details=[{"pointer": f"/{req}"}])
-        return args, None
-
-    def _build_command(self, pc: ParsedCommand, args: dict[str, Any], idem_key: str,
-                       parsed: ParsedMail, cap: Any) -> Command:
-        """§2.8 邮件字段 ↔ ``Command`` 字段的搬运(本表只定搬运,不定义任何 op 的语义)。"""
-        inb_max = self.cfg.inbound.max_timeout_ms
-        timeout = pc.timeout_ms if pc.timeout_ms is not None else 30000
-        return Command(
-            account_id=pc.account_id, op=pc.op, args=args, idempotency_key=idem_key,
-            confirm=(pc.confirm if (pc.confirm is not None and cap.confirmable) else True),
-            timeout_ms=min(timeout, inb_max),
-            origin=CommandOrigin(transport="email", actor="mail:" + parsed.from_addr, ip=None),
-            submitted_at_ms=self.clock())
-
-    # ------------------------------------------------------------------ 幂等(§2.5 第 4 层)
-    def _idempotency_check(self, inbox_id: int, route: MailRoute, parsed: ParsedMail, pc: ParsedCommand,
-                           idem_key: str, args: dict[str, Any]) -> Optional[IngestResult]:
-        # 未确认前重投仍停在同一条待确认记录(不重复开待确认,§2.3.6「幂等」行)
-        row = self.ms.inbox_by_req(req_id=pc.req_id, from_addr=parsed.from_addr, exclude_id=inbox_id,
-                                   status=CONFIRM_REQUIRED)
-        if row is not None:
-            self.ms.inbox_update(inbox_id, status=DUPLICATE, first_inbox_id=int(row["id"]),
-                                 reason="duplicate:同 req_id 仍在待确认")
-            return IngestResult(status=DUPLICATE, inbox_id=inbox_id)
-
-        first = self.ms.inbox_by_req(req_id=pc.req_id, from_addr=parsed.from_addr, exclude_id=inbox_id)
-        prev = self.store.idem_get(pc.account_id, idem_key)
-        if first is None and prev is None:
-            return None
-        args_hash = _args_hash(args)
-        # 「同参数」的判据 = 把**首封已验签的 body_text 重解析**出来的 args 再算一次(与 approve 同一条路,R6-22);
-        # 首封行不在了(已被行清理)就退到 `idempotency.args_hash`。
-        prev_hash = self._args_hash_of_row(first) if first is not None else (prev or {}).get("args_hash")
-        if prev_hash is not None and prev_hash != args_hash:
-            # §2.5「边界」:同 req_id 不同参数 ⇒ **两者都不执行**,回执 INVALID_ARGS
-            self._finish(inbox_id, DUPLICATE, "req_id_reused_with_different_body",
-                                 first_inbox_id=int(first["id"]) if first else None)
-            self._send_receipt(inbox_id, route, parsed, pc, code="INVALID_ARGS",
-                               error="指令ID 已被使用且内容不同,请换新 ID")
-            return IngestResult(status=DUPLICATE, inbox_id=inbox_id, reason="req_id_reused_with_different_body")
-        self._finish(inbox_id, DUPLICATE, "duplicate:同 req_id 同参数的重投",
-                             first_inbox_id=int(first["id"]) if first else None)
-        # **回执照发**(发起方重投多半是没收到回执),内容取首封的 CommandResult
-        trace = (prev or {}).get("trace_id") or (first or {}).get("trace_id")
-        result = self.store.get_command_result(trace) if trace else None
-        self._send_receipt(inbox_id, route, parsed, pc, code="IDEMPOTENT_REPLAY",
-                           message_id=((result or {}).get("data") or {}).get("message_id"), trace_id=trace)
-        return IngestResult(status=DUPLICATE, inbox_id=inbox_id)
-
-    def _args_hash_of_row(self, row: dict[str, Any]) -> Optional[str]:
-        """重解析首封的 ``body_text`` 得到它当初的 args(参数来源只有这一处,不另存一份快照)。"""
-        pc = parse_command_body(row.get("body_text") or "", template=self.cfg.template_in,
-                                subject=row.get("subject") or "")
-        if not pc.ok:
-            return None
-        cap = self.catalog.get(pc.op)
-        if cap is None:
-            return None
-        args, err = self._coerce_args(cap, pc)
-        return None if err is not None else _args_hash(args)
-
-    def _maybe_replay_receipt(self, inbox_id: int, first: dict[str, Any], parsed: ParsedMail) -> None:
-        """第 2/3 层去重命中时的回执:仍按「重投多半是没收到回执」补一封(§2.5 第 4 层同义)。"""
-        if self.sender is None or not first.get("req_id"):
-            return
-        route = self.routes.lookup(None, None)
-        if route is None:
-            return
-        pc = ParsedCommand(ok=True, req_id=str(first.get("req_id") or ""),
-                           account_id=str(first.get("account_id") or ""), op=str(first.get("op") or ""))
-        self._send_receipt(inbox_id, route, parsed, pc, code="IDEMPOTENT_REPLAY", trace_id=first.get("trace_id"))
-
-    # ------------------------------------------------------------------ 回执(§2.4.2)
-    def _send_receipt(self, inbox_id: int, route: MailRoute, parsed: ParsedMail, pc: ParsedCommand, *,
-                      code: str, ok: Optional[bool] = None, error: Optional[str] = None,
-                      source: Optional[str] = None, message_id: Optional[str] = None,
-                      cost_ms: int = 0, trace_id: Optional[str] = None, suffix: str = "") -> Optional[int]:
-        if self.sender is None:
-            return None
-        retryable, needs_human = RESULT_CODES.get(code, (False, False))
-        ok_flag = ok if ok is not None else code in ("OK", "DELIVERED", "IDEMPOTENT_REPLAY")
-        now = self.clock()
-        executed_at = iso8601(now)
-        values = {
-            "指令ID": pc.req_id or "-", "账号": pc.account_id or "-", "操作": pc.op or "-",
-            "会话": pc.session or "-", "送达状态": code, "结果": "成功" if ok_flag else "失败",
-            "确认方式": source or "-", "消息ID": message_id or "-", "耗时毫秒": str(cost_ms),
-            "追踪ID": trace_id or "-", "错误": error or "-",
-            "可重试": "是" if retryable else "否", "需人工": "是" if needs_human else "否",
-            "执行时间": executed_at, "签名": "-",
-        }
-        short = route.inbound.short_name_of(parsed.from_addr)
-        key = route.inbound.hmac.get(short or "")
-        if key is not None:
-            canonical = receipt_canonical(req_id=pc.req_id, account_id=pc.account_id, op=pc.op,
-                                          delivery_status=code, trace_id=trace_id or "-", executed_at=executed_at)
-            values["签名"] = sign_header(canonical, self.secret_of(key.secret_ref))
-        ctx = {"template_version": self.cfg.template_version, "account_id": pc.account_id,
-               "op": pc.op, "req_id": pc.req_id, "result_code": code}
-        return self.sender.enqueue_receipt(route=route, to_addr=parsed.from_addr, ctx=ctx, values=values,
-                                           inbox_id=inbox_id, in_reply_to=parsed.rfc_message_id,
-                                           suffix=suffix, now_ms=now)
-
-    def send_receipt_for_result(self, item: PendingCommand, result: CommandResult, *, suffix: str = "") -> None:
-        """``CommandResult`` → 回执(§2.8 末:``code`` → ``送达状态``、``ok`` → ``结果``、``source`` → ``确认方式``)。"""
-        parsed_stub = ParsedMail(rfc_message_id=item.in_reply_to, from_addr=item.reply_to, to_addrs="",
-                                 subject="", date_ms=None, body_text="")
-        self._send_receipt(item.inbox_id, item.route, parsed_stub, item.parsed, code=result.code, ok=result.ok,
-                           error=(result.error.message if result.error else None), source=result.source,
-                           message_id=(result.data or {}).get("message_id"), cost_ms=result.cost_ms,
-                           trace_id=result.trace_id, suffix=suffix)
-
-    # ------------------------------------------------------------------ 进总线
-    async def dispatch(self, bus: Any) -> list[CommandResult]:
-        """把 ``ACCEPTED`` 的逐条投总线;拿到 ``CommandResult`` 后落 ``DONE`` 并发回执。
-
-        D-2(§2.8 末):账号在登录阶段时 bus 立即回 ``LOGIN_REQUIRED``(``needs_human``),**不排队**;
-        回执马上发出(``需人工：是``),``mail_inbox.status=DONE``。
-        """
-        out: list[CommandResult] = []
-        items, self.pending = self.pending, []
-        for item in items:
-            result = await bus.submit(item.command)
-            self._finish(item.inbox_id, DONE, f"done:{result.code}",
-                         command_id=result.trace_id, trace_id=result.trace_id)
-            if item.command.confirm is False:
-                # §2.3.5:`确认=false` 或发起方不要回执 ⇒ RECEIPT_SKIPPED
-                self._finish(item.inbox_id, RECEIPT_SKIPPED)
-            else:
-                self.send_receipt_for_result(item, result)
-            out.append(result)
-        return out
-
-    # ------------------------------------------------------------------ §5 毒邮件隔离
-    def _isolate(self, mail: RawMail, err: Exception) -> None:
-        """照 ibquote ``process_uid``:第 1 次抛出(暂态给一次免费重试);第 2 次落 ``INGEST_ERROR`` 留痕行并推进水位;
-
-        第 3 次 → ``MAIL_WATERMARK_STALLED`` 告警。计数落库 ``fail_count``(进程重启不归零)。
-        """
-        row = (self.ms.inbox_by_uidl(mail.mailbox, mail.uidl) if mail.uidl
-               else self.ms.inbox_by_uid(mail.mailbox, mail.folder, mail.uidvalidity, mail.uid or 0))
-        if row is None:
-            self.ms.inbox_insert(
-                mailbox=mail.mailbox, protocol=mail.protocol, folder=mail.folder, uid=mail.uid,
-                uidvalidity=mail.uidvalidity, uidl=mail.uidl,
-                rfc_message_id=f"ingest-error-{mail.mailbox}-{mail.folder}-{mail.uid or mail.uidl}",
-                from_addr="", subject="", received_ms=self.clock(), size_bytes=mail.size_bytes,
-                body_sha256=f"ingest-error-{mail.uid or mail.uidl}", status=INGEST_ERROR,
-                reason=f"ingest_error:{type(err).__name__}", fail_count=1)
-            return
-        n = self.ms.inbox_fail_bump(int(row["id"]))
-        self._finish(int(row["id"]), INGEST_ERROR, f"ingest_error:{type(err).__name__}")
-        if n >= 3:
-            self._alert(MAIL_WATERMARK_STALLED, subject=f"mailbox:{mail.mailbox}",
-                        evidence={"fail_count": n, "uid": mail.uid, "uidl": mail.uidl})

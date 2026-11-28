@@ -1,6 +1,5 @@
 """Read-only deployment-volume queries in the installing user's Windows session."""
 from __future__ import annotations
-
 import base64
 import json
 import ntpath
@@ -9,7 +8,6 @@ import re
 import subprocess
 
 from . import hidden_process_kwargs, require_windows
-
 
 WINDOWS_VOLUME_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'

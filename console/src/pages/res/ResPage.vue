@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage, useExclusiveAction } from '@/stores/load-state'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
@@ -27,7 +28,7 @@ const accounts = useAccountsStore()
 const cleanupJob = ref<string | null>(null)
 const cleanupResult = ref('')
 const cleanupSucceeded = ref(false)
-const busy = ref(false)
+const { busy, run: runAction } = useExclusiveAction(error => message.error(errorMessage(error)))
 const consoleRssMb = ref<number | null>(null)
 const cleanupLockedUntil = ref(0)
 const now = ref(Date.now())
@@ -63,14 +64,12 @@ async function refresh(): Promise<void> {
 }
 async function runCleanup(): Promise<void> {
   if (busy.value || cleanupJob.value || Date.now() < cleanupLockedUntil.value) return
-  busy.value = true
-  try {
+  await runAction(async () => {
     const result = await resourcesApi.cleanupRun()
     cleanupJob.value = result.job_id
     cleanupLockedUntil.value = Date.now() + 60000
     cleanupResult.value = ''
-  } catch (error) { message.error(error instanceof Error ? error.message : String(error)) }
-  finally { busy.value = false }
+  })
 }
 function onCleanupDone(job: Job): void {
   cleanupSucceeded.value = job.state === 'succeeded'

@@ -4,8 +4,7 @@
 (docs/check-truth-tables.py ⑩ 只查文档之间,代码这份靠 tests/test_config_matches_docs.py 对账)。
 """
 from __future__ import annotations
-
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 from .hmac_inbound import HmacConfig
@@ -302,41 +301,24 @@ class AgentConfig:
         """从 tomllib.load() 的字典构造;缺省键取默认值(00 §5:所有配置项有默认值,缺省即可跑)。"""
         def pick(section: dict[str, Any] | None, klass):
             section = section or {}
-            names = klass.__dataclass_fields__.keys()
-            vals = {k: section[k] for k in names if k in section}
+            vals = {k: section[k] for k in klass.__dataclass_fields__ if k in section}
             for tup_key in ("unauth_health_sources", "console_origins", "container_restart_backoff_s", "webhook_backoff_ms", "public_ip_probe_urls", "qidian_hosts"):
                 if tup_key in vals and isinstance(vals[tup_key], list):
                     vals[tup_key] = tuple(vals[tup_key])
             return klass(**vals)
         adapters = d.get("adapters") or {}
-        return cls(
-            bus=pick(d.get("bus"), BusConfig),
-            qidian=pick(adapters.get("qidian"), QidianAdapterConfig),
-            messages=pick(d.get("messages"), MessagesConfig),
-            health=pick(d.get("health"), HealthConfig),
-            api=pick(d.get("api"), ApiConfig),
-            events=pick(d.get("events"), EventsConfig),
-            db=pick(d.get("db"), DbConfig),
-            runtime=pick(d.get("runtime"), RuntimeConfig),
-            pool=pick(d.get("pool"), PoolConfig),
-            winagent=pick(d.get("winagent"), WinAgentConfig),
-            wechat=pick(d.get("wechat"), WechatConfig),
-            accounts=pick(d.get("accounts"), AccountsConfig),
-            qq=pick(adapters.get("qq"), QQAdapterConfig),
-            wechat_adapter=pick(adapters.get("wechat"), WechatAdapterConfig),
-            media=pick(d.get("media"), MediaConfig),
-            net=pick(d.get("net"), NetConfig),
-            retention=pick(d.get("retention"), RetentionConfig),
-            backup=pick(d.get("db"), BackupConfig),
-            webhook=pick(d.get("events"), WebhookConfig),
-            hmac=pick(d.get("api"), HmacConfig),
-            calib=pick(d.get("pool"), CalibrationConfig),
-            mail=MailConfig.from_toml_dict({**(d.get("mail") or {}), "retention": d.get("retention")}),
-            jobs=pick(d.get("jobs"), JobsConfig),
-            monitor=pick(d.get("monitor"), MonitorConfig),
-            device_profiles=pick(d.get("device_profiles"), DeviceProfilesConfig),
-            probe=pick(d.get("probe"), ProbeConfig),
-        )
+        adapter_keys = {"qidian": "qidian", "qq": "qq", "wechat_adapter": "wechat"}
+        shared_sections = {"backup": "db", "webhook": "events", "hmac": "api", "calib": "pool"}
+        values = {}
+        for setting in fields(AgentConfig):
+            name = setting.name
+            if name == "mail":
+                values[name] = MailConfig.from_toml_dict({**(d.get("mail") or {}), "retention": d.get("retention")})
+            else:
+                section = adapters.get(adapter_keys[name]) if name in adapter_keys else d.get(shared_sections.get(name, name))
+                # Postponed field annotations name the section factories exposed by this module.
+                values[name] = pick(section, globals()[setting.type])
+        return cls(**values)
 
     def quota_mb(self, channel: str) -> int:
         """建表初始配额(真值在 resource_pools.quota_json,C-43;这里只供首次建行)。"""

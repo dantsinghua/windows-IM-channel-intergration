@@ -89,11 +89,17 @@ class Bridge:
         self.order, self.published = [], []
         self.ledger = Ledger(self.order)
         self.adapters = {"oss": SimpleNamespace(publish_contacts=lambda payload: None)}
+        self.last_publication_errors = []
 
     def publish_native(self, data, historical=False):
         self.order.append(("publish", data["event_id"]))
         self.published.append(deepcopy(data))
         self.ledger.pending.discard(data["event_id"])
+
+    last_poll_at = None
+
+    def receive_only(self, limit=50):
+        return {"processed": 0, "received": 0, "errors": [], "receive_only": True}
 
     def run_once(self):
         return {"processed": 0, "errors": []}

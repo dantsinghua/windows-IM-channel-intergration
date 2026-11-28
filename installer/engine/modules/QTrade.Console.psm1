@@ -80,10 +80,7 @@ function Install-QtResumeShortcut {
         §2.5.1:UAC 被拒或需重启时,开始菜单留「继续安装 QTrade」→ 落盘引擎 `/QT_MODE=resume`。
     #>
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string] $EnginePath,
-        [string] $StartMenuRoot
-    )
+    param([Parameter(Mandatory)][string] $EnginePath, [string] $StartMenuRoot)
     if (-not $StartMenuRoot) { $StartMenuRoot = Join-Path (Get-QtEnvironmentPath -Name 'ProgramData') 'Microsoft\Windows\Start Menu\Programs' }
     $menuDir = Join-Path $StartMenuRoot $script:QtStartMenuFolder
     return (New-QtShortcut -LinkPath (Join-Path $menuDir '继续安装 QTrade.lnk') -TargetPath $EnginePath -Arguments '/QT_MODE=resume' -Description '继续未完成的 QTrade 安装')
@@ -188,10 +185,7 @@ function Write-QtInstallSummary {
         🔴 §2.14 M1-19 验收要求「两份 summary 除时间戳外逐行相同」——故字段顺序固定、不含随机量。
     #>
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string] $Path,
-        [Parameter(Mandatory)] $Summary
-    )
+    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)] $Summary)
     $lines = @()
     $lines += ('生成时间: {0}' -f (Get-QtIso8601))
     foreach ($k in @('package_version', 'kernel_version', 'wsl_version', 'distro', 'images', 'winagent',

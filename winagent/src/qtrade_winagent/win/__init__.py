@@ -8,7 +8,6 @@
   (见 ``winagent/README.md`` 的「须在 Windows 真机验证清单」)。
 """
 from __future__ import annotations
-
 import subprocess
 import sys
 from typing import Sequence

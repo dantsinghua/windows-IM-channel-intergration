@@ -4,6 +4,7 @@ BeforeAll {
     $modules = $env:QT_REMAINING_TEST_MODULES
     if (-not $modules) { $modules = Join-Path $PSScriptRoot '..\engine\modules' }
     Import-Module (Join-Path $modules 'QTrade.Stage.psm1') -DisableNameChecking -ErrorAction Stop
+    . (Join-Path $PSScriptRoot 'QTrade.Remediation20261102.DirectoryFakes.ps1')
     function New-StageAsset {
         param([string] $Relative, [string] $Content)
         $path = Join-Path $script:StageRoot $Relative
@@ -55,6 +56,7 @@ Describe 'Clean reinstall validates payload, consent and precise ownership befor
         $script:ArpKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{9B2F1C64-2F1E-4E1A-9A1B-0C7A5E3D1B02}_is1'
         $script:ServicePresent = $true
         $script:Effects = New-Object Collections.Generic.List[string]
+        Initialize-B3DirectoryFakes -Root $base -PathAcl
         Mock -ModuleName QTrade.Stage Set-QtInstallRootAcl { [pscustomobject]@{ Ok = $true; Changed = $false; Problems = @() } }
         Mock -ModuleName QTrade.Stage Get-QtServiceStatus { 'Stopped' }
         Mock -ModuleName QTrade.Stage Get-QtEnvironmentPath { Join-Path $TestDrive 'unused-user-profile' }

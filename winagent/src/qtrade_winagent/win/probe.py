@@ -5,7 +5,6 @@
 只有 ``connections()``(``netstat -ano``)是 Windows 专有。
 """
 from __future__ import annotations
-
 import asyncio
 import socket
 import ssl

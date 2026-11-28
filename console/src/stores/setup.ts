@@ -8,6 +8,7 @@
  * 告知只在偏好设置里按需查看(`loadNotice` / `ack` 保留给那条入口),改版重勾(原 05 §6.1 末句)一并退役。
  */
 import { defineStore } from 'pinia'
+import { useLoadState } from './load-state'
 import { ref, watch } from 'vue'
 import { systemApi } from '@/api/client'
 
@@ -40,38 +41,27 @@ const STEP_KEY = 'qt.setup.step'
 /** 向导共四步(R6-84):0 连接服务 · 1 检查环境 · 2 添加账号 · 3 准备完成 */
 export const SETUP_LAST_STEP = 3
 
-function readStep(): number {
-  try {
-    const n = Number(globalThis.sessionStorage?.getItem(STEP_KEY))
-    if (Number.isInteger(n) && n >= 0 && n <= SETUP_LAST_STEP) return n
-  } catch {
-    // 隐私模式 / 站点数据被禁:退回第 1 步,不让读存储把向导整页打断
-  }
-  return 0
+type BrowserStorage = 'localStorage' | 'sessionStorage'
+
+function storedValue(storage: BrowserStorage, key: string): string | null {
+  try { return globalThis[storage]?.getItem(key) ?? null } catch { return null }
 }
 
-function writeStep(v: number): void {
-  try {
-    globalThis.sessionStorage?.setItem(STEP_KEY, String(v))
-  } catch {
+function saveValue(storage: BrowserStorage, key: string, value: string): void {
+  try { globalThis[storage]?.setItem(key, value) } catch {
     // 写不进就只留在内存里;这次不跳步,下次刷新才可能回到第 1 步
   }
 }
 
-function readDoneMirror(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(DONE_MIRROR_KEY) === 'true'
-  } catch {
-    return false
-  }
+function readStep(): number {
+  // 隐私模式 / 站点数据被禁:退回第 1 步,不让读存储把向导整页打断
+  const n = Number(storedValue('sessionStorage', STEP_KEY))
+  return Number.isInteger(n) && n >= 0 && n <= SETUP_LAST_STEP ? n : 0
 }
 
-function writeDoneMirror(v: boolean): void {
-  try {
-    globalThis.localStorage?.setItem(DONE_MIRROR_KEY, v ? 'true' : 'false')
-  } catch {
-    // 存储不可用:不影响主流程(Electron 里真值本来就在 console.toml)
-  }
+function writeDoneMirror(done: boolean): void {
+  // 存储不可用:不影响主流程(Electron 里真值本来就在 console.toml)
+  saveValue('localStorage', DONE_MIRROR_KEY, String(done))
 }
 
 export const useSetupStore = defineStore('setup', () => {
@@ -82,13 +72,12 @@ export const useSetupStore = defineStore('setup', () => {
    */
   const step = ref(readStep())
   // sync:刷新可能紧跟在改步之后,等下一拍再写就来不及
-  watch(step, writeStep, { flush: 'sync' })
+  watch(step, value => saveValue('sessionStorage', STEP_KEY, String(value)), { flush: 'sync' })
   const noticeText = ref('')
   const noticeVersion = ref('')
   const acked = ref(false)
   const ackMs = ref<number | null>(null)
-  const loading = ref(false)
-  const error = ref<string | null>(null)
+  const { loading, error, runLoad } = useLoadState()
 
   async function loadConfig(): Promise<void> {
     try {
@@ -101,25 +90,18 @@ export const useSetupStore = defineStore('setup', () => {
     } catch {
       // 读 console.toml 失败:退回本机镜像,不能让它把 App 的启动序列(装守卫、绑事件)整条打断
     }
-    done.value = readDoneMirror()
+    done.value = storedValue('localStorage', DONE_MIRROR_KEY) === 'true'
   }
 
-  async function loadNotice(): Promise<void> {
-    loading.value = true
-    error.value = null
-    try {
-      const n = await systemApi.notice()
+  function loadNotice(): Promise<void> {
+    // #86 后端未就绪:向导要能显示错误 + 重试,不白屏(文案空 → 页面提示)
+    return runLoad(() => systemApi.notice(), n => {
       noticeText.value = n.text
       noticeVersion.value = n.notice_version
       ackMs.value = typeof n.ack_ms === 'number' ? n.ack_ms : null
       // 告知版本升高后需要重新勾选(05 §6.1)
       acked.value = !!n.acked_version && n.acked_version === n.notice_version
-    } catch (e) {
-      // #86 后端未就绪:向导要能显示错误 + 重试,不白屏(文案空 → 页面提示)
-      error.value = e instanceof Error ? e.message : String(e)
-    } finally {
-      loading.value = false
-    }
+    })
   }
 
   /** 偏好设置里按需确认当前版本的告知(#87);以 Agent 为准,写完重读一次,不让界面记住一个服务端没落下的勾 */

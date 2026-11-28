@@ -8,10 +8,7 @@
 #requires -Version 5.1
 Set-StrictMode -Version Latest
 
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Native.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Exit.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.State.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Log.psm1') -DisableNameChecking
+. (Join-Path $PSScriptRoot 'QtPart-ModuleImports.ps1') 'Native' 'Exit' 'State' 'Log'
 
 $script:QtBundledWeChatVersion = '4.1.12.26'        # docs/03 §7 [wechat] bundled_version(P-18)
 $script:QtWeChatBackupCopyMaxGB = 5                 # docs/03 §2.9.3 第 3 步 backup_mode=auto 的分界
@@ -252,37 +249,25 @@ function Get-QtWeChatPlan {
         [bool] $UserApproved = $false,
         [ValidateSet('auto', 'copy', 'rename', 'skip')][string] $BackupMode = 'auto'
     )
-    if ($Mode -eq 'skip') {
-        return [pscustomobject]@{ Action = 'BLOCK'; NeedBackup = $false; NeedReinstall = $false; NeedSelect = $false; Reason = 'user_skipped' }
+    $plan = [pscustomobject]@{
+        Action = 'BLOCK'; NeedBackup = $false; NeedReinstall = $false; NeedSelect = $false; Reason = ''
     }
-    switch ($Match) {
-        'SUPPORTED' {
-            return [pscustomobject]@{ Action = 'KEEP'; NeedBackup = $false; NeedReinstall = $false; NeedSelect = $false; Reason = '' }
-        }
-        'MULTIPLE_INSTALLS' {
-            # 需要用户选一处;没人选就不动任何一处(§2.9.3 末:其余不卸、不改)
-            if (-not $UserApproved) {
-                return [pscustomobject]@{ Action = 'BLOCK'; NeedBackup = $false; NeedReinstall = $false; NeedSelect = $true; Reason = 'awaiting_selection' }
-            }
-            return [pscustomobject]@{ Action = 'SELECT_ONE'; NeedBackup = $false; NeedReinstall = $false; NeedSelect = $true; Reason = '' }
-        }
-        'NOT_INSTALLED' {
-            if (-not $UserApproved) {
-                return [pscustomobject]@{ Action = 'BLOCK'; NeedBackup = $false; NeedReinstall = $false; NeedSelect = $false; Reason = 'declined_fresh_install' }
-            }
-            # 首装无需备份(§2.9.3 方案①「NOT_INSTALLED 首装(无需备份)」)
-            return [pscustomobject]@{ Action = 'REINSTALL_BUNDLED'; NeedBackup = $false; NeedReinstall = $true; NeedSelect = $false; Reason = 'fresh_install' }
-        }
-        default {
-            # UNSUPPORTED_NEWER / UNSUPPORTED_OLDER
-            if (-not $UserApproved) {
-                return [pscustomobject]@{ Action = 'BLOCK'; NeedBackup = $false; NeedReinstall = $false; NeedSelect = $false; Reason = 'declined_reinstall' }
-            }
-            return [pscustomobject]@{
-                Action = 'REINSTALL_BUNDLED'; NeedBackup = ($BackupMode -ne 'skip'); NeedReinstall = $true; NeedSelect = $false; Reason = ''
-            }
-        }
-    }
+    if ($Mode -eq 'skip') { $plan.Reason = 'user_skipped' }
+    elseif ($Match -eq 'SUPPORTED') { $plan.Action = 'KEEP' }
+    elseif ($Match -eq 'MULTIPLE_INSTALLS') {
+        # 需要用户选一处;没人选就不动任何一处(§2.9.3 末:其余不卸、不改)
+        $plan.NeedSelect = $true
+        if ($UserApproved) { $plan.Action = 'SELECT_ONE' } else { $plan.Reason = 'awaiting_selection' }
+    } elseif ($UserApproved) {
+        $plan.Action = 'REINSTALL_BUNDLED'
+        $plan.NeedReinstall = $true
+        # 首装无需备份(§2.9.3 方案①「NOT_INSTALLED 首装(无需备份)」)
+        if ($Match -eq 'NOT_INSTALLED') { $plan.Reason = 'fresh_install' }
+        # UNSUPPORTED_NEWER / UNSUPPORTED_OLDER
+        else { $plan.NeedBackup = $BackupMode -ne 'skip' }
+    } elseif ($Match -eq 'NOT_INSTALLED') { $plan.Reason = 'declined_fresh_install' }
+    else { $plan.Reason = 'declined_reinstall' }
+    return $plan
 }
 
 function Select-QtWeChatBackupMode {

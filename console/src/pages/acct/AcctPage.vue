@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@/stores/load-state'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Modal, message } from 'ant-design-vue'
@@ -48,7 +49,7 @@ async function removeAccount(account: Account): Promise<void> {
   } catch (error) {
     const alreadyGone = error instanceof ApiFailure && (error.status === 404 || error.code === 'TARGET_NOT_FOUND')
     if (!alreadyGone) {
-      message.error(error instanceof Error ? error.message : String(error))
+      message.error(errorMessage(error))
       return
     }
   }
@@ -64,7 +65,7 @@ async function cancelPending(): Promise<void> {
     okType: 'danger', okText: '确认取消', cancelText: '继续绑定',
     onOk: async () => {
       try { const result = await accountsApi.loginCancel(target, loginSessionId); message.info(result.stale ? '该次登录尝试已结束' : '绑定已取消，槽位已释放') }
-      catch (error) { message.error(error instanceof Error ? error.message : String(error)) }
+      catch (error) { message.error(errorMessage(error)) }
       finally { await resources.load() }
     },
   })
@@ -78,7 +79,7 @@ function forceRelease(): void {
     okButtonProps: { 'data-testid': T.wechatHolderForceReleaseConfirm } as never,
     onOk: async () => {
       try { await accountsApi.switchNew(true); message.success('已接管槽位'); await Promise.all([accounts.load(), resources.load()]) }
-      catch (error) { message.error(error instanceof Error ? error.message : String(error)) }
+      catch (error) { message.error(errorMessage(error)) }
     },
   })
 }

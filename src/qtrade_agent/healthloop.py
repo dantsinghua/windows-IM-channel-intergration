@@ -10,7 +10,6 @@
   (b) root 态:``whoami != root`` ⇒ 触发一次 ``ensure_root``(它自己发 warn ``QIDIAN_NOT_ROOT``、单独计数),永不升 crit、不计入 (a)。
 """
 from __future__ import annotations
-
 import asyncio
 import logging
 import time
@@ -23,6 +22,7 @@ from .alerts import (ACCOUNT_OFFLINE, AUTO_RESTART_EXHAUSTED, CONTAINER_OOM_KILL
 from .ids import ulid
 from .events import iso8601
 from .config import AgentConfig
+from .health_containers import ContainerChecks
 
 log = logging.getLogger("qtrade.healthloop")
 
@@ -40,7 +40,7 @@ class RestartState:
     history: list[int] = field(default_factory=list)
 
 
-class HealthLoop:
+class HealthLoop(ContainerChecks):
     def __init__(self, *, store, runtime, accounts, alerts, health, cfg: AgentConfig, clock: Callable[[], int] = lambda: int(time.time() * 1000)):
         self._store = store
         self._runtime = runtime
@@ -60,12 +60,9 @@ class HealthLoop:
 
     # ------------------------------------------------------------------ 公共
     def _watched(self, states=WATCH_STATES) -> list[dict[str, Any]]:
-        out = []
-        for r in self._store.list_accounts():
-            if r["host"] != "wsl" or not r["enabled"] or r.get("desired_state") != "running" or r["state"] not in states:
-                continue
-            out.append(r)
-        return out
+        return [row for row in self._store.list_accounts()
+                if row["host"] == "wsl" and row["enabled"] and row.get("desired_state") == "running"
+                and row["state"] in states]
 
     @staticmethod
     def _serial(row: dict[str, Any]) -> str:
@@ -73,78 +70,11 @@ class HealthLoop:
 
     def checks(self) -> dict[str, str]:
         """``/system/health.checks`` 的 H04/H05/H06:任一账号 firing ⇒ firing;没跑过 ⇒ unknown。"""
-        out = {}
+        out = dict.fromkeys(("H04", "H05", "H06"), "unknown")
         for code, key in ((H04_CONTAINER_EXITED, "H04"), (H05_BOOT_INCOMPLETE, "H05"), (H06_ADB_OFFLINE, "H06")):
-            if not self.last[key]:
-                out[key] = "unknown"
-            else:
+            if self.last[key]:
                 out[key] = "firing" if any(k[0] == code for k in self._alerts.active) else "ok"
         return out
-
-    # ------------------------------------------------------------------ H04
-    async def check_containers(self) -> None:
-        now = self._clock()
-        backoff = list(self.cfg.health.container_restart_backoff_s)
-        for row in self._watched():
-            aid = row["id"]
-            subject = f"account:{aid}"
-            if self._accounts.busy(aid) or self._accounts.qq_login_pending(aid):
-                continue                                             # 启动/停止/扫码收尾进行中不判，避免拆容器的空档被写成「容器不存在」
-            info = await self._runtime.inspect(row, fresh=True)
-            self.last["H04"][aid] = {"running": info.running, "checked_ms": now}
-            if info.exists and info.running:
-                if self._alerts.is_firing(H04_CONTAINER_EXITED, subject):
-                    self._alerts.resolve(H04_CONTAINER_EXITED, subject=subject, account_id=aid)
-                continue
-            # 本应 running 的容器退出 / 不存在
-            st = self.restart.setdefault(aid, RestartState(window_start_ms=now))
-            if now - st.window_start_ms >= 3600_000:                 # restart_count 每小时清零(02 §5)
-                st.count, st.window_start_ms, st.exhausted, st.next_ms = 0, now, False, None
-                self._alerts.resolve(AUTO_RESTART_EXHAUSTED, subject=subject, account_id=aid)
-            if row["state"] != "error":
-                self._accounts.transition(aid, "error", state_code="CONTAINER_EXIT",
-                                          state_reason=f"容器退出 exit code {info.exit_code}" if info.exists else "容器不存在")
-            if info.oom_killed:
-                self._alerts.firing(CONTAINER_OOM_KILLED, subject=subject, account_id=aid,
-                                    evidence={"memory_max_mb": row.get("mem_limit_mb"), "exit_code": info.exit_code}, hint_actions=["open_acct_detail"])
-            self._alerts.firing(H04_CONTAINER_EXITED, subject=subject, account_id=aid,
-                                evidence={"exit_code": info.exit_code, "oom_killed": info.oom_killed, "restart_count": st.count,
-                                          "exhausted": st.exhausted, "next_restart_ms": st.next_ms})
-            if st.count >= self.cfg.health.container_restart_max:
-                if not st.exhausted:
-                    st.exhausted = True
-                    log.error("账号 %s 容器反复退出,已达 %d 次上限,停止自动重启", aid, st.count)
-                    self._alerts.firing(H04_CONTAINER_EXITED, subject=subject, account_id=aid,
-                                        evidence={"exit_code": info.exit_code, "oom_killed": info.oom_killed, "restart_count": st.count, "exhausted": True})
-                # 02 §3.7 / §5:超限停止自愈并推独立码 AUTO_RESTART_EXHAUSTED(crit);每小时清零时 resolved(R6-57 ②)
-                self._alerts.firing(AUTO_RESTART_EXHAUSTED, subject=subject, account_id=aid, hint_actions=["open_acct_detail"],
-                                    evidence={"restart_count": st.count, "max": self.cfg.health.container_restart_max,
-                                              "window_start_at": iso8601(st.window_start_ms), "exit_code": info.exit_code})
-                continue                                             # 超限:停止自愈
-            if st.next_ms is None:
-                st.next_ms = now + backoff[min(st.count, len(backoff) - 1)] * 1000
-            if now >= st.next_ms:
-                st.count += 1
-                st.history.append(now)
-                st.next_ms = None
-                try:
-                    await self._accounts.start(aid, actor="system:health")
-                except Exception as e:                                # 预算/状态不满足:下轮再看
-                    log.warning("H04 自动重拉 %s 未受理: %s", aid, e)
-
-    # ------------------------------------------------------------------ H05(稳态)
-    async def check_boot(self) -> None:
-        now = self._clock()
-        for row in self._watched(("running", "degraded")):
-            if row["channel"] != "qidian" or self._accounts.busy(row["id"]):
-                continue
-            aid, subject = row["id"], f"account:{row['id']}"
-            v = (await self._runtime._adb.shell(self._serial(row), "getprop sys.boot_completed")).strip()
-            self.last["H05"][aid] = {"boot_completed": v, "checked_ms": now}
-            if v == "1":
-                self._alerts.resolve(H05_BOOT_INCOMPLETE, subject=subject, account_id=aid)
-            else:
-                self._alerts.firing(H05_BOOT_INCOMPLETE, subject=subject, account_id=aid, evidence={"boot_completed": v, "phase": "steady"})
 
     # ------------------------------------------------------------------ 微信两条(05 §2.5.4 第 4/5 行)
     KEY_RETRY_PER_HOUR = 3          # 05 §2.5.4:chatlog 挂但微信在线 ⇒ 自动重试取钥,每小时上限
@@ -298,9 +228,8 @@ class HealthLoop:
             else:
                 self._runtime.qidian_root_fail_streak[aid] = 0
                 self._alerts.resolve(QIDIAN_NOT_ROOT, subject=subject, account_id=aid)
-        if failed and any(self.h06_fail_streak[r["id"]] >= 3 for r in failed):
-            if await self._recover_adb_shared(devices):
-                return
+        if any(self.h06_fail_streak[r["id"]] >= 3 for r in failed) and await self._recover_adb_shared(devices):
+            return
         for row in failed:
             current = self._store.get_account_full(row["id"])
             if not self._adb_row_active(current) or self._accounts.busy(row["id"]):

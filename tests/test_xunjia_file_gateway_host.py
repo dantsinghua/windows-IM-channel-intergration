@@ -23,6 +23,10 @@ def assemble(tmp_path, *, same_queue=False):
     carrier = InstitutionTransport(binding, inbound, outbound, root / 'publication.sqlite3',
         role='collector', institution_owner='synthetic-owner')
     store = SimpleNamespace(outbox_seq_bounds=lambda: (0, 0))
+    store.list_accounts = lambda *, channel: (
+        [{"id": "fixture-slot", "channel": "qidian", "self_uid": binding.account_uid, "state": "running"}]
+        if channel == "qidian" else []
+    )
     bus = SimpleNamespace(supports_xunjia_v22_guard=True)
     port = QTradeNativePort(binding=binding, store=store, bus=bus, loop=asyncio.get_running_loop(),
         legacy_inbox_disabled=lambda: True, execution_permission=ledger.permission)
@@ -44,7 +48,13 @@ def test_current_carrier_keeps_inactive_native_guard_closed(tmp_path):
                             native_reconcile=host.port.native_reconcile, object_store=object())
         assert host.port.execution_permission == host.permission
         assert not host.permission({}) and not host._active
-        assert host.bridge.native_send({'business_version': '2.2'})['status'] == 'failed'
+        from server.file_gateway_transport import CollectorNotReady
+        from unittest.mock import patch
+        
+        with patch.object(host.port, "native_send", side_effect=AssertionError("inactive native port was called")) as blocked_send:
+            with pytest.raises(CollectorNotReady, match="^COLLECTOR_NOT_READY$"):
+                host.bridge.native_send({'business_version': '2.2'})
+            blocked_send.assert_not_called()
     asyncio.run(run())
 
 

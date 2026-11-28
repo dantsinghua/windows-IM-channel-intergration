@@ -17,11 +17,8 @@ interface Field { key: string; label: string; required: boolean; schema: JsonSch
 const fields = computed<Field[]>(() => {
   const props_ = props.schema?.properties ?? {}
   const req = new Set(props.schema?.required ?? [])
-  return Object.entries(props_).map(([key, s]) => ({
-    key,
-    label: s.title ?? key,
-    required: req.has(key),
-    schema: s,
+  return Object.entries(props_).map(([key, schema]) => ({
+    key, label: schema.title ?? key, required: req.has(key), schema,
   }))
 })
 
@@ -52,55 +49,41 @@ function setJson(key: string, text: string): void {
 
 <template>
   <a-form layout="vertical" :data-testid="T.form">
-    <a-form-item
-      v-for="f in fields"
-      :key="f.key"
+    <a-form-item v-for="f in fields" :key="f.key"
       :label="f.label + (f.required ? ' *' : '')"
       :validate-status="isInvalid(f.key) ? 'error' : undefined"
       :help="isInvalid(f.key) ? '请检查该字段' : f.schema.description"
     >
       <div class="qt-row">
-        <a-select
-          v-if="kind(f.schema) === 'enum'"
-          class="qt-grow"
+        <a-select v-if="kind(f.schema) === 'enum'" class="qt-grow"
           :data-testid="T.field(f.key)"
           :value="modelValue[f.key]"
           :options="(f.schema.enum ?? []).map((v) => ({ value: v, label: String(v) }))"
           @change="(v: unknown) => set(f.key, v)"
         />
-        <a-switch
-          v-else-if="kind(f.schema) === 'boolean'"
+        <a-switch v-else-if="kind(f.schema) === 'boolean'"
           :data-testid="T.field(f.key)"
           :checked="!!modelValue[f.key]"
           @change="(v: unknown) => set(f.key, !!v)"
         />
-        <a-input-number
-          v-else-if="kind(f.schema) === 'number'"
-          class="qt-grow"
+        <a-input-number v-else-if="kind(f.schema) === 'number'" class="qt-grow"
           :data-testid="T.field(f.key)"
           :value="modelValue[f.key] as number"
-          :min="f.schema.minimum"
-          :max="f.schema.maximum"
+          :min="f.schema.minimum" :max="f.schema.maximum"
           @change="(v: unknown) => set(f.key, v)"
         />
-        <a-textarea
-          v-else-if="kind(f.schema) === 'object'"
-          class="qt-grow qt-mono"
+        <a-textarea v-else-if="kind(f.schema) === 'object'" class="qt-grow qt-mono"
           :data-testid="T.field(f.key)"
           :rows="4"
           :value="jsonText(modelValue[f.key])"
           @change="(e: any) => setJson(f.key, e.target.value)"
         />
-        <a-input
-          v-else
-          class="qt-grow"
+        <a-input v-else class="qt-grow"
           :data-testid="T.field(f.key)"
           :value="modelValue[f.key] as string"
           @change="(e: any) => set(f.key, e.target.value)"
         />
-        <a-button
-          v-if="f.key === 'session'"
-          size="small"
+        <a-button v-if="f.key === 'session'" size="small"
           :data-testid="T.sessionPick"
           @click="emit('pick-session', f.key)"
         >从会话列表选</a-button>

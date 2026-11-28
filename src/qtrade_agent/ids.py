@@ -1,6 +1,5 @@
 """ID 生成 —— 规格:docs/00 §6(ULID;``msg_``/``ls_`` 前缀;trace_id/run_id 裸 ULID)。纯标准库实现。"""
 from __future__ import annotations
-
 import os
 import time
 

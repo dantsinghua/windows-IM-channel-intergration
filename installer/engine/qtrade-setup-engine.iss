@@ -74,9 +74,11 @@ FinishedHeadingLabel=QTrade 安装完成
 Source: "run-step.ps1";     DestDir: "{app}\install\engine";         Flags: ignoreversion
 Source: "lang\*.isl";       DestDir: "{app}\install\engine\lang";    Flags: ignoreversion
 Source: "modules\*.psm1";   DestDir: "{app}\install\engine\modules"; Flags: ignoreversion
+Source: "modules\QtPart-*.ps1";   DestDir: "{app}\install\engine\modules"; Flags: ignoreversion
 Source: "run-step.ps1";     Flags: dontcopy ignoreversion
 Source: "lang\*.isl";       Flags: dontcopy ignoreversion
 Source: "modules\*.psm1";   Flags: dontcopy ignoreversion
+Source: "modules\QtPart-*.ps1";   Flags: dontcopy ignoreversion
 
 [Code]
 // ───────────────────────────────────────────────────────────────────────────
@@ -199,63 +201,8 @@ const
 //    下面的记录按 x86 布局写:指针/句柄一律 4 字节 Cardinal,STARTUPINFOW = 68 字节、无填充。
 // ⚠️ EnableFsRedirection 对 external 调用**无效**(Inno 帮助原话),32 位进程直接 CreateProcess
 //    System32\cmd.exe 会被重定向到 SysWOW64 —— 所以用 Sysnative\cmd.exe(见 RunStep)。
-type
-  TQtStartupInfo = record
-    cb: Cardinal;
-    lpReserved: Cardinal;
-    lpDesktop: Cardinal;
-    lpTitle: Cardinal;
-    dwX: Cardinal;
-    dwY: Cardinal;
-    dwXSize: Cardinal;
-    dwYSize: Cardinal;
-    dwXCountChars: Cardinal;
-    dwYCountChars: Cardinal;
-    dwFillAttribute: Cardinal;
-    dwFlags: Cardinal;
-    wShowWindow: Word;
-    cbReserved2: Word;
-    lpReserved2: Cardinal;
-    hStdInput: Cardinal;
-    hStdOutput: Cardinal;
-    hStdError: Cardinal;
-  end;
-  TQtProcessInfo = record
-    hProcess: Cardinal;
-    hThread: Cardinal;
-    dwProcessId: Cardinal;
-    dwThreadId: Cardinal;
-  end;
-  TQtMsg = record
-    hwnd: Cardinal;
-    message: Cardinal;
-    wParam: Cardinal;
-    lParam: Cardinal;
-    time: Cardinal;
-    ptX: Integer;
-    ptY: Integer;
-  end;
-
 // BOOL 形参一律按 Cardinal 传 0/1,返回值按 Cardinal 收、与 0 比(不赌 Boolean 的 4 字节扩展)
-function CreateProcessW(lpApplicationName: Cardinal; lpCommandLine: String;
-  lpProcessAttributes, lpThreadAttributes: Cardinal; bInheritHandles: Cardinal;
-  dwCreationFlags: Cardinal; lpEnvironment: Cardinal; lpCurrentDirectory: Cardinal;
-  var lpStartupInfo: TQtStartupInfo; var lpProcessInformation: TQtProcessInfo): Cardinal;
-  external 'CreateProcessW@kernel32.dll stdcall';
-function WaitForSingleObject(hHandle: Cardinal; dwMilliseconds: Cardinal): Cardinal;
-  external 'WaitForSingleObject@kernel32.dll stdcall';
-function GetExitCodeProcess(hProcess: Cardinal; var lpExitCode: Cardinal): Cardinal;
-  external 'GetExitCodeProcess@kernel32.dll stdcall';
-function TerminateProcess(hProcess: Cardinal; uExitCode: Cardinal): Cardinal;
-  external 'TerminateProcess@kernel32.dll stdcall';
-function CloseHandle(hObject: Cardinal): Cardinal;
-  external 'CloseHandle@kernel32.dll stdcall';
-function PeekMessageW(var lpMsg: TQtMsg; hWnd: Cardinal; wMsgFilterMin, wMsgFilterMax, wRemoveMsg: Cardinal): Cardinal;
-  external 'PeekMessageW@user32.dll stdcall';
-function TranslateMessage(var lpMsg: TQtMsg): Cardinal;
-  external 'TranslateMessage@user32.dll stdcall';
-function DispatchMessageW(var lpMsg: TQtMsg): Cardinal;
-  external 'DispatchMessageW@user32.dll stdcall';
+#include "code\qt-process-api.inc"
 
 const
   QT_WAIT_TIMEOUT        = 258;         // WaitForSingleObject 返回 WAIT_TIMEOUT
@@ -267,6 +214,7 @@ const
 
 var
   OptMode: String;
+  OptResumeIntent: String;
   OptAcceptShutdown: Boolean;
   OptAcceptCleanReinstall: Boolean;
   OptStageRoot: String;
@@ -309,54 +257,16 @@ var
   StepCancelRequested: Boolean;
 
 // ── 命令行解析 ─────────────────────────────────────────────────────────────
-function GetSwitchValue(const Prefix: String; const Default: String): String;
-var
-  I: Integer;
-  S: String;
-begin
-  Result := Default;
-  for I := 1 to ParamCount do
-  begin
-    S := ParamStr(I);
-    if (Length(S) >= Length(Prefix)) and
-       (CompareText(Copy(S, 1, Length(Prefix)), Prefix) = 0) then
-    begin
-      Result := Copy(S, Length(Prefix) + 1, Length(S));
-      Exit;
-    end;
-  end;
-end;
+#include "code\qt-command-line.inc"
 
-function GetSwitchBool(const Prefix: String; const Default: Boolean): Boolean;
-var
-  V: String;
-begin
-  if Default then V := GetSwitchValue(Prefix, '1') else V := GetSwitchValue(Prefix, '0');
-  Result := (V = '1') or (CompareText(V, 'true') = 0) or (CompareText(V, 'yes') = 0);
-end;
 
 // 读「--name value」这种成对参数(§2.13 的 --restore-data);没给回空串。
-function GetPairedArgValue(const Name: String): String;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 1 to ParamCount - 1 do
-    if CompareText(ParamStr(I), Name) = 0 then
-    begin
-      Result := ParamStr(I + 1);
-      Exit;
-    end;
-end;
 
-function IsSilentRun(): Boolean;
-begin
-  Result := WizardSilent();
-end;
 
 procedure ParseCommandLine();
 begin
   OptMode               := GetSwitchValue(SW_QT_MODE, 'install');
+  OptResumeIntent := 'resume';
   OptAcceptCleanReinstall := GetSwitchBool('/QT_ACCEPT_CLEAN_REINSTALL=', False);
   OptStageRoot := ExtractFileDir(ExtractFileDir(ExtractFileDir(ExpandConstant('{srcexe}'))));
   if CompareText(OptStageRoot, ExpandConstant('{commonappdata}\QTrade')) = 0 then
@@ -417,9 +327,6 @@ begin
       if C = 'n' then Decoded := Decoded + #10
       else if C = 'r' then Decoded := Decoded + #13
       else if C = 't' then Decoded := Decoded + #9
-      else if C = '\' then Decoded := Decoded + '\'
-      else if C = '"' then Decoded := Decoded + '"'
-      else if C = '/' then Decoded := Decoded + '/'
       else if C = 'b' then Decoded := Decoded + #8
       else if C = 'f' then Decoded := Decoded + #12
       else if (C = 'u') and (I + 5 <= Length(Raw)) then
@@ -448,51 +355,10 @@ begin
   Result := Decoded;
 end;
 
-function JsonInt(const Json, Key: String; const Default: Integer): Integer;
-var
-  P, Q: Integer;
-  Pat, S: String;
-begin
-  Result := Default;
-  Pat := '"' + Key + '":';
-  P := Pos(Pat, Json);
-  if P = 0 then Exit;
-  P := P + Length(Pat);
-  Q := P;
-  while (Q <= Length(Json)) and (Pos(Json[Q], '-0123456789') > 0) do Q := Q + 1;
-  S := Copy(Json, P, Q - P);
-  if S <> '' then Result := StrToIntDef(S, Default);
-end;
+#include "code\qt-json-fields.inc"
 
-function JsonBool(const Json, Key: String): Boolean;
-var
-  P: Integer;
-  Pat: String;
-begin
-  Pat := '"' + Key + '":true';
-  P := Pos(Pat, Json);
-  Result := P > 0;
-end;
 
 // ── 调 PowerShell 派发器 ───────────────────────────────────────────────────
-function JsonQuoted(const Value: String): String;
-var
-  I, Code: Integer;
-  Hex: String;
-begin
-  Hex := '0123456789abcdef';
-  Result := '"';
-  for I := 1 to Length(Value) do begin
-    Code := Ord(Value[I]);
-    if Value[I] = '"' then Result := Result + '\"'
-    else if Value[I] = '\' then Result := Result + '\\'
-    else if (Code < 32) or (Code > 126) then
-      Result := Result + '\u' + Hex[(Code div 4096) + 1] +
-        Hex[((Code div 256) mod 16) + 1] + Hex[((Code div 16) mod 16) + 1] + Hex[(Code mod 16) + 1]
-    else Result := Result + Value[I];
-  end;
-  Result := Result + '"';
-end;
 
 function BuildOptionsJson(): String;
 var
@@ -500,6 +366,7 @@ var
 begin
   S := '{';
   S := S + '"mode":' + JsonQuoted(OptMode);
+  S := S + ',"resume_intent":' + JsonQuoted(OptResumeIntent);
   if OptAcceptCleanReinstall then S := S + ',"accept_clean_reinstall":true' else S := S + ',"accept_clean_reinstall":false';
   if OptAcceptShutdown then S := S + ',"accept_shutdown":true' else S := S + ',"accept_shutdown":false';
   if OptAcceptReboot then S := S + ',"accept_reboot":true' else S := S + ',"accept_reboot":false';
@@ -534,20 +401,6 @@ begin
   Result := S;
 end;
 
-function ReadLastLine(const FileName: String): String;
-var
-  Lines: TArrayOfString;
-  I: Integer;
-begin
-  Result := '';
-  if not LoadStringsFromFile(FileName, Lines) then Exit;
-  for I := GetArrayLength(Lines) - 1 downto 0 do
-    if Trim(Lines[I]) <> '' then
-    begin
-      Result := Trim(Lines[I]);
-      Exit;
-    end;
-end;
 
 // FailWith 在后面定义(它要调 RunStep('diag')),这里先前向声明,供 EnsureEngineScripts / RunStep 用
 procedure FailWith(const Code: Integer; const Msg: String); forward;
@@ -559,7 +412,8 @@ procedure EnsureEngineScripts();
 var
   FindRec: TFindRec;
   Tmp, Qte, ModDir, Err: String;
-  Copied: Integer;
+  Copied, Part: Integer;
+  Mask: String;
 begin
   if EngineScriptsReady then Exit;
   Err := '';
@@ -577,19 +431,29 @@ begin
     end;
     if Err = '' then
     begin
-      ExtractTemporaryFiles('*.psm1');
-      if FindFirst(Tmp + '\*.psm1', FindRec) then
-      try
-        repeat
-          if FileCopy(Tmp + '\' + FindRec.Name, ModDir + '\' + FindRec.Name, False) then
-            Copied := Copied + 1
-          else
-            Err := '无法复制 ' + FindRec.Name + ' 到 ' + ModDir;
-        until (Err <> '') or (not FindNext(FindRec));
-      finally
-        FindClose(FindRec);
+      for Part := 0 to 1 do
+      begin
+        case Part of
+          0: Mask := '*.psm1';
+          1: Mask := 'QtPart-*.ps1';
+        end;
+        ExtractTemporaryFiles(Mask);
+        Copied := 0;
+        if FindFirst(Tmp + '\' + Mask, FindRec) then
+        try
+          repeat
+            if FileCopy(Tmp + '\' + FindRec.Name, ModDir + '\' + FindRec.Name, False) then
+              Copied := Copied + 1
+            else
+              Err := '无法复制 ' + FindRec.Name + ' 到 ' + ModDir;
+          until (Err <> '') or (not FindNext(FindRec));
+        finally
+          FindClose(FindRec);
+        end;
+        if (Err = '') and (Part = 0) and (Copied = 0) then Err := '安装包里没有找到任何引擎模块(*.psm1)';
+        if (Err = '') and (Copied = 0) then Err := 'Missing engine dependency: ' + Mask;
+        if Err <> '' then Break;
       end;
-      if (Err = '') and (Copied = 0) then Err := '安装包里没有找到任何引擎模块(*.psm1)';
     end;
   except
     Err := GetExceptionMessage();
@@ -774,6 +638,16 @@ begin
 end;
 
 // §2.6.3 的确认页要列出「当前检测到正在运行的发行版」与 Docker Desktop 状态。
+procedure FailLastStep();
+begin
+  FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
+end;
+
+procedure RequireStep(const StepName: String);
+begin
+  if not RunStep(StepName) then FailLastStep();
+end;
+
 function GetRunningDistros(): String;
 var
   OutFile, PsExe, WslExe, PsScript, PsParams: String;
@@ -987,35 +861,53 @@ end;
 
 function ResumeStepIndex(const StepName: String): Integer;
 begin
-  Result := 0;
-  if StepName = ST_WSL_FEATURE then Result := 1
+  Result := -1;
+  if StepName = ST_PAYLOAD_STAGED then Result := 0
+  else if StepName = ST_WSL_FEATURE then Result := 1
   else if StepName = ST_WSL_MSI then Result := 2
   else if StepName = ST_KERNEL_STAGED then Result := 3
   else if StepName = ST_WSLCONFIG_WRITTEN then Result := 4
   else if StepName = ST_KERNEL_VERIFIED then Result := 5
   else if StepName = ST_DISTRO_IMPORTED then Result := 6
-  else if (StepName = ST_WINAGENT_INSTALLED) or (StepName = ST_IMAGES_LOADED) then Result := 7
+  else if StepName = ST_WINAGENT_INSTALLED then Result := 7
+  else if StepName = ST_IMAGES_LOADED then Result := 8
   else if StepName = ST_CLIENTS_CHECKED then Result := 9
   else if StepName = ST_SELFTEST_OK then Result := 10
   else if StepName = ST_DONE then Result := 11;
 end;
 
+#include "code\qt-resume.inc"
+
+
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   StateName: String;
   ResumeStep: String;
+  ResumeAction: String;
+  ReturnStep: String;
+  OriginalFailureJson: String;
+  OriginalFailureExit: Integer;
   ResumeIndex: Integer;
   Answer: Integer;
+  PrecheckRetried: Boolean;
 begin
   if CurStep <> ssInstall then Exit;
+  PrecheckRetried := False;
 
   // 0) 引擎自检:`Global\QTradeSetup` 互斥体、清残留 kcheck、决定从哪步续跑(§2.12)
-  if not RunStep('bootstrap') then
-    FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
+  RequireStep('bootstrap');
+  if OptStageRoot = '' then CheckResumeAction();
+  ResumeAction := JsonStr(LastStepJson, 'resume_action');
+  ReturnStep := JsonStr(LastStepJson, 'return_step');
   ResumeStep := JsonStr(LastStepJson, 'resume_step');
+  if (OptStageRoot = '') and (ResumeStep = ST_PRECHECK) then
+  begin
+    RunResumePrecheck(ResumeStep, ResumeAction);
+    PrecheckRetried := True;
+  end;
   // Verify a switched kernel before any write-time baseline or precheck reset.
-  if (OptStageRoot = '') and ((CompareText(OptMode, 'verify-kernel') = 0) or
-     ((CompareText(OptMode, 'resume') = 0) and (ResumeStep = ST_KERNEL_VERIFIED))) then
+  if (OptStageRoot = '') and (ResumeAction = 'VERIFY_TARGET') then
   begin
     if not RunStep('verify-kernel') then
       FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
@@ -1024,8 +916,7 @@ begin
 
   if CompareText(OptMode, 'uninstall') = 0 then
   begin
-    if not RunStep('uninstall') then
-      FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
+    RequireStep('uninstall');
     ExitProcess(OK);
   end;
 
@@ -1037,14 +928,13 @@ begin
 
   if CompareText(OptMode, 'repair') = 0 then
   begin
-    if not RunStep('repair') then
-      FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
+    RequireStep('repair');
     ExitProcess(OK);
   end;
 
   // 1) PRECHECK(§2.4)——只读;失败即停,机上除 logs\ 外无落盘
   WizardForm.StatusLabel.Caption := '正在检查运行环境…';
-  if (OptStageRoot <> '') or (ResumeStepIndex(ResumeStep) = 0) then
+  if (OptStageRoot <> '') or ((ResumeStepIndex(ResumeStep) = 0) and (not PrecheckRetried)) then
     if not RunStep(ST_PRECHECK) then
       FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
 
@@ -1052,8 +942,7 @@ begin
   if OptStageRoot <> '' then
   begin
     WizardForm.StatusLabel.Caption := '正在校验独立暂存安装包…';
-    if not RunStep(ST_PAYLOAD_STAGED) then
-      FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
+    RequireStep(ST_PAYLOAD_STAGED);
     if not RunStep('clean-reinstall') then
     begin
       if (JsonStr(LastStepJson, 'reason') <> 'CLEAN_REINSTALL_CONFIRM_REQUIRED') or IsSilentRun() then
@@ -1063,10 +952,13 @@ begin
         '确定清空 QTrade 并重新安装吗？', mbConfirmation, MB_YESNO or MB_DEFBUTTON2);
       if Answer <> IDYES then ExitProcess(E_INSTALL_WAIT_USER);
       OptAcceptCleanReinstall := True;
-      if not RunStep('clean-reinstall') then
-        FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
+      RequireStep('clean-reinstall');
     end;
+    CheckResumeAction();
+    ResumeAction := JsonStr(LastStepJson, 'resume_action');
+    ReturnStep := JsonStr(LastStepJson, 'return_step');
     ResumeStep := JsonStr(LastStepJson, 'resume_step');
+    RunResumePrecheck(ResumeStep, ResumeAction);
     if ResumeStep = ST_KERNEL_VERIFIED then
     begin
       if not RunStep('verify-kernel') then
@@ -1075,13 +967,17 @@ begin
     end;
   end;
   ResumeIndex := ResumeStepIndex(ResumeStep);
+  if ResumeIndex < 0 then
+    FailWith(E_INSTALL_INTERNAL, 'Unknown resume step.');
+  if ResumeIndex = 0 then
+    if not RunStep(ST_PAYLOAD_STAGED) then
+      FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
 
   if ResumeIndex <= 1 then
   begin
   // 3) WSL_FEATURE(§2.5.1)——需要重启则写 RunOnce 并退 3010,**不自动重启**
   WizardForm.StatusLabel.Caption := '正在启用 Windows 组件…';
-  if not RunStep(ST_WSL_FEATURE) then
-    FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
+  if not RunStep(ST_WSL_FEATURE) then FailLastStep();
   StateName := JsonStr(LastStepJson, 'state');
   if CompareText(StateName, ST_REBOOT_PENDING) = 0 then
   begin
@@ -1102,8 +998,7 @@ begin
   begin
   // 4) WSL_MSI(§2.5.2)——只升不降;不调 `wsl --update`(零联网)
   WizardForm.StatusLabel.Caption := '正在安装 WSL 运行时…';
-  if not RunStep(ST_WSL_MSI) then
-    FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
+  if not RunStep(ST_WSL_MSI) then FailLastStep();
   if CompareText(JsonStr(LastStepJson, 'state'), ST_REBOOT_PENDING) = 0 then
   begin
     if OptAcceptReboot then
@@ -1115,43 +1010,29 @@ begin
 
   end;
 
-  if ResumeIndex <= 3 then
-  begin
   // 5) KERNEL_STAGED(§2.6.1)——落盘 + ACL + 指针 + 在**官方内核上**预导入 kcheck
-  WizardForm.StatusLabel.Caption := '正在准备 QTrade 内核…';
-  if not RunStep(ST_KERNEL_STAGED) then
-    FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
-
+  if ResumeIndex <= 3 then begin
+    WizardForm.StatusLabel.Caption := '正在准备 QTrade 内核…';
+    if not RunStep(ST_KERNEL_STAGED) then FailLastStep();
   end;
 
-  if ResumeIndex <= 4 then
-  begin
   // 6) 内核原子段(§2.6.3):写配置 → shutdown → 验证 →(必要时)自动回滚
   //    🔴 红线 6:静默模式必须带 /QT_ACCEPT_SHUTDOWN=1,否则停车退 10
-  WizardForm.StatusLabel.Caption := '正在切换 WSL 内核并验证…';
-  if not RunStep('KERNEL_SWITCH') then
-    FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
-
+  if ResumeIndex <= 4 then begin
+    WizardForm.StatusLabel.Caption := '正在切换 WSL 内核并验证…';
+    if not RunStep('KERNEL_SWITCH') then FailLastStep();
   end;
 
-  if ResumeIndex <= 6 then
-  begin
   // 7) DISTRO_IMPORTED(§2.7)——含 §2.7.1 同名冲突的用户选择(**不改名绕过**)
-  WizardForm.StatusLabel.Caption := '正在导入发行版(约 3–6 分钟)…';
-  if not RunStep(ST_DISTRO_IMPORTED) then
-  begin
-    FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
+  if ResumeIndex <= 6 then begin
+    WizardForm.StatusLabel.Caption := '正在导入发行版(约 3–6 分钟)…';
+    if not RunStep(ST_DISTRO_IMPORTED) then FailLastStep();
   end;
 
-  end;
-
-  if ResumeIndex <= 7 then
-  begin
   // 9) WINAGENT_INSTALLED(§2.8.3)
-  WizardForm.StatusLabel.Caption := '正在安装 WinAgent…';
-  if not RunStep(ST_WINAGENT_INSTALLED) then
-    FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
-
+  if ResumeIndex <= 7 then begin
+    WizardForm.StatusLabel.Caption := '正在安装 WinAgent…';
+    if not RunStep(ST_WINAGENT_INSTALLED) then FailLastStep();
   end;
 
   if ResumeIndex <= 8 then
@@ -1160,6 +1041,8 @@ begin
   WizardForm.StatusLabel.Caption := '正在加载镜像并等待 Agent 就绪…';
   if not RunStep(ST_IMAGES_LOADED) then
   begin
+    OriginalFailureExit := LastStepExit;
+    OriginalFailureJson := LastStepJson;
     // §2.7.3:docker 起不来且 kcheck 曾通过 ⇒ 给【回滚内核】(安装期由引擎直接执行 §2.6.5)
     if (JsonStr(LastStepJson, 'reason') = 'DOCKER_NOT_READY') and (not IsSilentRun())
        and JsonBool(LastStepJson, 'after_kernel_switch') then
@@ -1167,13 +1050,14 @@ begin
       Answer := MsgBox('docker 在新内核下没有就绪。' + #13#10#13#10 +
         '要现在回滚到原来的内核吗?回滚后 QTrade 将无法使用,但你原有的 WSL 环境会恢复。',
         mbConfirmation, MB_YESNO);
-      if Answer = IDYES then RunStep('verify-kernel');
+      if Answer = IDYES then RunStep('rollback-kernel');
     end;
-    FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
+    FailWith(OriginalFailureExit, JsonStr(OriginalFailureJson, 'message'));
   end;
 
   end;
 
+  if ReturnStep = ST_SELFTEST_OK then ResumeIndex := 10;
   if ResumeIndex <= 9 then
   begin
   // 10) CLIENTS_CHECKED(§2.9)——微信重装引导(红线 8:必须引导、用户确认后才动)
@@ -1211,17 +1095,10 @@ begin
           '🔴 请务必确认卸载器里的「保留本地数据」勾选框是**勾上的** —— 取消勾选会删掉聊天记录、备份与设置。' + #13#10#13#10 +
           '【是】= 现在卸载并重装;【否】= 跳过微信通道。', mbConfirmation, MB_YESNO);
       if Answer = IDYES then
-      begin
-        WeChatUninstallConfirmed := True;
-        if not RunStep(ST_CLIENTS_CHECKED) then
-          FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
-      end
+        WeChatUninstallConfirmed := True
       else
-      begin
         OptWeChat := 'skip';
-        if not RunStep(ST_CLIENTS_CHECKED) then
-          FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
-      end;
+      RequireStep(ST_CLIENTS_CHECKED);
     end
     else
       FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
@@ -1229,19 +1106,15 @@ begin
 
   end;
 
-  if ResumeIndex <= 10 then
-  begin
   // 11) SELFTEST_OK(§2.11)
-  WizardForm.StatusLabel.Caption := '正在自检(启动一个临时安卓实例)…';
-  if not RunStep(ST_SELFTEST_OK) then
-    FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
-
+  if ResumeIndex <= 10 then begin
+    WizardForm.StatusLabel.Caption := '正在自检(启动一个临时安卓实例)…';
+    if not RunStep(ST_SELFTEST_OK) then FailLastStep();
   end;
 
   // 12) DONE(§2.11 第 5 项:清 RunOnce、快捷方式、删暂存 rootfs.tar、写摘要)
   WizardForm.StatusLabel.Caption := '正在收尾…';
-  if not RunStep(ST_DONE) then
-    FailWith(LastStepExit, JsonStr(LastStepJson, 'message'));
+  if not RunStep(ST_DONE) then FailLastStep();
   FirewallWarning := JsonStr(LastStepJson, 'firewall_message');
 
   WizardForm.StatusLabel.Caption := '安装完成';

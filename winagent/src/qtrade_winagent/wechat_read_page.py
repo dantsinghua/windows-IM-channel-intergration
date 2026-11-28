@@ -1,6 +1,6 @@
 """Bounded, resumable Chatlog scans; only a complete global prefix is returned."""
 from __future__ import annotations
-
+import hashlib
 import itertools
 import json
 import math
@@ -100,7 +100,13 @@ def message_page(rows: list[Row], limit: int, *, budget: int = PAGE_BYTES) -> li
         used += size
     return out
 
+def _page_digest(rows: list[Row]) -> bytes:
+    return hashlib.sha256(json.dumps(rows, sort_keys=True, ensure_ascii=False,
+                                     separators=(",", ":")).encode("utf-8")).digest()
+
+
 def _scan(*, time_range: str, talker: str | None, since: int, limit: int, not_before: float | None = None) -> Scan:
+    session_pages: list[tuple[Query, bytes]] = []
     if talker:
         names = [talker]
     else:
@@ -112,7 +118,9 @@ def _scan(*, time_range: str, talker: str | None, since: int, limit: int, not_be
         if not_before is not None:
             start = max(start, not_before)
         while True:
-            batch = yield "/api/v1/session", {"limit": FETCH_ROWS, "offset": offset}
+            query = ("/api/v1/session", {"limit": FETCH_ROWS, "offset": offset})
+            batch = yield query
+            session_pages.append((query, _page_digest(batch)))
             identity = tuple(r.get("userName") or r.get("UserName") or r.get("talker") for r in batch)
             if batch and identity == last:
                 raise WaError(NOT_READY, "Session pagination did not advance", reason="wechat_read_pagination_unavailable")
@@ -137,35 +145,76 @@ def _scan(*, time_range: str, talker: str | None, since: int, limit: int, not_be
             if offset >= MAX_SESSIONS:
                 raise WaError(RESOURCE_EXHAUSTED, "Session scan budget exceeded", reason="wechat_read_session_limit")
     best: list[Row] = []
+    appended_min: int | None = None
     for name in names:
         offset = 0
-        previous = -1
+        previous: Row | None = None
         collected: list[Row] = []
+        pages: list[tuple[Query, bytes, int, int]] = []
         while True:
-            batch = yield "/api/v1/chatlog", {"time": time_range, "talker": name, "limit": FETCH_ROWS, "offset": offset}
+            query = ("/api/v1/chatlog", {"time": time_range, "talker": name, "limit": FETCH_ROWS, "offset": offset})
+            batch = yield query
+            count = len(batch)
             seqs = [sequence(row) for row in batch]
-            if seqs and (seqs != sorted(seqs) or seqs[0] <= previous):
+            last_seq = seqs[-1] if seqs else sequence(previous) if previous is not None else -1
+            pages.append((query, _page_digest(batch), count, last_seq))
+            if any(right <= left for left, right in zip(seqs, seqs[1:])):
                 raise WaError(NOT_READY, "Message order is not monotonic", reason="wechat_read_pagination_unavailable")
-            if seqs:
-                previous = seqs[-1]
+            if seqs and previous is not None:
+                if seqs[0] < sequence(previous):
+                    raise WaError(NOT_READY, "Message order is not monotonic", reason="wechat_read_pagination_unavailable")
+                if seqs[0] == sequence(previous):
+                    first = wire_row({**batch[0], "talker": batch[0].get("talker") or name})
+                    if _page_digest([first]) != _page_digest([previous]):
+                        raise WaError(NOT_READY, "Conflicting Chatlog boundary message", reason="wechat_read_pagination_unavailable")
+                    if count == 1:
+                        raise WaError(NOT_READY, "Message pagination did not advance", reason="wechat_read_pagination_unavailable")
+                    # Chatlog can repeat exactly the preceding page's last row.
+                    # The offset still counts raw rows, including that boundary.
+                    batch, seqs = batch[1:], seqs[1:]
+            if batch:
+                previous = wire_row({**batch[-1], "talker": batch[-1].get("talker") or name})
             for raw, seq in zip(batch, seqs):
                 stamp = chatlog_timestamp(raw.get("time"))
                 if stamp is None:
                     stamp = chatlog_timestamp(raw.get("createTime"))
                 if seq > since and (not_before is None or stamp is None or stamp >= not_before):
                     collected.append(wire_row({**raw, "talker": raw.get("talker") or name}))
-                if len(collected) > limit:
-                    break
-            offset += len(batch)
+            offset += count
             collected = frontier(collected, limit)
-            if len(batch) < FETCH_ROWS or len(collected) > limit:
-                break
-            if sum(row_bytes(row) for row in collected) + 512 > PAGE_BYTES:
+            # A response limit is not evidence that later source pages are safe.
+            if count < FETCH_ROWS:
                 break
             if offset >= MAX_SCANNED_ROWS:
                 raise WaError(RESOURCE_EXHAUSTED, "History scan budget exceeded", reason="wechat_read_history_limit")
+        if len(pages) > 1:
+            # Preserve every old row, but allow a short tail page to grow.
+            # Added rows must also clear the final global watermark below.
+            # These resumable drift checks are not a database snapshot.
+            for query, expected, count, last_seq in pages:
+                checked = yield query
+                if len(checked) < count or _page_digest(checked[:count]) != expected:
+                    raise WaError(NOT_READY, "Chatlog pages changed during scan", reason="wechat_read_pagination_unavailable")
+                extra = checked[count:]
+                if extra:
+                    seqs = [sequence(row) for row in extra]
+                    if (count >= FETCH_ROWS or len(checked) > FETCH_ROWS
+                            or seqs[0] <= last_seq
+                            or any(right <= left for left, right in zip(seqs, seqs[1:]))
+                            or any((row.get("talker") or name) != name for row in extra)):
+                        raise WaError(NOT_READY, "Invalid Chatlog tail append", reason="wechat_read_pagination_unavailable")
+                    appended_min = seqs[0] if appended_min is None else min(appended_min, seqs[0])
         best = frontier(best + collected, limit)
-    return message_page(best, limit)
+    if len(session_pages) > 1:
+        for query, expected in session_pages:
+            checked = yield query
+            if _page_digest(checked) != expected:
+                raise WaError(NOT_READY, "Session pages changed during scan", reason="wechat_read_pagination_unavailable")
+    result = message_page(best, limit)
+    watermark = sequence(result[-1]) if result else since
+    if appended_min is not None and appended_min <= watermark:
+        raise WaError(NOT_READY, "Chatlog tail changed the global prefix", reason="wechat_read_pagination_unavailable")
+    return result
 
 @dataclass
 class _Checkpoint:

@@ -7,8 +7,8 @@ LocalSystem 在 Session 0 解析到的是 ``systemprofile\\.wslconfig``,是错�
 调用方(``wslctl``)只在 ``confirm``/``confirm_shutdown`` 为真时才会走到它,本类不自行判断,但会记一行 WARN 便于事后审计。
 """
 from __future__ import annotations
-
 import asyncio
+from contextlib import suppress
 import os
 from typing import Any, Optional
 
@@ -42,11 +42,7 @@ class WinWsl:
         try:
             out, _ = await asyncio.wait_for(p.communicate(input_data), timeout=timeout_s)
         except (asyncio.TimeoutError, asyncio.CancelledError):
-            if p.returncode is None:
-                try:
-                    p.kill()
-                except ProcessLookupError:
-                    pass
+            self._kill_running(p)
             await p.communicate()
             raise
         # WSL commands can return UTF-8 or UTF-16. A successful UTF-16
@@ -66,14 +62,11 @@ class WinWsl:
         rows: list[dict[str, Any]] = []
         for line in out.splitlines()[1:]:
             s = line.strip()
-            if not s:
-                continue
-            default = s.startswith("*")
             parts = s.lstrip("* ").split()
             if len(parts) < 3:
                 continue
             rows.append({"name": parts[0], "running": parts[0] in running,
-                         "version": int(parts[2]) if parts[2].isdigit() else None, "default": default})
+                         "version": int(parts[2]) if parts[2].isdigit() else None, "default": s.startswith("*")})
         return rows
 
     async def start(self, distro: str) -> None:
@@ -91,28 +84,26 @@ class WinWsl:
                 WSL, "-d", distro, "-u", "root", "--exec", "/opt/qtrade/agent/venv/bin/python", "-c", script,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE, **hidden_process_kwargs()))
-            try:
-                # 子进程创建也受取消保护:取得进程句柄后才能精确回收。
+            async def adopt_holder():
                 self._holder = await asyncio.shield(spawn)
                 self._holder_stderr_task = asyncio.create_task(
                     self._capture_holder_stderr(self._holder.stderr), name="wsl-holder-stderr")
+
+            try:
+                # 子进程创建也受取消保护:取得进程句柄后才能精确回收。
+                await adopt_holder()
                 async with asyncio.timeout(HOLDER_START_TIMEOUT_S):
                     while True:
                         line = await self._holder.stdout.readline()
                         if line == HOLDER_READY:
-                            if self._holder.returncode is not None:
-                                raise RuntimeError("WSL holder exited before becoming ready")
-                            return
-                        if not line:
+                            if self._holder.returncode is None:
+                                return
+                        if not line or line == HOLDER_READY:
                             raise RuntimeError("WSL holder exited before becoming ready")
             except BaseException as e:
                 if self._holder is None and not spawn.cancelled():
-                    try:
-                        self._holder = await asyncio.shield(spawn)
-                        self._holder_stderr_task = asyncio.create_task(
-                            self._capture_holder_stderr(self._holder.stderr), name="wsl-holder-stderr")
-                    except Exception:
-                        pass
+                    with suppress(Exception):
+                        await adopt_holder()
                 p = self._holder
                 await self._release_holder()
                 if isinstance(e, Exception) and p is not None:
@@ -128,6 +119,12 @@ class WinWsl:
             self._holder_stderr.extend(chunk)
             del self._holder_stderr[:-HOLDER_STDERR_LIMIT_BYTES]
 
+    @staticmethod
+    def _kill_running(process) -> None:
+        if process.returncode is None:
+            with suppress(ProcessLookupError):
+                process.kill()
+
     async def _release_holder(self) -> None:
         p = self._holder
         if p is None:
@@ -140,11 +137,7 @@ class WinWsl:
                 try:
                     await asyncio.wait_for(p.wait(), timeout=HOLDER_CLOSE_TIMEOUT_S)
                 except asyncio.TimeoutError:
-                    if p.returncode is None:
-                        try:
-                            p.kill()
-                        except ProcessLookupError:
-                            pass
+                    self._kill_running(p)
                     await asyncio.wait_for(p.wait(), timeout=HOLDER_CLOSE_TIMEOUT_S)
             finally:
                 pump, self._holder_stderr_task = self._holder_stderr_task, None

@@ -55,6 +55,7 @@ $mainText = [System.IO.File]::ReadAllText($mainCpp)
 if ($mainText -notmatch 'kQTradeExitDiskLow') {
     throw "源码没打补丁(SfxSetup.cpp 里找不到 kQTradeExitDiskLow)。`n先跑:.\fetch-sdk.ps1"
 }
+if (-not $mainText.Contains('QTRADE_UNIQUE_STAGE_V1')) { throw 'Secure staging patch missing. Refresh the pinned SDK source.' }
 if ($mainText -notmatch 'GetExitCodeProcess') {
     throw '源码里找不到 GetExitCodeProcess —— 补丁 (b) 没进去,退出码不会透传。'
 }

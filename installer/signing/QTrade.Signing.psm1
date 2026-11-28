@@ -55,16 +55,12 @@ function Find-QtSignTool {
     $roots = @("${env:ProgramFiles(x86)}\Windows Kits\10\bin", "$env:ProgramFiles\Windows Kits\10\bin")
     $vers = @('10.0.26100.0', '10.0.22621.0', '10.0.22000.0', '10.0.20348.0', '10.0.19041.0', '10.0.18362.0', '10.0.17763.0')
     foreach ($r in $roots) {
-        foreach ($v in $vers) {
+        # SDK 7/8 风格:bin\x64\signtool.exe(没有版本号那层)
+        foreach ($v in ($vers + '')) {
             foreach ($arch in @('x64', 'x86')) {
                 $p = [IO.Path]::Combine($r, $v, $arch, 'signtool.exe')
                 if (Test-Path -LiteralPath $p) { return $p }
             }
-        }
-        # SDK 7/8 风格:bin\x64\signtool.exe(没有版本号那层)
-        foreach ($arch in @('x64', 'x86')) {
-            $p = [IO.Path]::Combine($r, $arch, 'signtool.exe')
-            if (Test-Path -LiteralPath $p) { return $p }
         }
     }
     $cmd = Get-Command -Name 'signtool.exe' -ErrorAction SilentlyContinue
@@ -329,12 +325,8 @@ function Get-QtSignFileKind {
     [OutputType([string])]
     param([Parameter(Mandatory)][string] $Path)
     switch ([IO.Path]::GetExtension($Path).ToLowerInvariant()) {
-        '.exe' { return 'exe' }
-        '.dll' { return 'exe' }
-        '.sys' { return 'exe' }
-        '.ps1' { return 'script' }
-        '.psm1' { return 'script' }
-        '.psd1' { return 'script' }
+        { $_ -in '.exe', '.dll', '.sys' } { return 'exe' }
+        { $_ -in '.ps1', '.psm1', '.psd1' } { return 'script' }
         default { return 'unsignable' }
     }
 }
@@ -356,8 +348,12 @@ function Get-QtSignToolArgument {
     )
     $a = @('sign', '/fd', 'sha256', '/sha1', $Thumbprint)
     if ($TimestampUrl) { $a += @('/tr', $TimestampUrl, '/td', 'sha256') }
-    $a += @('/v', $FilePath)
-    return $a
+    return $a + @('/v', $FilePath)
+}
+
+function New-SignatureVerdict {
+    param($Status, $Thumbprint, $Reason, [switch]$Ok, [switch]$Trusted)
+    return [pscustomobject]@{ Ok = [bool]$Ok; Trusted = [bool]$Trusted; Status = $Status; Thumbprint = $Thumbprint; Reason = $Reason }
 }
 
 function Test-QtSignatureVerdict {
@@ -383,8 +379,7 @@ function Test-QtSignatureVerdict {
         [string] $ExpectedThumbprint = ''
     )
     if ($null -eq $Signature) {
-        return [pscustomobject]@{ Ok = $false; Trusted = $false; Status = 'NoResult'
-            Thumbprint = ''; Reason = '拿不到签名信息(Get-AuthenticodeSignature 回了 $null)' }
+        return New-SignatureVerdict 'NoResult' '' '拿不到签名信息(Get-AuthenticodeSignature 回了 $null)'
     }
     $status = [string]$Signature.Status
     $thumb = ''
@@ -394,38 +389,30 @@ function Test-QtSignatureVerdict {
 
     # ① 明确的失败态:没签 / 哈希不符 / 格式不支持
     if ($status -eq 'NotSigned') {
-        return [pscustomobject]@{ Ok = $false; Trusted = $false; Status = $status; Thumbprint = $thumb
-            Reason = '文件没有签名' }
+        return New-SignatureVerdict $status $thumb '文件没有签名'
     }
     if ($status -eq 'HashMismatch') {
-        return [pscustomobject]@{ Ok = $false; Trusted = $false; Status = $status; Thumbprint = $thumb
-            Reason = '签名与文件内容不符(哈希不匹配)—— 文件在签名之后被改过' }
+        return New-SignatureVerdict $status $thumb '签名与文件内容不符(哈希不匹配)—— 文件在签名之后被改过'
     }
     if ($status -eq 'NotSupportedFileFormat' -or $status -eq 'Incompatible') {
-        return [pscustomobject]@{ Ok = $false; Trusted = $false; Status = $status; Thumbprint = $thumb
-            Reason = '这个文件格式不支持 Authenticode' }
+        return New-SignatureVerdict $status $thumb '这个文件格式不支持 Authenticode'
     }
     # ② 没有签名者证书 = 签名压根没写进去,不管 Status 说什么都算失败
     if (-not $thumb) {
-        return [pscustomobject]@{ Ok = $false; Trusted = $false; Status = $status; Thumbprint = ''
-            Reason = ('签名里没有签名者证书(Status={0})' -f $status) }
+        return New-SignatureVerdict $status '' ('签名里没有签名者证书(Status={0})' -f $status)
     }
     # ③ 指纹核对(给了就必须对得上)
     if ($ExpectedThumbprint -and ($thumb -ne $ExpectedThumbprint.Replace(' ', '').ToUpperInvariant())) {
-        return [pscustomobject]@{ Ok = $false; Trusted = $false; Status = $status; Thumbprint = $thumb
-            Reason = ('签名者指纹不符:期望 {0},实得 {1}' -f $ExpectedThumbprint, $thumb) }
+        return New-SignatureVerdict $status $thumb ('签名者指纹不符:期望 {0},实得 {1}' -f $ExpectedThumbprint, $thumb)
     }
     # ④ 通过:Valid = 受信任;UnknownError / NotTrusted = 签名完好但发布者未受信任(自签名常态)
     if ($status -eq 'Valid') {
-        return [pscustomobject]@{ Ok = $true; Trusted = $true; Status = $status; Thumbprint = $thumb
-            Reason = '签名有效且发布者受信任' }
+        return New-SignatureVerdict $status $thumb '签名有效且发布者受信任' -Ok -Trusted
     }
     if ($status -eq 'UnknownError' -or $status -eq 'NotTrusted') {
-        return [pscustomobject]@{ Ok = $true; Trusted = $false; Status = $status; Thumbprint = $thumb
-            Reason = '签名完好,但**本机未信任该发布者**(自签名阶段的正常态);目标机跑 installer\signing\导入QTrade签名证书.cmd 即可' }
+        return New-SignatureVerdict $status $thumb '签名完好,但**本机未信任该发布者**(自签名阶段的正常态);目标机跑 installer\signing\导入QTrade签名证书.cmd 即可' -Ok
     }
-    return [pscustomobject]@{ Ok = $false; Trusted = $false; Status = $status; Thumbprint = $thumb
-        Reason = ('未知的签名状态:{0}' -f $status) }
+    return New-SignatureVerdict $status $thumb ('未知的签名状态:{0}' -f $status)
 }
 
 function Get-QtSignPlan {
@@ -446,23 +433,14 @@ function Get-QtSignPlan {
         [Parameter(Mandatory)][ValidateSet('winagent', 'console', 'engine')][string] $Scope
     )
     if (-not (Test-Path -LiteralPath $Root)) { return @() }
-    switch ($Scope) {
-        'winagent' {
-            return @(Get-ChildItem -LiteralPath $Root -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.Extension -ieq '.exe' -and $_.Name -like 'qtrade-winagent-*' } |
-                ForEach-Object { $_.FullName } | Sort-Object)
-        }
-        'console' {
-            return @(Get-ChildItem -LiteralPath $Root -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.Extension -ieq '.exe' } |
-                ForEach-Object { $_.FullName } | Sort-Object)
-        }
-        default {
-            return @(Get-ChildItem -Path $Root -Recurse -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1' } |
-                ForEach-Object { $_.FullName } | Sort-Object)
-        }
+    if ($Scope -eq 'engine') {
+        $files = @(Get-ChildItem -Path $Root -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1' })
+    } else {
+        $files = @(Get-ChildItem -LiteralPath $Root -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -ieq '.exe' -and ($Scope -eq 'console' -or $_.Name -like 'qtrade-winagent-*') })
     }
+    return @($files | ForEach-Object { $_.FullName } | Sort-Object)
 }
 
 #endregion

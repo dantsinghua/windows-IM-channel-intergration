@@ -1,6 +1,5 @@
 """聊天图片原图选择。表情包不送。只有缩略图时不把文件当原图送出。"""
 from __future__ import annotations
-
 from typing import Any
 
 _EMOJI = frozenset({"表情", "表情包", "emoji"})
@@ -24,6 +23,4 @@ def _kind(item: dict[str, Any]) -> str:
 def pick_original_image(files: list[dict[str, Any]]) -> dict[str, Any] | None:
     """在同一条图片消息的文件里选最大的原图。表情包和纯缩略图返回空。"""
     originals = [item for item in files if _kind(item) == "原图" and item.get("body")]
-    if not originals:
-        return None
-    return max(originals, key=lambda item: int(item.get("size") or len(item.get("body") or b"")))
+    return max(originals, default=None, key=lambda item: int(item.get("size") or len(item.get("body") or b"")))

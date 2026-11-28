@@ -4,7 +4,6 @@
 本册**不复写 danger 清单**——新增/变更 danger 项只改 02 §3.10 一处,邮件侧零改动。
 """
 from __future__ import annotations
-
 import json
 import os
 from dataclasses import dataclass, field
@@ -35,6 +34,12 @@ class Capability:
         return bool(self.args_schema.get("additionalProperties", True))
 
 
+def _capability(op, data):
+    return Capability(op=op, kind=str(data.get("kind", "read")), danger=bool(data.get("danger", False)),
+                      confirmable=bool(data.get("confirmable", False)), channels=dict(data.get("channels") or {}),
+                      args_schema=dict(data.get("args_schema") or {}))
+
+
 class Catalog:
     """``GET /capabilities`` 的那一份;邮件侧只读不改。"""
 
@@ -51,19 +56,13 @@ class Catalog:
                 with open(os.path.join(directory, name), encoding="utf-8") as f:
                     d = json.load(f)
                 op = str(d.get("op") or os.path.splitext(name)[0])
-                caps[op] = Capability(op=op, kind=str(d.get("kind", "read")), danger=bool(d.get("danger", False)),
-                                      confirmable=bool(d.get("confirmable", False)),
-                                      channels=dict(d.get("channels") or {}),
-                                      args_schema=dict(d.get("args_schema") or {}))
+                caps[op] = _capability(op, d)
         return cls(caps)
 
     @classmethod
     def from_dicts(cls, items: list[dict[str, Any]]) -> "Catalog":
         """测试/接线用:直接给目录项(含尚未落成 JSON 的 danger op,如 ``account_stop``)。"""
-        return cls({str(d["op"]): Capability(
-            op=str(d["op"]), kind=str(d.get("kind", "read")), danger=bool(d.get("danger", False)),
-            confirmable=bool(d.get("confirmable", False)), channels=dict(d.get("channels") or {}),
-            args_schema=dict(d.get("args_schema") or {})) for d in items})
+        return cls({str(d["op"]): _capability(str(d["op"]), d) for d in items})
 
     def get(self, op: str) -> Optional[Capability]:
         return self.caps.get(op)

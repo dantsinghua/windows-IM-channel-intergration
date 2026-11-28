@@ -4,16 +4,17 @@
 ``lag_s``(整数秒 = received_at − ts)、``late``(= lag_s > [messages] late_after_s)、``origin: "rpa"|"external"``(仅出向行)。
 """
 from __future__ import annotations
-
 import asyncio
 import copy
 import json
 import logging
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from .ids import ulid
 from .models import Message
+from .timing import timing_span
 
 log = logging.getLogger("qtrade.events")
 
@@ -53,10 +54,8 @@ def reply_view(reply: Any) -> Optional[dict[str, Any]]:
         "text": text if isinstance(text, str) else None,
         "sender": {"id": _id_str(reply.get("sender_id")), "name": name if isinstance(name, str) else None},
         "ts": ts,
-        "source_msg_seq": _id_str(reply.get("source_msg_seq")),
-        "source_msg_uid": _id_str(reply.get("source_msg_uid")),
-        "source_ext_msg_id": _id_str(reply.get("source_ext_msg_id")),
-        "resolved_message_id": _id_str(reply.get("resolved_message_id")),
+        **{name: _id_str(reply.get(name)) for name in (
+            "source_msg_seq", "source_msg_uid", "source_ext_msg_id", "resolved_message_id")},
     }
 
 
@@ -103,6 +102,45 @@ class Events:
         self._live_qr_limit = max(1, queue_max)
         self.dropped = 0
         self.on_emit = on_emit
+        self.on_committed = None
+
+    @staticmethod
+    def emit_in_tx(c, *, event_id, payload, targets, now_ms, trace_id=None):
+        from .webhook import WebhookDispatcher
+        values = (event_id, now_ms, trace_id, payload['account_id'], payload['channel'],
+                  json.dumps(payload, ensure_ascii=False))
+        cur = c.execute("INSERT INTO events_outbox(event_id,target,event,ts_ms,trace_id,account_id,channel,payload_json,status,delivered_ms) "
+                        "VALUES (?,'ws','message',?,?,?,?,?,'delivered',?)", (*values, now_ms))
+        WebhookDispatcher.fanout_in_tx(c, event_id=event_id, payload=payload, targets=targets,
+                                      trace_id=trace_id, now_ms=now_ms)
+        return dict(event='message', seq=int(cur.lastrowid), event_id=event_id, trace_id=trace_id,
+                    account_id=payload['account_id'], channel=payload['channel'], payload=payload, now_ms=now_ms)
+
+    def publish_committed(self, frames):
+        for frame in frames:
+            span = (timing_span("collector.message.publish", account_id=frame["account_id"], trace_id=frame["trace_id"])
+                    if frame["channel"] == "qidian" else nullcontext())
+            with span as timing:
+                if self.on_committed is not None:
+                    self.on_committed(**{k: v for k, v in frame.items() if k != 'seq'})
+                live = {k: v for k, v in frame.items() if k not in ('event_id','now_ms')}
+                try:
+                    self._queue.put_nowait(live)
+                except asyncio.QueueFull:
+                    self._queue.get_nowait()
+                    self._queue.put_nowait(live)
+                    self.dropped += 1
+                if timing is not None:
+                    timing["event_id"] = frame["seq"]
+
+    def ingest_batch(self, msgs, cursor_update=None, *, now_ms=None, late_after_s=120, ingest_span=None):
+        from .mail.delivery import plan_for
+        plan = plan_for(self._store, late_after_s=late_after_s)
+        with ingest_span if ingest_span is not None else nullcontext():
+            results, frames = self._store.ingest_delivery_batch(msgs, cursor_update, plan=plan,
+                                                               now_ms=now_ms or self._store._clock())
+        self.publish_committed(frames)
+        return results
 
     def emit(self, event: str, *, payload: dict[str, Any], account_id: Optional[str] = None,
              channel: Optional[str] = None, trace_id: Optional[str] = None, now_ms: Optional[int] = None) -> int:

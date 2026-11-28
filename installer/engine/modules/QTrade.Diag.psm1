@@ -7,11 +7,7 @@
 #requires -Version 5.1
 Set-StrictMode -Version Latest
 
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Native.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Exit.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.State.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Log.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Kernel.psm1') -DisableNameChecking
+. (Join-Path $PSScriptRoot 'QtPart-ModuleImports.ps1') 'Native' 'Exit' 'State' 'Log' 'Kernel'
 
 # §5.3 收集清单(名字 → 怎么来)
 $script:QtDiagItems = @(
@@ -131,7 +127,6 @@ function New-QtDiagBundle {
     $included = @()
     $skipped = @()
     $blocked = @()
-
     # ── 文件类 ────────────────────────────────────────────────────────────
     foreach ($f in @(
             @{ Src = $paths.StateFile; As = 'install_state.json' }
@@ -162,7 +157,6 @@ function New-QtDiagBundle {
             if (Copy-QtDiagFile -StagingDir $bakDir -Source $bf.FullName) { $included += ('wslconfig-backups/' + $bf.Name) }
         }
     }
-
     # ── 命令类 ────────────────────────────────────────────────────────────
     if (-not $SkipWslCommands) {
         foreach ($c in @(
@@ -253,7 +247,6 @@ function New-QtDiagBundle {
         Add-QtDiagText -StagingDir $staging -Name $hv.Name -Text $hvText | Out-Null
         $included += $hv.Name
     }
-
     # ── 压包前最后一道排除检查(红线 2 的执行点)────────────────────────
     $all = @(Get-ChildItem -LiteralPath $staging -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
     $check = Test-QtDiagExclusions -Paths $all

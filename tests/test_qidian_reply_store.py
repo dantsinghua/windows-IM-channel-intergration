@@ -79,7 +79,9 @@ def test_0003_file_is_exactly_the_spec_statement():
         body = f.read().decode("utf-8")
     assert " ".join(body.split()) == ("ALTER TABLE messages ADD COLUMN reply_json TEXT CHECK "
                                       "(reply_json IS NULL OR json_valid(reply_json));")
-    assert store_mod.code_schema_version() == 3
+    scripts = store_mod.migration_scripts()
+    assert (3, "0003_message_reply", path) in scripts
+    assert store_mod.code_schema_version() == max(version for version, _, _ in scripts)
     with open(store_mod.SCHEMA_PATH, encoding="utf-8") as f:
         assert "reply_json" not in f.read()                                     # 0001 基线不动
     with open(os.path.join(store_mod.MIGRATIONS_DIR, "0002_native_identity_epoch.sql"), encoding="utf-8") as f:
@@ -110,7 +112,7 @@ def test_0003_upgrades_existing_0001_0002_db_and_old_rows_stay_null(tmp_path, mo
     monkeypatch.setattr(store_mod, "MIGRATIONS_DIR", real_dir)
     s = Store(db, clock=clock).open()
     try:
-        assert s.schema_version() == 3
+        assert s.schema_version() == store_mod.code_schema_version()
         after = [tuple(r) for r in s.con.execute("SELECT version, name, checksum FROM schema_version ORDER BY version")]
         assert after[:2] == before                                               # 0001/0002 记录与校验和不变
         assert after[2][:2] == (3, "0003_message_reply")

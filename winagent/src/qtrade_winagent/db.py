@@ -7,7 +7,6 @@
 - 三级降采样保留:``raw`` 24h / ``1m`` 7d / ``1h`` 30d(04 §2.2;R3-24 两库逐档相等)。
 """
 from __future__ import annotations
-
 import os
 import sqlite3
 from .sqlite_locking import LockedConnection
@@ -37,6 +36,19 @@ HOUR_MS = 3_600_000
 def load_schema_sql() -> str:
     with open(SCHEMA_PATH, encoding="utf-8") as f:
         return f.read()
+
+
+def filtered_rows(db, statement, filters, order, *, limit=None, initial=()):
+    params = list(initial)
+    for include, predicate, *values in filters:
+        if include:
+            statement += " AND " + predicate
+            params.extend(values)
+    statement += " ORDER BY " + order
+    if limit is not None:
+        statement += " LIMIT ?"
+        params.append(limit)
+    return db.query(statement, tuple(params))
 
 
 class Db:

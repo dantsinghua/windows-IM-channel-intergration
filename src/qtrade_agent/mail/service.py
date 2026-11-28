@@ -5,9 +5,8 @@
 ``api/`` 的 ``/mail/*`` 端点调本类的方法 —— 逐条接线建议见 ``.omc/handoffs/mail-relay.md``。
 """
 from __future__ import annotations
-
 import logging
-from typing import Any, Callable, Optional
+from typing import Any, Optional, Callable
 
 from ..events import iso8601
 from .catalog import Catalog
@@ -19,6 +18,60 @@ from .ingest import MailIngest
 from .mail_store import MailStore
 from .routes import MailRoute, RouteTable
 from .sender import MailSender
+
+
+def _mb(n: Optional[int]) -> Optional[float]:
+    return None if n is None else round(int(n) / (1024 * 1024), 1)
+
+
+def _quota_view(row: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """#56 ``inbound.quota``:取最近一轮清理量到的配额(§2.6.4 ``quota()``,清理轮之外没有别处量它)。
+
+    ``used_mb`` 取清理**后**的量(没有则清理前);``source`` 原样 = ``imap_quota|estimate|pop3_stat|unknown``(02 DDL CHECK)。
+    还没跑过清理、或那轮什么都没量到 ⇒ ``null``。
+    """
+    if row is None:
+        return None
+    used = row.get("quota_used_after") if row.get("quota_used_after") is not None else row.get("quota_used_before")
+    if used is None and row.get("quota_limit") is None:
+        return None
+    return {"used_mb": _mb(used), "limit_mb": _mb(row.get("quota_limit")), "source": row.get("quota_source") or "unknown"}
+
+
+def _inbound_json(route: MailRoute) -> dict[str, Any]:
+    inb = route.inbound
+    return {
+        "enabled": inb.enabled, "protocol": inb.protocol, "host": inb.host, "port": inb.port, "ssl": inb.ssl,
+        "user": inb.user, "secret_ref": inb.secret_ref, "level": inb.level, "folders": list(inb.folders),
+        "processed_folder": inb.processed_folder, "poll_interval_s": inb.poll_interval_s, "idle": inb.idle,
+        "max_retr_per_round": inb.max_retr_per_round, "max_message_bytes": inb.max_message_bytes,
+        "keep_raw": inb.keep_raw, "send_imap_id": inb.send_imap_id,
+        "allowed_senders": list(inb.allowed_senders), "require_signature": inb.require_signature,
+        "sig_time_tolerance_s": inb.sig_time_tolerance_s, "nonce_ttl_h": inb.nonce_ttl_h,
+        "allow_ops": list(inb.allow_ops), "danger_confirm_via": inb.danger_confirm_via,
+        "danger_confirm_ttl_s": inb.danger_confirm_ttl_s, "max_timeout_ms": inb.max_timeout_ms,
+        "reply_on_parse_failure": inb.reply_on_parse_failure,
+        "fallback": {"enabled": inb.fallback.enabled, "host": inb.fallback.host, "port": inb.fallback.port,
+                     "ssl": inb.fallback.ssl, "after_failures": inb.fallback.after_failures,
+                     "recheck_min": inb.fallback.recheck_min},
+        "hmac": {s: {"from": k.from_addr, "secret_ref": k.secret_ref} for s, k in inb.hmac.items()},
+    }
+
+
+def _outbound_json(route: MailRoute) -> dict[str, Any]:
+    o = route.outbound
+    return {
+        "enabled": o.enabled, "host": o.host, "port": o.port, "ssl": o.ssl, "user": o.user,
+        "secret_ref": o.secret_ref, "from": o.from_addr, "to": list(o.recipients), "cc": list(o.cc),
+        "send_rate_per_min": o.send_rate_per_min, "send_burst": o.send_burst, "timeout_s": o.timeout_s,
+        "max_attempts": o.max_attempts, "backoff_s": list(o.backoff_s),
+        "max_attachment_mb": o.max_attachment_mb, "max_mail_mb": o.max_mail_mb,
+        "include_self": o.include_self, "enabled_channels": list(o.enabled_channels),
+        "receipt_to_sender": o.receipt_to_sender, "alert_to": list(o.alert_to),
+        "alert_on_endpoint_change": o.alert_on_endpoint_change,
+        "session_overrides": list(o.session_overrides),
+    }
+
 
 log = logging.getLogger("qtrade.mail")
 
@@ -41,9 +94,7 @@ class MailService:
         self.alerts = alerts
         self.catalog = catalog or Catalog.load()
         self.secret_of = secret_of or (lambda ref: "")
-        self.imap_factory = imap_factory
-        self.pop3_factory = pop3_factory
-        self.smtp_factory = smtp_factory
+        self.imap_factory, self.pop3_factory, self.smtp_factory = imap_factory, pop3_factory, smtp_factory
         self.disk_state = disk_state or (lambda: "ok")
         self.routes = RouteTable([])
         self.sender: Optional[MailSender] = None
@@ -56,6 +107,7 @@ class MailService:
     # ------------------------------------------------------------------ 装配
     def reload(self) -> None:
         """从库里读路由表;没有全局行且 ``[mail]`` 配了就物化一条(§3.1 末:default 行是 TOML 的物化视图)。"""
+        self.store.delivery_config = self.cfg
         rows = self.ms.routes_list()
         if not any(r["channel"] is None and r["account_id"] is None for r in rows) and self.cfg.inbound.host:
             g = MailRoute.materialize_global(self.cfg)
@@ -133,7 +185,17 @@ class MailService:
         return self.ingest._classify(inbox_id, mail, parsed, base).status
 
     def send_once(self, *, limit: int = 50) -> Any:
+        from .delivery import materialize_once
+        materialize_once(self, now_ms=self.clock(), limit=limit)
         return self.sender.run_once(limit=limit) if self.sender else None
+
+    def materialize_once(self, *, now_ms: int, limit: int = 50):
+        from .delivery import materialize_once
+        return materialize_once(self, now_ms=now_ms, limit=limit)
+
+    def expire_delivery(self, *, limit: int = 50) -> None:
+        from .delivery import expire_once
+        expire_once(self.store, self.cfg, self.clock(), min(max(limit, 0), 50))
 
     def reap_confirms(self) -> int:
         """``scheduler`` 注册的 ``mail_confirm_reaper``,每 60 s 一轮(02 §2.2.11)。"""
@@ -193,56 +255,3 @@ class MailService:
                             "next_run_at": None},
             })
         return out
-
-
-def _mb(n: Optional[int]) -> Optional[float]:
-    return None if n is None else round(int(n) / (1024 * 1024), 1)
-
-
-def _quota_view(row: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
-    """#56 ``inbound.quota``:取最近一轮清理量到的配额(§2.6.4 ``quota()``,清理轮之外没有别处量它)。
-
-    ``used_mb`` 取清理**后**的量(没有则清理前);``source`` 原样 = ``imap_quota|estimate|pop3_stat|unknown``(02 DDL CHECK)。
-    还没跑过清理、或那轮什么都没量到 ⇒ ``null``。
-    """
-    if row is None:
-        return None
-    used = row.get("quota_used_after") if row.get("quota_used_after") is not None else row.get("quota_used_before")
-    if used is None and row.get("quota_limit") is None:
-        return None
-    return {"used_mb": _mb(used), "limit_mb": _mb(row.get("quota_limit")), "source": row.get("quota_source") or "unknown"}
-
-
-def _inbound_json(route: MailRoute) -> dict[str, Any]:
-    inb = route.inbound
-    return {
-        "enabled": inb.enabled, "protocol": inb.protocol, "host": inb.host, "port": inb.port, "ssl": inb.ssl,
-        "user": inb.user, "secret_ref": inb.secret_ref, "level": inb.level, "folders": list(inb.folders),
-        "processed_folder": inb.processed_folder, "poll_interval_s": inb.poll_interval_s, "idle": inb.idle,
-        "max_retr_per_round": inb.max_retr_per_round, "max_message_bytes": inb.max_message_bytes,
-        "keep_raw": inb.keep_raw, "send_imap_id": inb.send_imap_id,
-        "allowed_senders": list(inb.allowed_senders), "require_signature": inb.require_signature,
-        "sig_time_tolerance_s": inb.sig_time_tolerance_s, "nonce_ttl_h": inb.nonce_ttl_h,
-        "allow_ops": list(inb.allow_ops), "danger_confirm_via": inb.danger_confirm_via,
-        "danger_confirm_ttl_s": inb.danger_confirm_ttl_s, "max_timeout_ms": inb.max_timeout_ms,
-        "reply_on_parse_failure": inb.reply_on_parse_failure,
-        "fallback": {"enabled": inb.fallback.enabled, "host": inb.fallback.host, "port": inb.fallback.port,
-                     "ssl": inb.fallback.ssl, "after_failures": inb.fallback.after_failures,
-                     "recheck_min": inb.fallback.recheck_min},
-        "hmac": {s: {"from": k.from_addr, "secret_ref": k.secret_ref} for s, k in inb.hmac.items()},
-    }
-
-
-def _outbound_json(route: MailRoute) -> dict[str, Any]:
-    o = route.outbound
-    return {
-        "enabled": o.enabled, "host": o.host, "port": o.port, "ssl": o.ssl, "user": o.user,
-        "secret_ref": o.secret_ref, "from": o.from_addr, "to": list(o.recipients), "cc": list(o.cc),
-        "send_rate_per_min": o.send_rate_per_min, "send_burst": o.send_burst, "timeout_s": o.timeout_s,
-        "max_attempts": o.max_attempts, "backoff_s": list(o.backoff_s),
-        "max_attachment_mb": o.max_attachment_mb, "max_mail_mb": o.max_mail_mb,
-        "include_self": o.include_self, "enabled_channels": list(o.enabled_channels),
-        "receipt_to_sender": o.receipt_to_sender, "alert_to": list(o.alert_to),
-        "alert_on_endpoint_change": o.alert_on_endpoint_change,
-        "session_overrides": list(o.session_overrides),
-    }

@@ -1,6 +1,7 @@
 """STS 全量回归中暴露的既有边界：直播 EOF 与企点回读失败，全部使用假后端。"""
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 import json
 import logging
 import struct
@@ -16,6 +17,7 @@ from tests.test_api_ext2 import (
     Rig,
     _close_code_within,
 )
+from tests.test_qidian_private_direct_identity import install_static_navigation
 from tests.test_qidian_ui import (
     CHAT_TREE,
     PKG,
@@ -83,6 +85,26 @@ async def test_qidian_readback_failure_returns_without_send_or_body_diagnostics(
         else tree(node(rid=f"{PKG}:id/title", text="张三-华泰固收"))
     )
     adb.dumps = [CHAT_TREE, CHAT_TREE, CHAT_TREE, readback_tree]
+    install_static_navigation(adb, peer_uid='10001')
+    if readback is None:
+        shell = adb.shell
+        returned = 0
+    
+        async def missing_editor(serial, command):
+            nonlocal returned
+            output = await shell(serial, command)
+            if adb.typed and command == "input keyevent 4":
+                returned += 1
+            if returned >= 2 and output.lstrip().startswith("<"):
+                tree = ET.fromstring(output)
+                for parent in tree.iter():
+                    for child in list(parent):
+                        if child.get("class") == "android.widget.EditText" or child.get("resource-id", "").endswith(":id/input"):
+                            parent.remove(child)
+                return ET.tostring(tree, encoding="unicode")
+            return output
+    
+        adb.shell = missing_editor
     with caplog.at_level(logging.DEBUG, logger="qtrade_agent.adapters.qidian.ui"):
         result = await getattr(ui, entrypoint)(acct(), "10001", intended)
 
@@ -91,7 +113,7 @@ async def test_qidian_readback_failure_returns_without_send_or_body_diagnostics(
     if entrypoint == "send":
         assert result.ok is False
         assert result.reason == "input_readback_mismatch"
-        assert result.evidence == {
+        assert result.evidence == {"where": "before_send", 
             "trace": {
                 "back_is_none": readback is None,
                 "expect_len": len(intended),

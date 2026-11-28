@@ -7,6 +7,7 @@ import re
 import pytest
 
 from qtrade_agent.timing import timing_context
+from tests.test_qidian_private_direct_identity import navigation_commands
 from tests.test_qidian_ui import CHAT_ACT, acct
 from tests.test_qidian_verified_search_title import BODY, NAME, UID, make_ui
 
@@ -37,7 +38,7 @@ async def test_strong_preflight_hit_logs_reuse_without_navigation(caplog):
     assert rows[0]["outcome"] == "matched"
     assert rows[0]["trace_id"] == "synthetic-trace"
     assert rows[0]["account_id"] == "qd01"
-    assert not any(cmd.startswith(("am start", "input tap", "am broadcast")) for cmd in adb.cmds)
+    assert not any(cmd.startswith(("am start", "input tap", "am broadcast")) for cmd in navigation_commands(adb, searches=0, proofs=1, focus=True))
 
 
 async def test_navigation_steps_keep_private_inputs_out_of_diagnostics(caplog):

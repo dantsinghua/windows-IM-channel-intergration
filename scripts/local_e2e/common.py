@@ -31,3 +31,17 @@ def save(path: Path, value) -> None:
  temp=path.with_suffix(path.suffix+".new")
  temp.write_text(json.dumps(value,ensure_ascii=True,indent=2)+"\n",encoding="utf-8")
  temp.replace(path)
+
+
+# Build the pinned Linux and Windows release artifacts.
+def run_build(cmd, log: Path, cwd: Path | None, timeout: int, *, stringify: bool = False, **options) -> None:
+    try:
+        with log.open("wb") as output:
+            argv = [str(value) for value in cmd] if stringify else cmd
+            result = subprocess.run(argv, cwd=cwd, stdout=output, stderr=subprocess.STDOUT, timeout=timeout, **options)
+    except FileNotFoundError:
+        raise RuntimeError("BUILD_TOOL_MISSING: " + (str(cmd[0]) if stringify else cmd[0])) from None
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("BUILD_STEP_TIMEOUT: " + str(log)) from None
+    if result.returncode:
+        raise RuntimeError(f"BUILD_STEP_FAILED: exit={result.returncode}; log={log}")

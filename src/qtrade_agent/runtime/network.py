@@ -1,6 +1,5 @@
 """企点启动前置：在目标 Android 内解析并连接 MSF，不依赖宿主 DNS 或 Google 验证。"""
 from __future__ import annotations
-
 import asyncio
 import ipaddress
 import math

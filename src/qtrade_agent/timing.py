@@ -1,6 +1,5 @@
 """Content-free local phase timing; diagnostic failures never affect execution."""
 from __future__ import annotations
-
 import json
 import logging
 import sys

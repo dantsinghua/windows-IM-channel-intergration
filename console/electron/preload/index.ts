@@ -38,6 +38,8 @@ const qt = {
     /** 'ok' | 'winagent_offline' | 'no_token' */
     state: () => ipcRenderer.invoke('qt:auth.state'),
     refresh: () => ipcRenderer.invoke('qt:auth.refresh'),
+    refreshForReplay: () => ipcRenderer.invoke('qt:auth.refreshForReplay'),
+    rejectReplay: (revision: number) => ipcRenderer.invoke('qt:auth.rejectReplay', revision),
   },
   config: {
     read: () => ipcRenderer.invoke('qt:config.read'),

@@ -103,6 +103,30 @@ $PayloadMap = @(
 # 🔴 R6-38:manifest 里 kernel 的 coredump_l2 恒为 "D",其它值构建失败(§2.2.1 / §2.6.9)
 $CoredumpL2 = 'D'
 
+function Get-QtPayloadTreeEntries {
+    param([string] $Directory, [string] $Prefix, $Item, [string] $Version, [switch] $Engine)
+    $tree = @(Get-ChildItem -LiteralPath $Directory -Recurse -Force -ErrorAction Stop)
+    if (@($tree | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count) {
+        if ($Engine) { throw 'Engine payload contains a reparse point' }
+        throw ('Payload directory contains a reparse point: {0}' -f $Prefix)
+    }
+    $leaves = @($tree | Where-Object { -not $_.PSIsContainer } | Sort-Object FullName)
+    if (-not $Engine -and $leaves.Count -eq 0) { throw ('Payload directory contains no files: {0}' -f $Prefix) }
+    $pathRoot = [IO.Path]::GetFullPath($Directory).TrimEnd('\') + '\'
+    foreach ($leaf in $leaves) {
+        $path = $Prefix + '/' + ($leaf.FullName.Substring($pathRoot.Length) -replace '\\', '/')
+        $entry = [ordered]@{ path = $path; dest = ('%ProgramData%\QTrade\' + ($path -replace '/', '\')); purpose = $(if ($Engine) { 'Installer runtime and resume support' } else { $Item.Purpose }) }
+        if ($Engine) {
+            $entry['version'] = $Version
+            $entry['critical'] = $true
+        }
+        $entry['sha256'] = Get-QtSha256 -Path $leaf.FullName
+        $entry['size'] = [long]$leaf.Length
+        if (-not $Engine) { $entry['critical'] = [bool]$Item.Critical }
+        $entry
+    }
+}
+
 function Resolve-QtSource {
     param([hashtable] $Item, [string] $Rel)
     $env0 = ''
@@ -236,26 +260,7 @@ foreach ($c in $copied) {
         }
     } else {
         # Enumerate the final merged directory, after all payload signing.
-        $tree = @(Get-ChildItem -LiteralPath $c.Dest -Recurse -Force -ErrorAction Stop)
-        if (@($tree | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count -gt 0) {
-            throw ('Payload directory contains a reparse point: {0}' -f $item.Dest)
-        }
-        $leaves = @($tree | Where-Object { -not $_.PSIsContainer } | Sort-Object FullName)
-        if ($leaves.Count -eq 0) { throw ('Payload directory contains no files: {0}' -f $item.Dest) }
-        $treeRoot = [IO.Path]::GetFullPath($c.Dest).TrimEnd('\') + '\'
-        foreach ($leaf in $leaves) {
-            $relative = $leaf.FullName.Substring($treeRoot.Length) -replace '\\', '/'
-            $path = $item.Dest + '/' + $relative
-            $child = [ordered]@{
-                path = $path
-                dest = ('%ProgramData%\QTrade\' + ($path -replace '/', '\'))
-                purpose = $item.Purpose
-                sha256 = Get-QtSha256 -Path $leaf.FullName
-                size = [long]$leaf.Length
-            }
-            $child['critical'] = [bool]$item.Critical
-            $files += $child
-        }
+        Get-QtPayloadTreeEntries $c.Dest $item.Dest $item | ForEach-Object { $files += $_ }
         continue
     }
     $entry['critical'] = [bool]$item.Critical
@@ -274,24 +279,7 @@ foreach ($c in $copied) {
 # 引擎自身(由 build.ps1 编译后放进 stage 再调本脚本的 -Rescan,或此处若已存在则登记)
 $engineRoot = Join-Path $Stage 'install\engine'
 if (Test-Path -LiteralPath $engineRoot) {
-    $engineItems = @(Get-ChildItem -LiteralPath $engineRoot -Recurse -Force -ErrorAction Stop)
-    if (@($engineItems | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count -gt 0) {
-        throw 'Engine payload contains a reparse point'
-    }
-    $enginePrefix = [IO.Path]::GetFullPath($engineRoot).TrimEnd('\') + '\'
-    foreach ($leaf in @($engineItems | Where-Object { -not $_.PSIsContainer } | Sort-Object FullName)) {
-        $relative = $leaf.FullName.Substring($enginePrefix.Length) -replace '\\', '/'
-        $path = 'install/engine/' + $relative
-        $files += [ordered]@{
-            path = $path
-            dest = ('%ProgramData%\QTrade\' + ($path -replace '/', '\'))
-            purpose = 'Installer runtime and resume support'
-            version = $PackageVersion
-            critical = $true
-            sha256 = Get-QtSha256 -Path $leaf.FullName
-            size = [long]$leaf.Length
-        }
-    }
+    Get-QtPayloadTreeEntries $engineRoot 'install/engine' $null $PackageVersion -Engine | ForEach-Object { $files += $_ }
 }
 
 # ── G-10:rootfs 内容清单 ────────────────────────────────────────────────────

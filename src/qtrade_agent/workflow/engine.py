@@ -16,17 +16,19 @@
 ``webhook`` = 把**前面结果** POST 给业务系统(固定 URL,取自 ``settings.callback_url``);``sleep`` = 等 N 秒。
 """
 from __future__ import annotations
-
 import asyncio
 import json
 import logging
 import time
-from contextlib import contextmanager
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Optional, Callable
 
 from ..ids import ulid
 from ..maintenance import DiskFullError
 from ..models import Command, CommandOrigin
+from ..store.queries import _before, _window
+from ..store.rows import first_row
+# 薄封装:复用 ``Store`` 自己的事务与写锁(文件所有权约束:不往 ``store/`` 里加方法)。
+from ..store.transactions import store_transaction as _tx  # noqa: SLF001 - 见 docstring
 from .model import WorkflowDef, WorkflowError, WorkflowParseError, parse_workflow
 
 log = logging.getLogger("qtrade.workflow")
@@ -43,13 +45,6 @@ SETTINGS_PREFIX = "settings."
 
 class WorkflowCancelled(Exception):
     """``cancel(run_id)``(#46)触发:当前步骤中止、run 落 ``cancelled``。"""
-
-
-@contextmanager
-def _tx(store) -> Iterator[Any]:
-    """薄封装:复用 ``Store`` 自己的事务与写锁(文件所有权约束:不往 ``store/`` 里加方法)。"""
-    with store._tx() as c:                       # noqa: SLF001 - 见 docstring
-        yield c
 
 
 class WorkflowEngine:
@@ -95,12 +90,10 @@ class WorkflowEngine:
         return self.get(wid)                                   # type: ignore[return-value]
 
     def get(self, workflow_id: str) -> Optional[dict[str, Any]]:
-        r = self._store.con.execute("SELECT * FROM workflows WHERE id=?", (workflow_id,)).fetchone()
-        return dict(r) if r else None
+        return first_row(self._store.con.execute("SELECT * FROM workflows WHERE id=?", (workflow_id,)))
 
     def by_name(self, name: str) -> Optional[dict[str, Any]]:
-        r = self._store.con.execute("SELECT * FROM workflows WHERE name=?", (name,)).fetchone()
-        return dict(r) if r else None
+        return first_row(self._store.con.execute("SELECT * FROM workflows WHERE name=?", (name,)))
 
     def list(self) -> list[dict[str, Any]]:
         """#38:列表(调用方去掉 ``yaml`` 全文)。"""
@@ -149,11 +142,16 @@ class WorkflowEngine:
                       (run_id, workflow_id, int(row["version"]), trigger, actor,
                        json.dumps(args or {}, ensure_ascii=False), RUN_RUNNING, now))
         self._emit(run_id, wf.name, EV_STARTED, now_ms=now)                 # C-16:#43 事件 workflow{status:'started'}
-        task = asyncio.create_task(self._execute(run_id, wf, actor=actor), name=f"wf:{wf.name}:{run_id}")
-        self.tasks[run_id] = task
+        await self._start_run(run_id, wf, actor, wait)
+        return run_id
+
+    async def _start_run(self, run_id, wf, actor, wait, *, resume=False):
+        execution = (self._execute(run_id, wf, actor=actor, start_idx=self._done_steps(run_id))
+                     if resume else self._execute(run_id, wf, actor=actor))
+        name = f"wf:{wf.name}:{run_id}" + (":resume" if resume else "")
+        self.tasks[run_id] = asyncio.create_task(execution, name=name)
         if wait:
             await self.wait(run_id)
-        return run_id
 
     async def wait(self, run_id: str) -> None:
         task = self.tasks.get(run_id)
@@ -190,11 +188,7 @@ class WorkflowEngine:
         wf = self.definition(run["workflow_id"])
         with _tx(self._store) as c:
             c.execute("UPDATE workflow_runs SET status=?, pause_reason=NULL WHERE run_id=?", (RUN_RUNNING, run_id))
-        task = asyncio.create_task(self._execute(run_id, wf, actor=actor, start_idx=self._done_steps(run_id)),
-                                   name=f"wf:{wf.name}:{run_id}:resume")
-        self.tasks[run_id] = task
-        if wait:
-            await self.wait(run_id)
+        await self._start_run(run_id, wf, actor, wait, resume=True)
         return True
 
     def status(self, run_id: str) -> dict[str, Any]:
@@ -207,16 +201,12 @@ class WorkflowEngine:
 
         排序带上 ``run_id`` 作第二键:同一毫秒起跑的多个 run 否则翻页时顺序不定、会重会漏。
         """
-        sql, args = ["SELECT * FROM workflow_runs WHERE workflow_id=?"], [workflow_id]
-        if since_ms is not None:
-            sql.append("AND started_ms >= ?"); args.append(since_ms)
-        if until_ms is not None:
-            sql.append("AND started_ms <= ?"); args.append(until_ms)
-        if before is not None:
-            sql.append("AND (started_ms < ? OR (started_ms = ? AND run_id < ?))")
-            args += [int(before[0]), int(before[0]), str(before[1])]
-        sql.append("ORDER BY started_ms DESC, run_id DESC LIMIT ?"); args.append(limit)
-        return [dict(r) for r in self._store.con.execute(" ".join(sql), tuple(args))]
+        args = [workflow_id]
+        sql = "SELECT * FROM workflow_runs WHERE workflow_id=?"
+        sql += _window(args, "started_ms", since_ms, until_ms)
+        sql += _before(args, "started_ms", "run_id", before)
+        sql += " ORDER BY started_ms DESC, run_id DESC LIMIT ?"
+        return [dict(r) for r in self._store.con.execute(sql, (*args, limit))]
 
     def steps(self, run_id: str) -> list[dict[str, Any]]:
         return [dict(r) for r in self._store.con.execute(
@@ -224,13 +214,17 @@ class WorkflowEngine:
 
     # ------------------------------------------------------------ 执行体
     def _run_row(self, run_id: str) -> Optional[dict[str, Any]]:
-        r = self._store.con.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
-        return dict(r) if r else None
+        return first_row(self._store.con.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)))
 
     def _done_steps(self, run_id: str) -> int:
         r = self._store.con.execute("SELECT COUNT(*) FROM workflow_steps WHERE run_id=? AND status=?",
                                     (run_id, STEP_DONE)).fetchone()
         return int(r[0]) if r else 0
+
+    def _fail_run(self, run_id, name, step_id, error, *, needs_human):
+        status = RUN_NEEDS_HUMAN if needs_human else RUN_FAILED
+        self._finish_run(run_id, status, error=error)
+        self._emit(run_id, name, EV_NEEDS_HUMAN if needs_human else EV_FAILED, step_id=step_id)
 
     async def _execute(self, run_id: str, wf: WorkflowDef, *, actor: str, start_idx: int = 0) -> None:
         results: list[dict[str, Any]] = []
@@ -248,22 +242,18 @@ class WorkflowEngine:
                     # §2.8.8:步骤里的写失败先判磁盘满 —— 码是 `DISK_FULL` 不是 `INTERNAL`,且 `needs_human=true`
                     # ⇒ 与上面 `not ok and needs_human` 那条同口径落 NEEDS_HUMAN(人清完盘再续,不是让它自己重跑)。
                     self._step_finish(step_id, STEP_NEEDS_HUMAN, code="DISK_FULL", note=e.message[:400])
-                    self._finish_run(run_id, RUN_NEEDS_HUMAN, error=f"{step.id}:DISK_FULL")
-                    self._emit(run_id, wf.name, EV_NEEDS_HUMAN, step_id=step_id)
+                    self._fail_run(run_id, wf.name, step_id, f"{step.id}:DISK_FULL", needs_human=True)
                     return
                 except Exception as e:                       # 步骤内异常 = 失败即停(不吞)
                     self._step_finish(step_id, STEP_FAILED, code="INTERNAL", note=repr(e)[:400])
-                    self._finish_run(run_id, RUN_FAILED, error=repr(e)[:400])
-                    self._emit(run_id, wf.name, EV_FAILED, step_id=step_id)
+                    self._fail_run(run_id, wf.name, step_id, repr(e)[:400], needs_human=False)
                     return
                 self._step_finish(step_id, STEP_DONE if ok else (STEP_NEEDS_HUMAN if needs_human else STEP_FAILED),
                                   code=code, note=note, trace_id=trace_id)
                 results.append({"id": step.id, "op": step.op, "account": step.account, "ok": ok,
                                 "result_code": code, "trace_id": trace_id})
                 if not ok:                                   # R-13:失败即停,后续步不跑
-                    status = RUN_NEEDS_HUMAN if needs_human else RUN_FAILED
-                    self._finish_run(run_id, status, error=f"{step.id}:{code}")
-                    self._emit(run_id, wf.name, EV_NEEDS_HUMAN if needs_human else EV_FAILED, step_id=step_id)
+                    self._fail_run(run_id, wf.name, step_id, f"{step.id}:{code}", needs_human=needs_human)
                     return
                 log.debug("workflow %s 步 %s 完成(%s,耗时 %d ms)", wf.name, step.id, code, self._clock() - started)
             self._finish_run(run_id, RUN_DONE)

@@ -184,4 +184,3 @@ function Start-QtInstalledRuntime {
 }
 
 Export-ModuleMember -Function Start-QtInstalledRuntime,Get-QtLaunchNativeReason,Test-QtLaunchOwnership
-

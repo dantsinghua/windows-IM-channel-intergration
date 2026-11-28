@@ -1,6 +1,5 @@
 """Offline installer operations. These paths never start the Agent or adapters."""
 from __future__ import annotations
-
 import hashlib
 import json
 import os

@@ -1,6 +1,5 @@
 """只读部署承载卷：WSL 路径映射到 Windows 卷，不把 VHD 内部容量当宿主余量。"""
 from __future__ import annotations
-
 import asyncio
 import base64
 import contextlib
@@ -166,15 +165,13 @@ class DeploymentDiskReader:
     async def _powershell(self, request: dict) -> list[dict]:
         if self._windows_probe is not None:
             rows = await self._windows_probe(request)
-            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-                raise ValueError("windows_volume_response_invalid")
-            return rows
-        encoded = base64.b64encode(WINDOWS_PROBE_SCRIPT.encode("utf-16-le")).decode("ascii")
-        argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
-        rc, out, _ = await self._runner(argv, input=json.dumps(request, ensure_ascii=True).encode("ascii"), timeout_s=15)
-        if rc:
-            raise ValueError("windows_volume_command_failed")
-        rows = json.loads(out.decode("utf-8-sig"))
+        else:
+            encoded = base64.b64encode(WINDOWS_PROBE_SCRIPT.encode("utf-16-le")).decode("ascii")
+            argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
+            rc, out, _ = await self._runner(argv, input=json.dumps(request, ensure_ascii=True).encode("ascii"), timeout_s=15)
+            if rc:
+                raise ValueError("windows_volume_command_failed")
+            rows = json.loads(out.decode("utf-8-sig"))
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise ValueError("windows_volume_response_invalid")
         return rows

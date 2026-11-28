@@ -6,7 +6,6 @@
   🔴 此绕法**只用于读用户级注册表**,C-02;不用它去跑任何进程)、PAC/WPAD、策略 ``ProxySettingsPerUser``。
 """
 from __future__ import annotations
-
 import ipaddress
 import json
 import re
@@ -14,6 +13,7 @@ from typing import Any, Optional
 
 from ..backends import Adapter, ProxyInfo
 from . import require_windows, run_text
+from .session_facts import lookup_account_sid, machine_policy_int
 
 PS = ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
 WSL_DESC = "Hyper-V Virtual Ethernet Adapter"
@@ -23,9 +23,7 @@ WSL_FALLBACK_NET = "172.16.0.0/12"
 
 def _ps_json(script: str, timeout: int = 15) -> Any:
     out = run_text(PS + [script + " | ConvertTo-Json -Depth 4 -Compress"], timeout=timeout).stdout.strip()
-    if not out:
-        return []
-    data = json.loads(out)
+    data = json.loads(out) if out else []
     return data if isinstance(data, list) else [data]
 
 
@@ -78,15 +76,13 @@ class WinNet:
             if ":" in line and ("Proxy Server" in line or "代理服务器" in line):
                 v = line.split(":", 1)[1].strip()
                 winhttp = v if v and "direct" not in v.lower() and "(none)" not in v.lower() else None
-        user, pac = {}, None
+        user = {}
         import winreg
-        sid = None
         try:
             import win32ts
             s = win32ts.WTSGetActiveConsoleSessionId()
             user_name = win32ts.WTSQuerySessionInformation(None, s, win32ts.WTSUserName)
-            import win32security
-            sid = win32security.ConvertSidToStringSid(win32security.LookupAccountName(None, user_name)[0])
+            sid = lookup_account_sid(user_name)
         except Exception:
             sid = None
         if sid:
@@ -101,13 +97,8 @@ class WinNet:
             except OSError:
                 pass
         pac = user.get("AutoConfigURL") or None
-        policy = None
-        try:
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                                r"SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings") as k:
-                policy = int(winreg.QueryValueEx(k, "ProxySettingsPerUser")[0])
-        except OSError:
-            policy = None
+        policy = machine_policy_int(winreg, r"SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings",
+                                    "ProxySettingsPerUser")
         return ProxyInfo(winhttp=winhttp, wininet_user=user, pac=pac, policy_per_user=policy)
 
     def has_default_route(self) -> bool:

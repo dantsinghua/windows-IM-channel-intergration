@@ -5,14 +5,8 @@
 本文件只按 06 §2.6.7/§2.6.10 的引用给出同值副本。
 """
 from __future__ import annotations
-
 from dataclasses import dataclass, field
 from typing import Any, Optional
-
-# 06 §2.14.3 / §2.14.4:三份内置 profile(R-13 删 custom);模板常量本体在 templates.py
-PROFILE_IBQUOTE = "ibquote-163-v1"
-PROFILE_COLLECTOR = "collector-v1"
-PROFILE_QTRADE = "qtrade-v1"
 
 
 @dataclass
@@ -106,6 +100,38 @@ class MailOutboundConfig:
         return self.from_addr or self.user
 
 
+def _fields(klass, values):
+    return klass(**{name: values[name] for name in klass.__dataclass_fields__ if name in values})
+
+
+def pick_config(section, klass, rename=None):
+    values = dict(section or {})
+    for field, target in (rename or {}).items():
+        if field in values:
+            values[target] = values.pop(field)
+    return _fields(klass, values)
+
+
+def inbound_config(section, *, toml=False):
+    values = dict(section or {})
+    keys = values.pop("hmac", {}) or {}
+    fallback = values.pop("fallback", {}) or {}
+    result = _fields(MailInboundConfig, values)
+    result.fallback = _fields(MailFallbackConfig, dict(fallback) if toml else fallback)
+    result.hmac = {
+        str(short): MailHmacKey(short_name=str(short), from_addr=str((key or {}).get("from", "")),
+                                secret_ref=str((key or {}).get("secret_ref", "")))
+        for short, key in keys.items() if isinstance(key, dict)
+    }
+    return result
+
+
+# 06 §2.14.3 / §2.14.4:三份内置 profile(R-13 删 custom);模板常量本体在 templates.py
+PROFILE_IBQUOTE = "ibquote-163-v1"
+PROFILE_COLLECTOR = "collector-v1"
+PROFILE_QTRADE = "qtrade-v1"
+
+
 @dataclass
 class MailCleanupConfig:
     """06 §7 ``[mail.cleanup]``。"""
@@ -185,42 +211,25 @@ class MailConfig:
         """从 ``tomllib.load()`` 的 ``[mail]`` 子树构造;缺省键取默认值(00 §5:缺省即可跑)。"""
         mail = d or {}
 
-        def pick(section: Optional[dict[str, Any]], klass, rename: Optional[dict[str, str]] = None):
-            section = dict(section or {})
-            for src, dst in (rename or {}).items():
-                if src in section:
-                    section[dst] = section.pop(src)
-            names = klass.__dataclass_fields__.keys()
-            return klass(**{k: section[k] for k in names if k in section})
-
-        inbound_raw = dict(mail.get("inbound") or {})
-        hmac_raw = inbound_raw.pop("hmac", {}) or {}
-        fallback_raw = inbound_raw.pop("fallback", {}) or {}
-        inbound = pick(inbound_raw, MailInboundConfig)
-        inbound.fallback = pick(fallback_raw, MailFallbackConfig)
-        inbound.hmac = {
-            str(short): MailHmacKey(short_name=str(short), from_addr=str((v or {}).get("from", "")),
-                                    secret_ref=str((v or {}).get("secret_ref", "")))
-            for short, v in hmac_raw.items() if isinstance(v, dict)
-        }
+        inbound = inbound_config(mail.get("inbound"), toml=True)
         tpl = mail.get("template") or {}
         tpl_out_raw = dict(tpl.get("outbound") or {})
         receipt_raw = tpl_out_raw.pop("receipt", {}) or {}
-        tpl_out = pick(tpl_out_raw, OutboundTemplateConfig)
+        tpl_out = pick_config(tpl_out_raw, OutboundTemplateConfig)
         if "subject_pattern" in receipt_raw:
             tpl_out.receipt_subject_pattern = str(receipt_raw["subject_pattern"])
         tpl_in_raw = dict(tpl.get("inbound") or {})
         aliases_raw = tpl_in_raw.pop("aliases", None)
-        tpl_in = pick(tpl_in_raw, InboundTemplateConfig)
+        tpl_in = pick_config(tpl_in_raw, InboundTemplateConfig)
         if isinstance(aliases_raw, dict):
             tpl_in.aliases = {str(k): [str(x) for x in (v or [])] for k, v in aliases_raw.items()}
         return cls(
             enabled=bool(mail.get("enabled", False)),
             template_version=str(mail.get("template_version", "v1")),
             inbound=inbound,
-            outbound=pick(mail.get("outbound"), MailOutboundConfig, rename={"from": "from_addr"}),
-            cleanup=pick(mail.get("cleanup"), MailCleanupConfig),
-            retention=pick((d or {}).get("retention"), MailRetentionConfig),
+            outbound=pick_config(mail.get("outbound"), MailOutboundConfig, rename={"from": "from_addr"}),
+            cleanup=pick_config(mail.get("cleanup"), MailCleanupConfig),
+            retention=pick_config((d or {}).get("retention"), MailRetentionConfig),
             template_out=tpl_out,
             template_in=tpl_in,
         )

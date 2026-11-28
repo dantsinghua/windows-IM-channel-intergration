@@ -1,6 +1,5 @@
 """``WinProc`` —— 进程起停与窗口关闭(05 §2.4.6:先 ``WM_CLOSE``,``process_close_grace_s`` 未退再 ``taskkill /F``)。"""
 from __future__ import annotations
-
 import asyncio
 import subprocess
 import sys

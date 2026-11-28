@@ -12,8 +12,7 @@
 - ``[wsl] never_shutdown`` 只读常量,写着提醒(00 §11.6 [NOSHUTDOWN])。
 """
 from __future__ import annotations
-
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
 PROGRAMDATA = "%ProgramData%\\QTrade"
@@ -227,9 +226,7 @@ class WinAgentConfig:
         return replace(self, wechat=replace(self.wechat, **kw))
 
 
-_SECTIONS = {"api": ApiConfig, "ipc": IpcConfig, "vault": VaultConfig, "monitor": MonitorConfig, "alert": AlertConfig,
-             "net": NetConfig, "probe": ProbeConfig, "wsl": WslConfig, "wechat": WechatConfig,
-             "retention": RetentionConfig, "log": LogConfig}
+_SECTIONS = {item.name: item.default_factory for item in fields(WinAgentConfig)}
 
 
 def load(data: dict[str, Any]) -> WinAgentConfig:
@@ -242,13 +239,11 @@ def load(data: dict[str, Any]) -> WinAgentConfig:
         raw = data.get(name) or {}
         if not isinstance(raw, dict):
             continue
-        fields = {f.name: f for f in cls.__dataclass_fields__.values()}     # type: ignore[attr-defined]
         vals: dict[str, Any] = {}
         for k, v in raw.items():
-            if k not in fields:
+            if k not in cls.__dataclass_fields__:     # type: ignore[attr-defined]
                 continue
-            cur = getattr(cls(), k)
-            if isinstance(cur, tuple) and isinstance(v, list):
+            if isinstance(getattr(cls(), k), tuple) and isinstance(v, list):
                 v = tuple(tuple(x) if isinstance(x, list) else x for x in v)
             vals[k] = v
         kw[name] = cls(**vals)
@@ -274,6 +269,7 @@ def write_toml_keys(path: str, section: str, values: dict[str, Any]) -> str:
     - 原文件的 BOM 与换行风格(CRLF/LF)原样保留;先写同目录临时文件再 ``os.replace``,中途失败不留半截。
     返回写入后的文本(便于测试断言)。
     """
+    from contextlib import suppress
     import os
     import re
     import tempfile
@@ -286,29 +282,19 @@ def write_toml_keys(path: str, section: str, values: dict[str, Any]) -> str:
     bom = raw.startswith(b"\xef\xbb\xbf")
     text = raw[3:].decode("utf-8") if bom else raw.decode("utf-8")
     nl = "\r\n" if "\r\n" in text else "\n"
-    lines = text.split("\n")
-    lines = [ln.rstrip("\r") for ln in lines]
-    if lines and lines[-1] == "":
+    lines = [ln.rstrip("\r") for ln in text.split("\n")]
+    if lines[-1] == "":
         lines.pop()
 
     sec_re = re.compile(r"^\s*\[([^\]]+)\]\s*(#.*)?$")
-    start = end = None
-    for i, ln in enumerate(lines):
-        m = sec_re.match(ln)
-        if m is None:
-            continue
-        if start is not None:
-            end = i
-            break
-        if m.group(1).strip() == section:
-            start = i
+    headers = ((i, m.group(1).strip()) for i, ln in enumerate(lines) if (m := sec_re.match(ln)))
+    start = next((i for i, name in headers if name == section), None)
     if start is None:
         if lines and lines[-1].strip():
             lines.append("")
+        start = len(lines)
         lines.append(f"[{section}]")
-        start, end = len(lines) - 1, len(lines)
-    if end is None:
-        end = len(lines)
+    end = next((i for i, _ in headers), len(lines))
 
     pending = dict(values)
     key_re = re.compile(r"^\s*([A-Za-z0-9_\-]+)\s*=")
@@ -319,9 +305,7 @@ def write_toml_keys(path: str, section: str, values: dict[str, Any]) -> str:
     insert_at = end
     while insert_at > start + 1 and not lines[insert_at - 1].strip():   # 追加在段内最后一个非空行之后
         insert_at -= 1
-    for k, v in pending.items():
-        lines.insert(insert_at, f"{k} = {_toml_scalar(v)}")
-        insert_at += 1
+    lines[insert_at:insert_at] = [f"{k} = {_toml_scalar(v)}" for k, v in pending.items()]
 
     out = nl.join(lines) + nl
     data = (b"\xef\xbb\xbf" if bom else b"") + out.encode("utf-8")
@@ -332,10 +316,8 @@ def write_toml_keys(path: str, section: str, values: dict[str, Any]) -> str:
             f.write(data)
         os.replace(tmp, path)
     except BaseException:
-        try:
+        with suppress(OSError):
             os.unlink(tmp)
-        except OSError:
-            pass
         raise
     return out
 

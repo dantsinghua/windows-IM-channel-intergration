@@ -1,6 +1,5 @@
 """SCM hosting; importing this module never registers or starts a service."""
 from __future__ import annotations
-
 import threading
 from typing import Any, Callable
 

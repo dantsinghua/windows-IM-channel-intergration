@@ -13,6 +13,8 @@ BeforeAll {
     $errors = $null
     $ast = [Management.Automation.Language.Parser]::ParseFile($source, [ref]$tokens, [ref]$errors)
     if ($errors.Count) { throw 'Dispatcher parser failed.' }
+    $stepTransition = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Save-QtStepTransition' }, $true)
+    . ([scriptblock]::Create($stepTransition.Extent.Text))
     $helper = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Remove-QtStepKCheck' }, $true))
     if ($helper.Count) { . ([scriptblock]::Create($helper[0].Extent.Text)) }
     $script:Dispatcher = @($ast.FindAll({

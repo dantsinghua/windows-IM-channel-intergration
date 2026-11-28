@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from typing import Any, Optional
@@ -231,6 +232,8 @@ def decode_line(raw: bytes) -> str:
 
 
 LOG_REOPEN_RETRY_S = 5.0
+_LOG_WRITERS: dict[str, object] = {}
+_LOG_WRITERS_LOCK = threading.Lock()
 
 
 def _shift_backups(path: str, backups: int) -> None:
@@ -252,6 +255,22 @@ def rotate_log(path: str, backups: int) -> None:
 
 
 def rotate_oversized_log(path: str, max_bytes: int, backups: int) -> bool:
+    """启动预轮转也必须持有路径写权，不抢占仍在排空的旧泵。"""
+    key = os.path.normcase(os.path.realpath(path))
+    owner = object()
+    with _LOG_WRITERS_LOCK:
+        if key in _LOG_WRITERS:
+            return False
+        _LOG_WRITERS[key] = owner
+    try:
+        return _rotate_oversized_log(path, max_bytes, backups)
+    finally:
+        with _LOG_WRITERS_LOCK:
+            if _LOG_WRITERS.get(key) is owner:
+                del _LOG_WRITERS[key]
+
+
+def _rotate_oversized_log(path: str, max_bytes: int, backups: int) -> bool:
     """R6-118 ④:既有超限日志在拉起前按同一上限先行轮转 —— 只把末尾不超过 ``max_bytes`` 的整行留进 ``.1``。"""
     if max_bytes <= 0:
         return False
@@ -286,63 +305,127 @@ def rotate_oversized_log(path: str, max_bytes: int, backups: int) -> bool:
 
 
 class _LogSink:
-    """按大小轮转的日志文件;任何文件错误都只丢本行,不抛给泵 —— 泵必须一直读,否则 chatlog 的输出管道会写满卡死。"""
+    """日志路径单 writer；失败保旧字节与句柄归属，丢新输出但不阻塞管道。"""
 
     def __init__(self, path: str, max_bytes: int = 0, backups: int = 0):
         self._path, self._max, self._backups = path, max_bytes, backups
+        self._key = os.path.normcase(os.path.realpath(path))
         self._file = None
         self._size = 0
-        self._retry_at = 0.0
-        self._open()
+        self._retry_at = self._diagnostic_at = 0.0
+        self._diagnosing = self._closed = self._failed_io = False
+        self.discarded_bytes = self.discarded_lines = 0
+        if self._claim():
+            self._open()
 
-    def _open(self) -> None:
+    def _claim(self) -> bool:
+        with _LOG_WRITERS_LOCK:
+            owner = _LOG_WRITERS.get(self._key)
+        # EOF 后 close 仍失败的 owner 留在表内；后继只能限频续收尾，不能另开句柄。
+        if isinstance(owner, _LogSink) and owner is not self and owner._closed:
+            owner.close()
+        with _LOG_WRITERS_LOCK:
+            owner = _LOG_WRITERS.get(self._key)
+            if owner is not None and owner is not self:
+                return False
+            _LOG_WRITERS[self._key] = self
+            return True
+
+    def _discard(self, data: bytes) -> None:
+        self.discarded_bytes += len(data)
+        self.discarded_lines += 1
+
+    def _failed(self, error: OSError) -> None:
+        now = time.monotonic()
+        self._retry_at = now + LOG_REOPEN_RETRY_S
+        self._failed_io = True
+        if self._diagnosing or now < self._diagnostic_at:
+            return
+        self._diagnostic_at = self._retry_at
+        self._diagnosing = True
         try:
-            self._file = open(self._path, "ab")
-            self._size = self._file.tell()
-        except OSError:
-            self._file = None
-            self._retry_at = time.monotonic() + LOG_REOPEN_RETRY_S
+            log.warning("chatlog 日志写入失败,丢弃新输出并限频重试", extra={
+                "op": "chatlog.log_write", "code": "LOG_IO_FAILED", "kv": {
+                    "err": type(error).__name__, "discarded_bytes": self.discarded_bytes,
+                    "discarded_lines": self.discarded_lines}})
+        except Exception:                                              # 诊断 handler 失败不能拖停管道排空
+            pass
+        finally:
+            self._diagnosing = False
 
-    def _rotate(self) -> None:
-        self.close()
+    def _close_file(self) -> bool:
+        f = self._file
+        if f is None:
+            return True
+        try:
+            f.close()
+        except OSError as error:
+            if f.closed:
+                self._file = None
+            self._failed(error)
+            return False
+        self._file = None
+        return True
+
+    def _open(self) -> bool:
+        try:
+            # 不留下缓冲输出，避免故障后的 close 再把待丢弃字节写进 active。
+            self._file = open(self._path, "ab", buffering=0)
+            self._size = self._file.tell()
+        except OSError as error:
+            self._failed(error)
+            self._close_file()
+            return False
+        self._failed_io = False
+        return True
+
+    def _rotate(self) -> bool:
+        if not self._close_file():
+            return False
         try:
             rotate_log(self._path, self._backups)
-        except OSError:
-            try:
-                with open(self._path, "wb"):
-                    pass
-            except OSError:
-                pass
-        self._open()
+        except OSError as error:
+            self._failed(error)
+            return False
+        return self._open()
 
     def write(self, data: bytes) -> None:
+        if self._closed or self._diagnosing or not self._claim() or time.monotonic() < self._retry_at:
+            self._discard(data)
+            return
+        if self._failed_io and not self._close_file():
+            self._discard(data)
+            return
+        if self._file is None and not self._open():
+            self._discard(data)
+            return
         if self._max > 0 and len(data) > self._max:
+            self.discarded_bytes += len(data) - self._max
+            self.discarded_lines += 1
             data = data[:self._max]
-        if self._file is None:
-            if time.monotonic() < self._retry_at:
-                return
-            self._open()
-            if self._file is None:
-                return
         if self._max > 0 and self._size > 0 and self._size + len(data) > self._max:
-            self._rotate()
-            if self._file is None:
+            if not self._rotate():
+                self._discard(data)
                 return
         try:
-            self._file.write(data)
+            if self._file.write(data) != len(data):
+                raise OSError("Short log write")
             self._file.flush()
             self._size += len(data)
-        except OSError:
-            self.close()
-            self._retry_at = time.monotonic() + LOG_REOPEN_RETRY_S
+        except OSError as error:
+            self._discard(data)
+            self._failed(error)
+            self._close_file()
 
     def close(self) -> None:
-        f, self._file = self._file, None
-        if f is not None:
-            try:
-                f.close()
-            except OSError:
-                pass
+        self._closed = True
+        if self._file is not None and self._failed_io and time.monotonic() < self._retry_at:
+            return
+        self._close_file()
+        if self._file is None:
+            with _LOG_WRITERS_LOCK:
+                if _LOG_WRITERS.get(self._key) is self:
+                    del _LOG_WRITERS[self._key]
 
 
 async def _pump_redacted(stream: "asyncio.StreamReader", log_path: str, *, max_bytes: int = 0,
@@ -377,37 +460,65 @@ def instance_of_copy(name: str, instances: "list[str] | tuple[str, ...]") -> Opt
     return None
 
 
-def scan_instance_copies(directory: str, instances: "list[str] | tuple[str, ...]") -> list[tuple[str, int, str]]:
-    """只看 ``directory`` 这一层的普通文件(不递归、不跟链接),返回 ``[(路径, 字节数, 实例名)]``。"""
+class _CopyScan(list):
+    """保留旧列表接口，同时明确已知下界是否来自完整扫描。"""
+
+    def __init__(self):
+        super().__init__()
+        self.scan_complete = True
+        self.scan_errors = 0
+
+
+def scan_instance_copies(directory: str, instances: "list[str] | tuple[str, ...]", *,
+                         deadline: Optional[float] = None) -> _CopyScan:
+    """只看本层可证明归属的普通文件，不跟链接；错误保留已读下界。"""
+    found = _CopyScan()
     if not instances:
-        return []
-    found: list[tuple[str, int, str]] = []
+        return found
+    if deadline is not None and time.monotonic() >= deadline:
+        found.scan_complete = False
+        return found
     try:
         entries = os.scandir(directory)
+    except FileNotFoundError:
+        return found
     except OSError:
-        return []
-    with entries:
-        for entry in entries:
-            instance = instance_of_copy(entry.name, instances)
-            if instance is None:
-                continue
-            try:
-                if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+        found.scan_complete, found.scan_errors = False, 1
+        return found
+    try:
+        with entries:
+            for entry in entries:
+                if deadline is not None and time.monotonic() >= deadline:
+                    found.scan_complete = False
+                    break
+                instance = instance_of_copy(entry.name, instances)
+                if instance is None:
                     continue
-                size = entry.stat(follow_symlinks=False).st_size
-            except OSError:
-                continue
-            found.append((entry.path, int(size), instance))
+                try:
+                    if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                        continue
+                    size = entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    found.scan_complete = False
+                    found.scan_errors += 1
+                    continue
+                found.append((entry.path, int(size), instance))
+    except OSError:
+        found.scan_complete = False
+        found.scan_errors += 1
+    if deadline is not None and time.monotonic() >= deadline:
+        found.scan_complete = False
     return found
 
 
 def sweep_instance_copies(directory: str, instances: "list[str] | tuple[str, ...]", *,
                           budget_s: Optional[float] = None) -> dict[str, Any]:
-    """删除可证明归属的副本(含 ``-wal``/``-shm``);仍被占用或删不掉的只计数、跳过。超出 ``budget_s`` 停在原处。"""
-    files = scan_instance_copies(directory, instances)
+    """扫描与删除共用预算；仅删除已证自有普通文件，失败保留诊断。"""
     deadline = None if budget_s is None else time.monotonic() + budget_s
-    result = {"before_bytes": sum(size for _, size, _ in files), "freed_bytes": 0, "deleted": 0, "failed": 0,
-              "complete": True}
+    files = scan_instance_copies(directory, instances, deadline=deadline)
+    result = {"before_bytes": sum(size for _, size, _ in files), "freed_bytes": 0, "deleted": 0,
+              "failed": files.scan_errors, "complete": files.scan_complete,
+              "scan_complete": files.scan_complete, "scan_errors": files.scan_errors}
     for path, size, _ in files:
         if deadline is not None and time.monotonic() >= deadline:
             result["complete"] = False
@@ -418,6 +529,7 @@ def sweep_instance_copies(directory: str, instances: "list[str] | tuple[str, ...
             continue
         except OSError:
             result["failed"] += 1
+            result["complete"] = False
             continue
         result["deleted"] += 1
         result["freed_bytes"] += size
@@ -480,7 +592,7 @@ def parse_key_progress(text: str) -> dict[str, Any]:
 
 
 async def spawn_redacted(args: list[str], *, cwd: str, log_path: str, max_bytes: int = 0,
-                         backups: int = 0) -> "asyncio.subprocess.Process":
+                         backups: int = 0, env: Optional[dict[str, str]] = None) -> "asyncio.subprocess.Process":
     """起子进程,stdout+stderr 经 ``redact_keys`` 落 ``log_path``(不再丢进 DEVNULL,也不让密钥明文落盘)。
 
     R6-96:Windows 上用 ``CREATE_NEW_PROCESS_GROUP`` 起 —— 这样 ``chatlog_stop`` 能对它发 ``CTRL_BREAK`` 让它**优雅退出、
@@ -492,6 +604,8 @@ async def spawn_redacted(args: list[str], *, cwd: str, log_path: str, max_bytes:
         info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         info.wShowWindow = subprocess.SW_HIDE
         startup["startupinfo"] = info
+    if env is not None:
+        startup["env"] = env
     p = await asyncio.create_subprocess_exec(*args, cwd=cwd, stdout=asyncio.subprocess.PIPE,
                                              stderr=asyncio.subprocess.STDOUT, creationflags=flags, **startup)
     assert p.stdout is not None
@@ -682,9 +796,27 @@ class WinWeChat:
         existing = await asyncio.to_thread(narrator.scoped_processes)
         if existing:
             raise WaError(NOT_READY, "Narrator is already running in this session", reason="narrator_not_owned")
-        self._narrator_target = await asyncio.to_thread(narrator.start_owned)
-        self._narrator_pid = self._narrator_target["pid"]
-        return self._narrator_pid
+        async def acquire():
+            target = await asyncio.to_thread(narrator.start_owned)
+            self._narrator_target = target
+            self._narrator_pid = target["pid"]
+            return self._narrator_pid
+
+        task = asyncio.create_task(acquire(), name="wechat-narrator-acquire")
+        cancelled = False
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                cancelled = True
+            except Exception:
+                if cancelled:
+                    raise asyncio.CancelledError from None
+                raise
+        result = task.result()
+        if cancelled:
+            raise asyncio.CancelledError
+        return result
 
     def narrator_stop_target(self) -> Optional[dict[str, Any]]:
         target = getattr(self, "_narrator_target", None)
@@ -793,8 +925,13 @@ class WinWeChat:
         if self._chatlog_process is not None and self._chatlog_process.returncode is None:
             raise WaError(BUSY, "前次取钥或读取服务仍在运行", reason="wechat_operation_busy")
         limits = ((self._log_max_bytes, self._log_backups) if len(args) > 1 and args[1] == "server" else (0, 0))
+        child_options = {}
+        if len(args) > 1 and args[1] == "server":
+            env = os.environ.copy()
+            env["FFMPEG_PATH"] = os.path.abspath(os.path.join(self._chatlog_dir, "ffmpeg.exe"))
+            child_options["env"] = env
         task = asyncio.create_task(spawn_redacted(args, cwd=self._work_dir, log_path=log_path,
-                                                  max_bytes=limits[0], backups=limits[1]))
+                                                  max_bytes=limits[0], backups=limits[1], **child_options))
         try:
             p = await asyncio.shield(task)
         except asyncio.CancelledError:
@@ -1091,6 +1228,18 @@ class WinWeChat:
             text = ""
         return parse_key_progress(text)
 
+    def chatlog_stop_target(self) -> Optional[dict[str, Any]]:
+        process = self._chatlog_process
+        if process is None or process.returncode is not None or self._chatlog_record_id is None:
+            return None
+        from .cleanup import chatlog_identity
+        # The asyncio transport retains the Popen object and its creation handle.
+        native = process._transport.get_extra_info("subprocess")
+        target = chatlog_identity(native._handle, allowed_exe=os.path.join(self._chatlog_dir, "chatlog.exe"))
+        if target["resource_id"] != self._chatlog_record_id:
+            raise PermissionError("Chatlog resource generation changed")
+        return target
+
     async def chatlog_stop(self) -> None:
         """🔴 R6-96(2026-10-10 真机实锤):绝不能直接 ``taskkill /F`` 正在 hook 的 chatlog —— 它来不及执行「DLL资源已清理」
         卸载 inline hook,被改写的目标函数字节会**永久残留在微信进程里**,导致之后对同一进程取钥全部「模式匹配失败,
@@ -1181,8 +1330,6 @@ class WinWeChat:
         os.makedirs(self._work_dir, exist_ok=True)
         server_log = os.path.join(self._work_dir, "chatlog-server.log")
         rotate_oversized_log(server_log, self._log_max_bytes, self._log_backups)
-        with open(server_log, "ab"):
-            pass
         keys = read_chatlog_keys()
         if not keys:
             raise RuntimeError("chatlog.json 里两把钥不全,不能起 server(先完成取钥)")
@@ -1311,6 +1458,7 @@ class WinWeChat:
             volume = {"volume": None, "free_bytes": None}
         return {"running": running, "mode": mode, "owned": owned,
                 "copy_bytes": sum(size for _, size, _ in copies), "copy_files": len(copies),
+                "scan_complete": copies.scan_complete, "scan_errors": copies.scan_errors,
                 "temp_volume": volume["volume"], "temp_free_bytes": volume["free_bytes"]}
 
     def chatlog_sweep_copies(self, *, budget_s: float = 15.0) -> dict[str, Any]:

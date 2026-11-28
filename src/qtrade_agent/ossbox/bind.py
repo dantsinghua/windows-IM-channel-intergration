@@ -3,7 +3,6 @@
 红线词表不在工作台。调用方已经判定拦截时，``command_allowed`` 直接拒绝，不再扫正文。
 """
 from __future__ import annotations
-
 from typing import Any
 from collections import OrderedDict
 
@@ -11,17 +10,13 @@ from collections import OrderedDict
 def _field(obj: Any, key: str, default: Any = None) -> Any:
     if isinstance(obj, dict):
         return obj[key] if key in obj else default
-    try:
-        return getattr(obj, key)
-    except AttributeError:
-        return default
+    return getattr(obj, key, default)
 
 
 def deposit_allows(binding: Any, message: Any) -> bool:
     """绑定微信号上、且群号在列表内的群消息才允许。空列表、私聊、别的号、别的通道都不允许。"""
-    if _field(message, "channel") != "wechat":
-        return False
-    if _field(message, "account_uid") != _field(binding, "wxid"):
+    if (_field(message, "channel") != "wechat"
+            or _field(message, "account_uid") != _field(binding, "wxid")):
         return False
     session = _field(message, "session")
     if session is None or _field(session, "kind") != "group":
@@ -73,6 +68,4 @@ class Dedup:
 def command_allowed(text: str, blocked: bool) -> bool:
     """调用方已判定拦截则拒绝产生指令。未拦截时不再按正文扫一遍。"""
     del text
-    if blocked:
-        return False
-    return True
+    return not blocked

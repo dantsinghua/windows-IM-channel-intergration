@@ -12,7 +12,7 @@ function response(): OssboxSettingsResponse {
     mode: 'its_relay', state: 'running', applied: true,
     relay: { base_url: 'https://synthetic.invalid', workbench_name: 'existing', workbench_id: 'wb', configured: true, key_configured: true, sm4_key_configured: true, saved: true },
     restart_required: false,
-    institution_runtime: { contract: 'its-relay-path-v1', active: true, account_workers: 1, last_directory_at: 0, errors: { directory: 'FILE_GATEWAY_HTTP_ERROR' }, history: { '10001': { scanned: 12, published: 0, media_bytes: 0, error: null } }, native_presence: { '10001': { state: 'online', code: 'NATIVE_MAIN_VISIBLE', confirmed_at: Date.now() / 1000 } } },
+    institution_runtime: { contract: 'its-relay-path-v1', active: true, account_workers: 1, last_directory_at: 0, collector_progress: {}, errors: { directory: 'FILE_GATEWAY_HTTP_ERROR' }, history: { '10001': { scanned: 12, published: 0, media_bytes: 0, error: null } }, native_presence: { '10001': { state: 'online', code: 'NATIVE_MAIN_VISIBLE', confirmed_at: Date.now() / 1000 } } },
   }
 }
 beforeEach(() => { setActivePinia(createPinia()); vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('No network'))); vi.spyOn(ossboxApi, 'get').mockResolvedValue(response()) })

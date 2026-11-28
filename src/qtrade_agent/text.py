@@ -8,7 +8,6 @@
   两侧能相等由 R6-48 的入口校验(``clean_text(text) == text``)保证,见 bus/validate.py。
 """
 from __future__ import annotations
-
 import re
 import unicodedata
 

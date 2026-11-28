@@ -4,7 +4,6 @@
 chatlog 的 ``filecopy`` 副本落在 ``<临时目录>\\filecopy_chatlog``。
 """
 from __future__ import annotations
-
 import os
 import shutil
 import tempfile

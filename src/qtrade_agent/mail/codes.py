@@ -3,7 +3,6 @@
 本文件不复写任何 danger 清单(06 §2.2 第 3 闸:一律引用 02 §3.10 能力目录的 ``danger`` 属性)。
 """
 from __future__ import annotations
-
 # ---------------------------------------------------------------- mail_inbox.status(06 §2.3.5;02 §3.1 CHECK 是本集合的镜像)
 RECEIVED = "RECEIVED"
 ACCEPTED = "ACCEPTED"
@@ -39,12 +38,10 @@ TERMINAL = frozenset({
 #: 不 UID MOVE/COPY、不 +FLAGS (\\Deleted)、不 EXPUNGE、不 DELE,留原夹原位。
 #: 凡「会动远端邮件」的五处路径都以 ``row.status not in NEVER_DELETE`` 为前置(R6-26 由四处补为五处)。
 NEVER_DELETE = frozenset({OUT_OF_SCOPE, OVERSIZE})
-
 # ---------------------------------------------------------------- reason 前缀三值(🔴 R6-29,06 §2.3.5 是唯一出处)
 REASON_NOT_ALLOWED = "NOT_ALLOWED:"       # op 不在 allow_ops(§2.2 第 3 闸)
 REASON_REJECTED = "REJECTED:"             # 控制台人工驳回,后接 :actor(R6-34)
 REASON_ARGS_TAMPERED = "ARGS_TAMPERED:"   # approve 执行前复算 args_digest 不等(库被改)
-
 # ---------------------------------------------------------------- MAIL_* 告警码(06 §2.7;severity 同表)
 MAIL_INBOUND_STALLED = "MAIL_INBOUND_STALLED"
 MAIL_AUTH_FAILED = "MAIL_AUTH_FAILED"
@@ -78,7 +75,6 @@ MAIL_ALERT_CODES: dict[str, str] = {
     MAIL_ROUTE_UNRESOLVED: "warn",
     MAIL_ENDPOINT_CHANGED: "info",
 }
-
 # ---------------------------------------------------------------- 审计动作名(02 §3.1 audit_log 是 owner;06 §2.3.6 引用)
 AUDIT_CONFIRM_APPROVED = "mail.pending_confirm.approved"
 AUDIT_CONFIRM_REJECTED = "mail.pending_confirm.rejected"

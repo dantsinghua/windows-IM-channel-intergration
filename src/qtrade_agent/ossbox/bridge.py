@@ -4,13 +4,12 @@
 不连接 OSS，不发邮件，不操作企点、QQ 或微信。调用方按 ``POLL_INTERVAL_SEC`` 周期调用。
 """
 from __future__ import annotations
-
 import base64
 import json
 from dataclasses import dataclass
 from typing import Any
 
-from .bind import Dedup, deposit_allows, xunjia_allows
+from .bind import Dedup, _field, deposit_allows, xunjia_allows
 from .crypto import seal
 from .images import pick_original_image
 from .keys import out_object_name
@@ -24,18 +23,8 @@ POLL_INTERVAL_SEC = 5
 @dataclass(frozen=True)
 class PlannedUpload:
     """一个待上传对象。``ciphertext`` 是密封后的字节，不是明文。"""
-
     name: str
     ciphertext: bytes
-
-
-def _field(obj: Any, key: str, default: Any = None) -> Any:
-    if isinstance(obj, dict):
-        return obj[key] if key in obj else default
-    try:
-        return getattr(obj, key)
-    except AttributeError:
-        return default
 
 
 def _plaintext(data: dict[str, Any]) -> bytes:
@@ -70,17 +59,14 @@ def plan_uploads(
         raise ValueError("consumer 只能是 deposit 或 xunjia")
     if type(seq_start) is not int or seq_start < 1:
         raise ValueError("seq 必须是从 1 起的十进制正整数")
-
     pieces = catalog_pieces(catalog)
     workbench_id = str(pieces[0][1]["workbench_id"])
     bound_id = _field(binding, "workbench_id")
     if bound_id not in (None, "") and bound_id != workbench_id:
         raise ValueError("绑定与目录的工作台不一致")
-
     uploads: list[PlannedUpload] = []
     if consumer == "deposit" and _transport(binding) == "imap":
         return uploads
-
     allow = deposit_allows if consumer == "deposit" else xunjia_allows
     seen = dedup if dedup is not None else Dedup()
     seq = seq_start

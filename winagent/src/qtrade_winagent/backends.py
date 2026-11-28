@@ -20,13 +20,10 @@
 - ``WeChatBackend``   微信/chatlog/讲述人/取钥/读写(**会话代理** / 05 §2.4)
 """
 from __future__ import annotations
-
 from dataclasses import dataclass, field
 from typing import Any, Optional, Protocol, runtime_checkable
 
 # ---------------------------------------------------------------- 共用数据形态
-
-
 @dataclass(frozen=True)
 class Adapter:
     """04 §2.6.1/§2.6.5:适配器事实(VPN 识别、WSL 网卡查找、MTU 判据都读它)。"""
@@ -103,12 +100,9 @@ class PipeFrame:
             if self.deadline_ms is not None:
                 d["deadline_ms"] = self.deadline_ms
             return d
-        d = {"id": self.id, "ok": bool(self.ok)}
         if self.ok:
-            d["result"] = self.result
-        else:
-            d["error"] = self.error or {}
-        return d
+            return {"id": self.id, "ok": True, "result": self.result}
+        return {"id": self.id, "ok": False, "error": self.error or {}}
 
     @staticmethod
     def from_wire(d: dict[str, Any]) -> "PipeFrame":
@@ -116,10 +110,7 @@ class PipeFrame:
                          trace_id=d.get("trace_id"), deadline_ms=d.get("deadline_ms"),
                          ok=d.get("ok"), result=d.get("result"), error=d.get("error"))
 
-
 # ---------------------------------------------------------------- 协议
-
-
 @runtime_checkable
 class CryptoBackend(Protocol):
     """05 §2.2.1 方案 B:``CryptProtectData(CRYPTPROTECT_LOCAL_MACHINE, pOptionalEntropy=E)``。"""
@@ -199,6 +190,16 @@ class PipeConn(Protocol):
     def inbound_ready(self) -> bool: ...
     @property
     def peer_sid(self) -> Optional[str]: ...
+
+
+class CleanupNative(Protocol):
+    """Process I/O boundary; policy and durable state belong to CleanupManager."""
+    def peer_identity(self, conn: PipeConn) -> dict[str, Any]: ...
+    def open_process(self, pid: int) -> Any: ...
+    def identity(self, handle: Any) -> dict[str, Any]: ...
+    def terminate(self, handle: Any) -> None: ...
+    def wait_exit(self, handle: Any, timeout_s: float) -> bool: ...
+    def close(self, handle: Any) -> None: ...
 
 
 @runtime_checkable

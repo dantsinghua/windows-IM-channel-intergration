@@ -6,11 +6,7 @@
 #requires -Version 5.1
 Set-StrictMode -Version Latest
 
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Native.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Exit.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.State.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Log.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Wsl.psm1') -DisableNameChecking
+. (Join-Path $PSScriptRoot 'QtPart-ModuleImports.ps1') 'Native' 'Exit' 'State' 'Log' 'Wsl'
 
 # docs/03 §7 `[install]` 与 §2.4.1 的门槛常量
 $script:QtMinWindowsBuild = 19044      # A-3:最低 Windows 10 21H2;19041–19043 不支持(5.15 线已砍)
@@ -33,20 +29,7 @@ $script:QtPolicyReasons = @('FEATURE_PAYLOAD_REMOVED', 'WSUS_BLOCKS_FOD', 'CUSTO
 # docs/03 §7 `[probe] precheck_targets`(99b ①)
 $script:QtPrecheckTargets = @('apk_url', 'mail_pop3', 'mail_imap', 'mail_smtp', 'qidian_msf', 'qq_servers', 'wechat_servers')
 
-function Get-QtPreflightThresholds {
-    [CmdletBinding()]
-    param()
-    return [ordered]@{
-        min_windows_build = $script:QtMinWindowsBuild
-        disk_hard_gb      = $script:QtDiskHardGB
-        disk_recommend_gb = $script:QtDiskRecommendGB
-        sfx_disk_rough_gb = $script:QtSfxDiskRoughGB
-        min_memory_gb     = $script:QtMinMemoryGB
-        warn_memory_gb    = $script:QtWarnMemoryGB
-    }
-}
-function Get-QtPolicyReasons { [CmdletBinding()] param() return , $script:QtPolicyReasons }
-function Get-QtPrecheckTargets { [CmdletBinding()] param() return , $script:QtPrecheckTargets }
+. (Join-Path $PSScriptRoot 'QtPart-Preflight-Facts.ps1')
 
 #region 纯判定函数(单测直接喂事实,不碰真机)
 function Test-QtWindowsBuild {
@@ -167,26 +150,6 @@ function Get-QtDataDriveSuggestion {
 #endregion
 
 #region 采事实(经 Native,单测整模块 Mock)
-function Get-QtWindowsFacts {
-    [CmdletBinding()]
-    param()
-    $cv = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
-    $build = 0
-    [void][int]::TryParse([string](Get-QtRegistryValue -Path $cv -Name 'CurrentBuildNumber'), [ref]$build)
-    $ubr = Get-QtRegistryValue -Path $cv -Name 'UBR'
-    $edition = [string](Get-QtRegistryValue -Path $cv -Name 'EditionID')
-    return [pscustomobject]@{
-        win_build       = $build
-        win_ubr         = if ($null -eq $ubr) { 0 } else { [int]$ubr }
-        display_version = [string](Get-QtRegistryValue -Path $cv -Name 'DisplayVersion')
-        edition         = $edition
-        product_name    = [string](Get-QtRegistryValue -Path $cv -Name 'ProductName')
-        ltsc            = ($edition -in @('EnterpriseS', 'IoTEnterpriseS'))
-        x64             = ([Environment]::Is64BitOperatingSystem -and $env:PROCESSOR_ARCHITECTURE -eq 'AMD64')
-        uac_enabled     = ((Get-QtRegistryValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'EnableLUA') -ne 0)
-    }
-}
-
 function Get-QtVirtualizationOk {
     <#
     .SYNOPSIS
@@ -199,22 +162,6 @@ function Get-QtVirtualizationOk {
     $a = ($cpu.Count -gt 0 -and $cpu[0].VirtualizationFirmwareEnabled)
     $b = ($cs.Count -gt 0 -and $cs[0].HypervisorPresent)
     return [bool]($a -or $b)
-}
-
-function Get-QtWslPolicyFacts {
-    [CmdletBinding()]
-    param()
-    $values = [ordered]@{}
-    foreach ($k in $script:QtWslPolicyKeys) {
-        $values[$k] = Get-QtRegistryValue -Path $script:QtWslPolicyPath -Name $k
-    }
-    $wsus = ((Get-QtRegistryValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' -Name 'UseWUServer') -eq 1) -and
-            ((Get-QtRegistryValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'RepairContentServerSource') -ne 1)
-    return [pscustomobject]@{
-        Values                = $values
-        CustomKernelForbidden = ($null -ne $values['AllowCustomKernelUserSetting'] -and [int]$values['AllowCustomKernelUserSetting'] -eq 0)
-        WsusBlocksFod         = [bool]$wsus
-    }
 }
 
 function Get-QtCoexistenceFacts {
@@ -407,30 +354,7 @@ function Invoke-QtPreflight {
     if ($disk.Warn) { $warnings += $disk.Message; $env['disk_warn'] = $disk.Warn }
     if (-not $disk.Ok) { return [pscustomobject]@{ Ok = $false; Reason = 'DISK_LOW'; Env = $env; Warnings = $warnings } }
 
-    $distros = Get-QtRegisteredDistro
-    $env.distros = $distros
-    $env.other_distros = @($distros | Where-Object { $_.name -ne 'qtrade' -and $_.name -notlike 'docker-*' } | ForEach-Object { $_.name })
-    $coex = Get-QtCoexistenceFacts -DistroNames @($distros | ForEach-Object { $_.name })
-    $env.docker_desktop = $coex.docker_desktop
-    $env.vmware = $coex.vmware
-    $env.virtualbox = $coex.virtualbox
-
-    $ver = Invoke-QtWsl -WslArgs @('--version') -TimeoutSec 30
-    $status = Invoke-QtWsl -WslArgs @('--status') -TimeoutSec 30
-    $wslVersion = Get-QtWslVersionString -Output $ver.StdOut
-    $env.wsl_version = $wslVersion
-    $env.wsl_state = Get-QtWslStateFromProbe -Probe ([pscustomobject]@{
-            VirtOk         = $true
-            PolicyBlocked  = $false
-            FeatureVmp     = $vmpState
-            FeatureWsl     = $wslState
-            WslExeExists   = (Test-QtPath -Path (Join-Path (Get-QtEnvironmentPath -Name 'SystemRoot') 'System32\wsl.exe'))
-            VersionOk      = ($ver.ExitCode -eq 0 -and $wslVersion -ne '')
-            VersionString  = $wslVersion
-            StatusOk       = ($status.ExitCode -eq 0)
-            AllDistrosV1   = ($distros.Count -gt 0 -and @($distros | Where-Object { $_.version -ne 1 }).Count -eq 0)
-            DefaultVersion = 2
-        })
+    Set-QtPreflightDistroFacts $env $vmpState $wslState
 
     if (-not $WslConfigPath) { $WslConfigPath = Join-Path (Get-QtEnvironmentPath -Name 'UserProfile') '.wslconfig' }
     $env.wslconfig_path = $WslConfigPath

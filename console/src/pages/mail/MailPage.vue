@@ -1,13 +1,16 @@
 <script setup lang="ts">
 /** 网络联通：公网上报认证配置和既有邮件中转。 */
+import { errorMessage, useExclusiveAction } from '@/stores/load-state'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { isoToLocalDateTime } from '@/utils/datetime'
 import { useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { mail as T } from '@/testids'
 import { useMailStore } from '@/stores/mail'
-import { scopeToWire, useSettingsStore } from '@/stores/settings'
+import { useSettingsStore } from '@/stores/settings'
 import { useEventsStore } from '@/stores/events'
-import { mailApi, settingsApi } from '@/api/client'
+import { useMailboxForm } from './useMailboxForm'
+import { mailApi } from '@/api/client'
 import { ApiFailure } from '@/api/http'
 import PageState from '@/components/PageState.vue'
 import QtIcon from '@/components/QtIcon.vue'
@@ -25,17 +28,14 @@ const tab = ref<'inbox' | 'outbox' | 'pending'>('inbox')
 const dateFiltersOpen = ref(false)
 const now = ref(Date.now())
 const detailOpen = ref(false)
-const busy = ref(false)
+const showError = (error: unknown) => { message.error(errorMessage(error)) }
+const { busy, run: runAction } = useExclusiveAction(showError)
+const { busy: inboxBusy, run: readInbox } = useExclusiveAction(showError)
+const { busy: outboxBusy, run: readOutbox } = useExclusiveAction(showError)
 const tamperModal = ref({ open: false, traceId: '' })
 let tick: ReturnType<typeof setInterval> | null = null
 const enabled = computed(() => store.status?.enabled ?? settings.mailEnabled)
-const mailNote = ref('')
-const mailTesting = ref(false)
-const mailbox = ref({
-  host: '', port: '993', ssl: true, user: '', pass: '',
-  smtpHost: '', smtpPort: '465', smtpFrom: '',
-})
-const channel = ref<'' | 'oss' | 'imap'>('')
+const { mailNote, mailTesting, mailbox, channel, fillForms, rememberTransport, saveMailbox, testMailbox } = useMailboxForm(store, settings, busy)
 const banner = computed(() => events.firing.find(a => (MAIL_BANNER_CODES as readonly string[]).includes(a.code)) ?? null)
 const routeOptions = computed(() => [...new Set((store.status?.routes ?? []).map(r => r.scope))]
   .map(value => ({ value, label: mailRouteText(value) })))
@@ -61,52 +61,26 @@ function setDate(key: 'since' | 'until', event: Event): void {
 }
 function dateValue(key: 'since' | 'until'): string {
   const raw = store.inboxFilter[key]
-  if (typeof raw !== 'string' || !raw) return ''
-  const date = new Date(raw)
-  if (Number.isNaN(date.getTime())) return ''
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+  return isoToLocalDateTime(typeof raw === 'string' ? raw : undefined)
 }
-async function runAction(action: () => Promise<unknown>): Promise<void> {
-  if (busy.value) return
-  busy.value = true
-  try { await action() } catch (e) { message.error(e instanceof Error ? e.message : String(e)) }
-  finally { busy.value = false }
-}
-async function approve(id: string): Promise<void> {
+async function decide(id: string, operation: 'approve' | 'reject'): Promise<void> {
   try {
-    await mailApi.approve(id)
-    message.success('已确认执行')
-    await store.reloadAll()
-  } catch (e) {
-    if (!(e instanceof ApiFailure)) { message.error(String(e)); return }
-    if (e.code === 'CONFIRM_EXPIRED') {
-      message.info('该确认已过期,已自动作废')
-      await store.reloadPending()
-      await store.reloadInbox()
-      return
-    }
-    if (e.reason === 'args_digest_mismatch') {
-      tamperModal.value = { open: true, traceId: e.traceId }
-      await store.reloadPending()
-      await store.reloadInbox()
-      return
-    }
-    message.error(e.message + '(trace ' + e.traceShort + ')')
-  }
-}
-async function reject(id: string): Promise<void> {
-  try {
-    await mailApi.reject(id)
-    message.success('已驳回')
+    await mailApi[operation](id)
+    message.success(operation === 'approve' ? '已确认执行' : '已驳回')
     await store.reloadAll()
   } catch (e) {
     if (e instanceof ApiFailure && e.code === 'CONFIRM_EXPIRED') {
       message.info('该确认已过期,已自动作废')
-      await store.reloadPending()
-      await store.reloadInbox()
+    } else if (operation === 'approve' && e instanceof ApiFailure && e.reason === 'args_digest_mismatch') {
+      tamperModal.value = { open: true, traceId: e.traceId }
+    } else {
+      if (operation === 'approve' && e instanceof ApiFailure) message.error(e.message + '(trace ' + e.traceShort + ')')
+      else if (operation === 'reject' && e instanceof Error) message.error(e.message)
+      else message.error(String(e))
       return
     }
-    message.error(e instanceof Error ? e.message : String(e))
+    await store.reloadPending()
+    await store.reloadInbox()
   }
 }
 async function openDetail(id: string): Promise<void> {
@@ -115,106 +89,22 @@ async function openDetail(id: string): Promise<void> {
     detailOpen.value = true
   })
 }
-async function resend(id: string): Promise<void> {
-  await runAction(async () => { await mailApi.resend(id); await store.reloadAll() })
-}
-async function discard(id: string): Promise<void> {
-  await runAction(async () => { await mailApi.discard(id); await store.reloadAll() })
+function updateOutbox(operation: 'resend' | 'discard', id: string): Promise<void> {
+  return runAction(async () => {
+    await mailApi[operation](id)
+    await store.reloadAll()
+  })
 }
 function openBanner(): void {
   if (banner.value?.subject.startsWith('endpoint:')) void router.push('/env')
   else void router.push({ path: '/log', query: { tab: 'alerts' } })
 }
 
-function fillForms(): void {
-  const scope = settings.mailScopes.wechat
-  if (scope) {
-    mailbox.value.host = scope.host || ''
-    mailbox.value.port = scope.port ? String(scope.port) : '993'
-    mailbox.value.ssl = scope.ssl
-    mailbox.value.user = scope.user || ''
-    mailbox.value.smtpHost = scope['smtp-host'] || ''
-    mailbox.value.smtpPort = scope['smtp-port'] ? String(scope['smtp-port']) : '465'
-    mailbox.value.smtpFrom = scope['smtp-from'] || ''
-  }
-  try {
-    // 旧版本的 qtrade.ossbox 仅为浏览器草稿，不作为服务器生效配置。
-    const selected = localStorage.getItem('qtrade.transport')
-    if (selected === 'oss' || selected === 'imap') channel.value = selected
-  } catch { /* 浏览器存储不可用不影响服务器配置 */ }
-}
-
-function rememberTransport(transport: 'oss' | 'imap'): void {
-  channel.value = transport
-  try { localStorage.setItem('qtrade.transport', transport) } catch { /* 仅记住页面选择 */ }
-}
-
-async function saveMailbox(): Promise<boolean> {
-  if (!mailbox.value.host.trim() || !mailbox.value.user.trim()) {
-    mailNote.value = '先填写收信服务器和邮件账号'
-    message.warning(mailNote.value)
-    return false
-  }
-  busy.value = true
-  mailNote.value = ''
-  try {
-    const scope = settings.mailScopes.wechat
-    scope.override = true
-    scope.enabled = true
-    scope.proto = 'imap'
-    scope.host = mailbox.value.host.trim()
-    scope.port = Number(mailbox.value.port) || 993
-    scope.ssl = mailbox.value.ssl
-    scope.user = mailbox.value.user.trim()
-    scope.pass = mailbox.value.pass
-    scope['smtp-host'] = mailbox.value.smtpHost.trim()
-    scope['smtp-port'] = Number(mailbox.value.smtpPort) || 465
-    scope['smtp-from'] = mailbox.value.smtpFrom.trim() || mailbox.value.user.trim()
-    scope['template-id'] = 'ibquote-163-v1'
-    await settingsApi.put('mail', {
-      enabled: true,
-      require_signature: settings.requireSignature,
-      template_version: settings.mailTemplateVersion,
-      scopes: { wechat: scopeToWire(scope) },
-    })
-    mailbox.value.pass = ''
-    rememberTransport('imap')
-    mailNote.value = '邮件中转已保存。密码只进凭据库，页面不再显示。'
-    message.success('邮件账号已保存')
-    await store.reloadAll()
-    return true
-  } catch (e) {
-    mailNote.value = e instanceof ApiFailure ? e.message : (e instanceof Error ? e.message : '保存失败')
-    message.error(mailNote.value)
-    return false
-  } finally {
-    busy.value = false
-  }
-}
-
-async function testMailbox(): Promise<void> {
-  const saved = await saveMailbox()
-  if (!saved) return
-  mailTesting.value = true
-  try {
-    const result = await mailApi.test('inbound')
-    const imap = result.imap_ok ? 'IMAP 已连通' : 'IMAP 未连通'
-    const pop3 = result.pop3_ok ? 'POP3 已连通' : 'POP3 未连通'
-    mailNote.value = `${imap}，${pop3}。这一步只登录邮件账号，不会发信。`
-    message.success('邮件账号测试完成')
-  } catch (e) {
-    mailNote.value = e instanceof ApiFailure ? e.message : (e instanceof Error ? e.message : '测试失败')
-    message.error(mailNote.value)
-  } finally {
-    mailTesting.value = false
-  }
-}
-
 onMounted(async () => {
-  await settings.loadAll().catch(() => undefined)
-  fillForms()
   void store.reloadAll()
   store.startPolling()
+  await settings.loadAll().catch(() => undefined)
+  fillForms()
   tick = setInterval(() => {
     now.value = Date.now()
     if (store.pending.some(p => ttlOf(p.expires_at, p.remaining_ttl_s) === 0)) {
@@ -317,7 +207,7 @@ onUnmounted(() => { store.stopPolling(); if (tick) clearInterval(tick) })
               </tbody></table>
             </div>
             <div v-if="!store.inbox.length" class="list-empty"><QtIcon name="mail" :size="32" /><h3>还没有符合条件的邮件</h3><p>试试其他关键词，或调整邮件账号与时间范围。</p></div>
-            <footer class="list-footer"><span>已加载 {{ store.inbox.length }} 封邮件</span><a-button v-if="store.inboxCursor" :loading="busy" @click="runAction(() => store.reloadInbox(true))">加载更多</a-button></footer>
+            <footer class="list-footer"><span>已加载 {{ store.inbox.length }} 封邮件</span><a-button v-if="store.inboxCursor" :loading="inboxBusy" @click="readInbox(() => store.reloadInbox(true))">加载更多</a-button></footer>
           </div>
 
           <div v-else-if="tab === 'outbox'" id="mail-panel-outbox" role="tabpanel" aria-labelledby="mail-tab-outbox" :data-testid="T.block('outbox')">
@@ -326,11 +216,11 @@ onUnmounted(() => { store.stopPolling(); if (tick) clearInterval(tick) })
               <tr v-for="(o, i) in store.outbox" :key="o.id" :data-testid="T.outboxRow(i)">
                 <td><strong>{{ o.subject || '无主题' }}</strong><div class="row-secondary">{{ o.to }}</div></td><td class="time-cell">{{ timeText(o.sent_at || o.created_at) }}</td>
                 <td><span class="status-chip" :class="{ failure: o.status === 'DEAD' }">{{ outboxStatuses[o.status] ?? o.status }}</span><p v-if="o.last_error" class="row-secondary reason">{{ o.last_error }}</p><p v-if="o.next_attempt_at" class="row-secondary">下次尝试 {{ timeText(o.next_attempt_at) }}</p></td>
-                <td><div class="row-actions"><a-popover v-if="o.ref" title="关联来源" trigger="click"><template #content><p class="qt-small">来源编号：{{ o.ref }}</p><a-button v-if="o.kind === 'receipt' && /^\d+$/.test(o.ref)" size="small" @click="openDetail(o.ref)">查看原邮件</a-button></template><a-button size="small" type="text">关联来源</a-button></a-popover><a-popconfirm v-if="['DEAD', 'RETRY'].includes(o.status)" :title="'重新发送「' + (o.subject || '无主题') + '」给 ' + o.to + '？'" ok-text="确认发送" cancel-text="取消" @confirm="resend(o.id)"><a-button size="small" :disabled="busy" :data-testid="T.outboxRowResend(i)">重试发送</a-button></a-popconfirm><a-popconfirm v-if="['QUEUED', 'RETRY', 'DEAD'].includes(o.status)" title="丢弃这封邮件？丢弃后将不再发送。" ok-text="确认丢弃" cancel-text="取消" @confirm="discard(o.id)"><a-button size="small" type="text" danger :disabled="busy" :data-testid="T.outboxRowDiscard(i)">丢弃</a-button></a-popconfirm></div></td>
+                <td><div class="row-actions"><a-popover v-if="o.ref" title="关联来源" trigger="click"><template #content><p class="qt-small">来源编号：{{ o.ref }}</p><a-button v-if="o.kind === 'receipt' && /^\d+$/.test(o.ref)" size="small" @click="openDetail(o.ref)">查看原邮件</a-button></template><a-button size="small" type="text">关联来源</a-button></a-popover><a-popconfirm v-if="['DEAD', 'RETRY'].includes(o.status)" :title="'重新发送「' + (o.subject || '无主题') + '」给 ' + o.to + '？'" ok-text="确认发送" cancel-text="取消" @confirm="updateOutbox('resend', o.id)"><a-button size="small" :disabled="busy" :data-testid="T.outboxRowResend(i)">重试发送</a-button></a-popconfirm><a-popconfirm v-if="['QUEUED', 'RETRY', 'DEAD'].includes(o.status)" title="丢弃这封邮件？丢弃后将不再发送。" ok-text="确认丢弃" cancel-text="取消" @confirm="updateOutbox('discard', o.id)"><a-button size="small" type="text" danger :disabled="busy" :data-testid="T.outboxRowDiscard(i)">丢弃</a-button></a-popconfirm></div></td>
               </tr>
             </tbody></table></div>
             <div v-if="!store.outbox.length" class="list-empty"><QtIcon name="mail" :size="32" /><h3>暂无发送记录</h3><p>符合筛选条件的邮件会显示在这里。</p></div>
-            <footer class="list-footer"><span>已加载 {{ store.outbox.length }} 封邮件</span><a-button v-if="store.outboxCursor" :loading="busy" @click="runAction(() => store.reloadOutbox(true))">加载更多</a-button></footer>
+            <footer class="list-footer"><span>已加载 {{ store.outbox.length }} 封邮件</span><a-button v-if="store.outboxCursor" :loading="outboxBusy" @click="readOutbox(() => store.reloadOutbox(true))">加载更多</a-button></footer>
           </div>
 
           <div v-else id="mail-panel-pending" role="tabpanel" aria-labelledby="mail-tab-pending" :data-testid="T.block('danger')">
@@ -339,7 +229,7 @@ onUnmounted(() => { store.stopPolling(); if (tick) clearInterval(tick) })
               <article v-for="(p, i) in store.pending" :key="p.id" class="pending-card qt-glass" :data-testid="T.dangerRow(i)">
                 <div class="pending-top"><span class="pending-icon"><QtIcon name="shield" /></span><div class="qt-grow"><h3>{{ capabilityText(p.op) }}</h3><p>目标账号 {{ p.account_id ?? '未指定' }} · {{ p.from_addr }}</p></div><span class="ttl" :data-testid="T.dangerRowTtl(i)">剩余 {{ ttlOf(p.expires_at, p.remaining_ttl_s) }} 秒</span></div>
                 <div class="request-summary"><span>操作摘要</span><code>{{ p.args_digest }}</code></div>
-                <footer><span class="qt-muted qt-small">收到于 {{ timeText(p.created_at) }}</span><div class="row-actions"><a-button :data-testid="T.dangerRowReject(i)" :disabled="busy" @click="runAction(() => reject(p.id))">拒绝</a-button><a-popconfirm title="该操作由邮件远程发起,确认后立即执行" ok-type="danger" ok-text="确认执行" cancel-text="取消" @confirm="runAction(() => approve(p.id))"><a-button danger :data-testid="T.dangerRowApprove(i)" :disabled="busy || ttlOf(p.expires_at, p.remaining_ttl_s) === 0">确认执行</a-button></a-popconfirm></div></footer>
+                <footer><span class="qt-muted qt-small">收到于 {{ timeText(p.created_at) }}</span><div class="row-actions"><a-button :data-testid="T.dangerRowReject(i)" :disabled="busy" @click="runAction(() => decide(p.id, 'reject'))">拒绝</a-button><a-popconfirm title="该操作由邮件远程发起,确认后立即执行" ok-type="danger" ok-text="确认执行" cancel-text="取消" @confirm="runAction(() => decide(p.id, 'approve'))"><a-button danger :data-testid="T.dangerRowApprove(i)" :disabled="busy || ttlOf(p.expires_at, p.remaining_ttl_s) === 0">确认执行</a-button></a-popconfirm></div></footer>
               </article>
             </div>
             <div v-else class="list-empty"><QtIcon name="check" :size="36" /><h3>无待确认的危险指令</h3><p>有新的待确认操作时，会在这里提醒你。</p></div>

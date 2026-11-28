@@ -10,7 +10,6 @@
 (**随用户登录,不随开机**,C-02);失败记日志并由本会话后台每 60s 重试,不阻塞管道心跳。
 """
 from __future__ import annotations
-
 import asyncio
 import base64
 import json
@@ -21,10 +20,11 @@ from typing import Any, Callable, Optional
 from . import tempvol
 from .backends import PipeBackend, PowerBackend, WeChatBackend, WslBackend
 from .config import WinAgentConfig
-from .errors import NOT_READY, WaError
+from .errors import BUSY, NOT_READY, WaError
 from .logfmt import get_logger
 from .pipe import UserAgentLink, _pipe_disconnected
-from .wechat import WeChatSession
+from .wechat import ResourceAttempt, WeChatSession
+from .session_lifecycle import SessionLifecycle
 from .wslctl import WslCtl
 
 log = get_logger("user")
@@ -32,7 +32,7 @@ WSL_RETRY_S = 60.0
 WECHAT_MAINTAIN_S = 30.0                  # R6-118:chatlog 回收周期检查(≤ 60 s)
 
 
-class UserAgent:
+class UserAgent(SessionLifecycle):
     """会话代理主体:把管道方法路由到 ``WslCtl`` / ``WeChatSession`` / ``PowerBackend``。"""
 
     def __init__(self, cfg: WinAgentConfig, *, pipe: PipeBackend, wsl: WslBackend,
@@ -50,10 +50,17 @@ class UserAgent:
         self._session_locked = session_locked
         self._wsl_task: asyncio.Task | None = None
         self._wechat_task: asyncio.Task | None = None
+        self._stop_pending = False
         modules = ("wslctl",) + (("wechat",) if (wechat is not None and cfg.wechat.enabled) else ())
         self.link = UserAgentLink(pipe, cfg.ipc, pipe_name=cfg.api.pipe_user, session_id=session_id,
                                   user_sid=user_sid, version=version, pid=pid or os.getpid(), modules=modules,
                                   clock=clock)
+        self._cleanup_resources: dict[tuple, dict[str, Any]] = {}
+        if self.wechat is not None:
+            self.wechat.register_resource = self._register_cleanup_resource
+            self.wechat.reserve_resource = self._reserve_cleanup_resource
+            self.wechat.complete_resource = self._complete_cleanup_resource
+            self.wechat.handoff_cleanup = self._handoff_cleanup
         self._register()
 
     # ---------------------------------------------------------------- 方法路由
@@ -65,16 +72,13 @@ class UserAgent:
         self.link.on("wsl.start", lambda p: w.start())
         self.link.on("wsl.stop", lambda p: w.stop())
         self.link.on("wsl.restart", lambda p: w.restart(mode=p.get("mode") or "terminate", confirm=bool(p.get("confirm"))))
-        self.link.on("wsl.version", self._wsl_version)
-        self.link.on("wsl.config.get", self._config_get)
-        self.link.on("wsl.config.put", self._config_put)
-        self.link.on("wsl.kernel.verify", self._kernel_verify)
-        self.link.on("wsl.kernel.apply", self._kernel_apply)
-        self.link.on("wsl.kernel.rollback", self._kernel_rollback)
-        self.link.on("wsl.distro.repair", self._distro_repair)
-        self.link.on("power.display", self._power_display)
-        self.link.on("metrics.deployment-volumes", self._deployment_volumes)
-        self.link.on("metrics.temp-volume", self._temp_volume)
+        for method, handler in (
+                ("wsl.version", "_wsl_version"), ("wsl.config.get", "_config_get"), ("wsl.config.put", "_config_put"),
+                ("wsl.kernel.verify", "_kernel_verify"), ("wsl.kernel.apply", "_kernel_apply"),
+                ("wsl.kernel.rollback", "_kernel_rollback"), ("wsl.distro.repair", "_distro_repair"),
+                ("power.display", "_power_display"), ("metrics.deployment-volumes", "_deployment_volumes"),
+                ("metrics.temp-volume", "_temp_volume")):
+            self.link.on(method, getattr(self, handler))
         self.link.on("wechat.module", self._wechat_module)
         for method, fn in (("wechat.status", self._wechat_status), ("wechat.locate", self._wechat_locate),
                            ("wechat.login.start", self._wechat_login_start),
@@ -86,35 +90,6 @@ class UserAgent:
                            ("wechat.sessions", self._wechat_sessions), ("wechat.screenshot", self._wechat_screenshot),
                            ("wechat.reinstall", self._wechat_reinstall)):
             self.link.on(method, fn)
-
-    # ---------------------------------------------------------------- 生命周期
-    async def start(self) -> dict[str, Any]:
-        welcome = await self.link.connect()
-        # R6-88:微信模块开关以服务侧(C-43 真值 toml 的持有者)为准 —— 本进程启动时读到的 toml 可能已过时
-        # (用户登录桌面前控制台已启用过模块 / 服务与会话代理任一方重启过);握手即对齐,后续 `wechat.module` 推送再变更。
-        if isinstance(welcome, dict) and "wechat_enabled" in welcome:
-            await self._wechat_module({"enabled": bool(welcome["wechat_enabled"])})
-        if self._wsl_task is None:
-            self._wsl_task = asyncio.create_task(self._maintain_wsl(), name="ua-wsl-lifecycle")
-        if self.wechat is not None and self._wechat_task is None:
-            self._wechat_task = asyncio.create_task(self._maintain_wechat(), name="ua-wechat-maintain")
-        if self.cfg.wechat.enabled:
-            self._warm_wechat()
-        return welcome
-
-    async def _maintain_wsl(self) -> None:
-        while True:
-            try:
-                await self.wslctl.ensure_running()
-            except Exception as e:
-                detail = str(e)
-                if len(detail) > 4096:
-                    marker = "...[truncated]..."
-                    detail = detail[:512] + marker + detail[-(4096 - 512 - len(marker)):]
-                log.warning("发行版启动或持有失败,60s 后重试", extra={"op": "wsl.start", "code": "FAILED",
-                                                            "kv": {"err": type(e).__name__,
-                                                                   "detail": detail}})
-            await asyncio.sleep(WSL_RETRY_S)
 
     async def _maintain_wechat(self) -> None:
         """R6-118:周期检查 chatlog 回收判据(05 §2.4.10);``ensure_server`` 路径发现需回收时提前唤醒。"""
@@ -132,56 +107,12 @@ class UserAgent:
                     "op": "wechat.recycle", "code": getattr(e, "code", "FAILED"),
                     "kv": {"err": type(e).__name__, "reason": getattr(e, "reason", "")}})
 
-    async def _temp_volume(self, p: dict[str, Any]) -> dict[str, Any]:
-        """R6-118 T4:本会话代理(chatlog 继承同一环境)的 ``%TEMP%`` 所在卷空闲量,交服务产生 ``WINAGENT_TEMP_DISK_LOW``。"""
-        try:
-            out = await asyncio.to_thread(self._temp_probe)
-        except OSError:
-            raise WaError(NOT_READY, "Temporary directory volume unavailable", reason="temp_volume_unavailable",
-                          retryable=True) from None
-        return {"volume": out.get("volume"), "free_bytes": out.get("free_bytes")}
-
     def _warm_wechat(self) -> None:
         """微信后端预热放线程、不等待(全新机器首次导入 pywinauto/comtypes 可达十几秒,别让第一次 #28 撞超时)。"""
         if self.wechat is None:
             return
         loop = asyncio.get_running_loop()
         loop.run_in_executor(None, self.wechat.warmup)
-
-    async def run(self) -> None:
-        try:
-            await self.link.run()
-        except Exception as e:
-            if not _pipe_disconnected(e):
-                raise
-            log.warning("服务管道断开,等待重连", extra={"op": "pipe.run", "code": "DISCONNECTED",
-                                                      "kv": {"err": type(e).__name__}})
-        finally:
-            try:
-                # 暂时断线只收口旧管道请求,不释放发行版持有者或覆盖运行意图。
-                await self.link.stop()
-            except Exception as e:
-                if not _pipe_disconnected(e):
-                    raise
-
-    async def stop(self) -> None:
-        try:
-            await self.link.stop()
-        finally:
-            try:
-                maintain = getattr(self, "_wechat_task", None)
-                if maintain is not None:
-                    maintain.cancel()
-                    await asyncio.gather(maintain, return_exceptions=True)
-                    self._wechat_task = None
-                if self.wechat is not None:
-                    await self.wechat.close()
-            finally:
-                if self._wsl_task is not None:
-                    self._wsl_task.cancel()
-                    await asyncio.gather(self._wsl_task, return_exceptions=True)
-                    self._wsl_task = None
-                await self.wslctl.close()
 
     async def _deployment_volumes(self, p: dict[str, Any]) -> dict[str, Any]:
         from .win.storage import probe_deployment_volumes
@@ -209,17 +140,30 @@ class UserAgent:
             return {"guest_ip": None}
         try:
             routes = json.loads(text)
-            devices = {r.get("dev") for r in routes if isinstance(r.get("dev"), str)}
-            if len(devices) > 1 or (routes and not devices):
+            if not isinstance(routes, list) or any(not isinstance(r, dict) for r in routes):
                 return {"guest_ip": None}
-            dev_args = ["dev", devices.pop()] if devices else []
-            rc, text = await backend.exec(distro, ["ip", "-j", "-4", "address", "show", *dev_args,
+            devices = {r.get("dev") for r in routes if isinstance(r.get("dev"), str)}
+            if len(devices) > 1 or any(not r.get("dev") for r in routes):
+                return {"guest_ip": None}
+            device = devices.pop() if devices else "eth0"
+            rc, text = await backend.exec(distro, ["ip", "-j", "-4", "address", "show", "dev", device,
                                                  "scope", "global"])
             addresses = json.loads(text) if rc == 0 else []
-            ips = {private_ipv4(info.get("local")) for row in addresses
-                   for info in row.get("addr_info", []) if info.get("family") == "inet"}
-            ips.discard(None)
-            return {"guest_ip": ips.pop() if len(ips) == 1 else None}
+            if not isinstance(addresses, list) or any(not isinstance(row, dict) for row in addresses):
+                return {"guest_ip": None}
+            rows = [row for row in addresses if row.get("ifname") == device
+                    or (routes and "ifname" not in row)]
+            if len(rows) != 1:
+                return {"guest_ip": None}
+            row = rows[0]
+            if "ifname" in row:
+                flags = row.get("flags", [])
+                if (row.get("operstate") not in ("UP", "UNKNOWN") or not isinstance(flags, list)
+                        or "UP" not in flags or "LOOPBACK" in flags):
+                    return {"guest_ip": None}
+            infos = row.get("addr_info", [])
+            ips = [private_ipv4(info.get("local")) for info in infos if info.get("family") == "inet"]
+            return {"guest_ip": ips[0] if len(ips) == 1 else None}
         except (ValueError, TypeError, AttributeError):
             return {"guest_ip": None}
 
@@ -343,18 +287,23 @@ class UserAgent:
 
     async def _wechat_login_cancel(self, p: dict[str, Any]) -> Any:
         wx = self._wx()
-        return self._with_narrator_target(wx, await wx.login_cancel(login_session_id=p.get("login_session_id")))
+        out = await wx.login_cancel(login_session_id=p.get("login_session_id"))
+        if out.get("cancelled") and out.get("cleanup_pending"):
+            out["handoff_acked"] = await self._handoff_cleanup(out["login_session_id"], action="cancel")
+        return self._with_narrator_target(wx, out)
 
     async def _wechat_login_status(self, p: dict[str, Any]) -> Any:
         wx = self._wx()
         out = await wx.poll() if p.get("advance") is True else wx.login_status()
+        if p.get("advance") is True and (out.get("narrator") or {}).get("stop_pending"):
+            await self._handoff_cleanup(out.get("login_session_id", ""), action="cancel")
         return self._with_narrator_target(wx, out)
 
     @staticmethod
     def _with_narrator_target(wx: WeChatSession, out: dict[str, Any]) -> dict[str, Any]:
-        get_target = getattr(wx._wx, "narrator_stop_target", None)
-        if get_target is not None:
-            out["_narrator_target"] = get_target()
+        s = wx.session
+        if s is not None and s.narrator_owned and out.get("login_session_id") == s.login_session_id:
+            out["_narrator_target"] = dict(s.narrator_target) if s.narrator_target else None
         return out
 
     async def _wechat_bind(self, p: dict[str, Any]) -> Any:

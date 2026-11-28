@@ -1,4 +1,5 @@
 /** `env` store:版本、健康、环境快照、探测、net_state、公网端点(一律经 Agent,C-32) */
+import { errorMessage } from './load-state'
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { systemApi } from '@/api/client'
@@ -88,7 +89,7 @@ export const useEnvStore = defineStore('env', () => {
     const failed = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[]
     // 全挂 ⇒ 整页错误态;部分挂 ⇒ 只在顶部提示,已取到的块照常显示
     if (failed.length === results.length) {
-      error.value = failed[0]?.reason instanceof Error ? failed[0].reason.message : String(failed[0]?.reason)
+      error.value = errorMessage(failed[0]?.reason)
     } else if (failed.length) {
       error.value = null
       agentDownReason.value = `部分环境信息暂不可用(${failed.length}/${results.length} 个端点未就绪)`

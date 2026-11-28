@@ -10,7 +10,6 @@
 只对 ``send_*`` 生效(画面注入类不过 GATE,02 §2.2.2)。
 """
 from __future__ import annotations
-
 import hashlib
 import json
 from typing import Any, Callable, Optional

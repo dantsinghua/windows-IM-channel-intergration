@@ -4,14 +4,7 @@
 #requires -Version 5.1
 Set-StrictMode -Version Latest
 
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Native.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Exit.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.State.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Log.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Wsl.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Distro.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.WinAgent.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Console.psm1') -DisableNameChecking
+. (Join-Path $PSScriptRoot 'QtPart-ModuleImports.ps1') 'Native' 'Exit' 'State' 'Log' 'Wsl' 'Distro' 'WinAgent' 'Console'
 
 # §2.13「升级保留清单」(A-5;基线 §11.14 [UPGRADE])——下列任何一项在升级中被清空都是**缺陷**,不是「重装」
 $script:QtUpgradeRetain = @(
@@ -74,10 +67,7 @@ function Get-QtUpgradePlan {
         {Kernel, Rootfs, AgentCode, Images, SchemaBreaking, Steps[]}
     #>
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] $Current,
-        [Parameter(Mandatory)] $Next
-    )
+    param([Parameter(Mandatory)] $Current, [Parameter(Mandatory)] $Next)
     $kernel = ((Get-QtFingerprintValue -Object $Current -Name 'kernel_sha256') -ne (Get-QtFingerprintValue -Object $Next -Name 'kernel_sha256'))
     $rootfs = ((Get-QtFingerprintValue -Object $Current -Name 'rootfs_version') -ne (Get-QtFingerprintValue -Object $Next -Name 'rootfs_version'))
     $agent = ((Get-QtFingerprintValue -Object $Current -Name 'agent_version') -ne (Get-QtFingerprintValue -Object $Next -Name 'agent_version'))
@@ -218,10 +208,7 @@ function Start-QtTriad {
         {Ok, UserAgent, Order[]}
     #>
     [CmdletBinding()]
-    param(
-        [string] $ConsoleExePath = '',
-        [int] $HealthTimeoutSec = 60
-    )
+    param([string] $ConsoleExePath = '', [int] $HealthTimeoutSec = 60)
     $names = Get-QtWinAgentNames
     Invoke-QtSc -ScArgs @('start', $names.service_name) -TimeoutSec 60 | Out-Null
     try { Enable-ScheduledTask -TaskPath $names.task_path -TaskName $names.task_name -ErrorAction Stop | Out-Null } catch { }

@@ -12,6 +12,7 @@ from xml.sax.saxutils import quoteattr
 
 import pytest
 
+from tests.test_qidian_private_direct_identity import TARGET as PRIVATE_CHAT_UID, conditional_device_tap, install_static_navigation
 from qtrade_agent.adapters.base import Account
 from qtrade_agent.adapters.qidian.ui import (Node, Profile, ProfileError, QidianUi, attr_normalize, find_node,
                                              load_profiles, parse_profile, parse_ui_xml, pick_profile, profiles_root,
@@ -62,6 +63,8 @@ class UiFakeAdb:
         return ""
 
     async def shell_result(self, serial: str, cmd: str, *, timeout_s: float):
+        if cmd.startswith("timeout 2 sh -c "):
+            return await conditional_device_tap(self, serial, cmd, timeout_s)
         from qtrade_agent.runtime.backends import AdbShellResult
 
         if "stat " in cmd:
@@ -342,6 +345,7 @@ async def test_发送成功路径_点完即返回(rig):
                  chat_tree_with_input("估值+8 能出么"),      # 回读
                  CHAT_TREE,                                # 闸门2
                  CHAT_TREE]                                # 点发送
+    install_static_navigation(adb)
     out = await ui.send(acct(), "10001", "估值+8 能出么")
     assert out.ok is True, out
     assert adb.typed == ["10001", "估值+8 能出么"]           # 先搜索词、后正文
@@ -396,8 +400,8 @@ async def test_dumpsys_top_作第二标题来源(rig):
     adb.fg = CHAT_ACT
     adb.dumps = ["uiautomator: ERROR could not get idle state"]
     adb.top_texts = ["张三-华泰固收", "输入消息"]
-    ui._store = _FakeStore({"10001": "张三-华泰固收"})
-    out = await ui.send(acct(), "10001", "喂")
+    ui._store = _FakeStore({("g_" + "10001"): "张三-华泰固收"})
+    out = await ui.send(acct(), ("g_" + "10001"), "喂")
     # 标题校验过了,但控件树仍拿不到 ⇒ 卡在「找不到输入框」,而不是盲点
     assert out.ok is False and out.reason == "anchor_not_found:chat_input"
     assert adb.taps == []
@@ -407,7 +411,7 @@ async def test_控件找不到_缺省不盲点_开了坐标兜底才点(rig):
     ui, adb, _ = rig
     adb.fg = CHAT_ACT
     adb.dumps = [tree(node(rid=f"{PKG}:id/title", text="10001", bounds="[100,40][600,90]"))]
-    out = await ui.send(acct(), "10001", "喂")
+    out = await ui.send(acct(), ("g_" + "10001"), "喂")
     assert out.ok is False and out.reason == "anchor_not_found:chat_input" and adb.taps == []
     # 打开 profile 的显式坐标兜底后才允许按实测坐标点
     txt = DEFAULT_YAML_TEXT.replace("enabled: false", "enabled: true")
@@ -416,7 +420,7 @@ async def test_控件找不到_缺省不盲点_开了坐标兜底才点(rig):
     adb2.fg = CHAT_ACT
     adb2.dumps = [tree(node(rid=f"{PKG}:id/title", text="10001", bounds="[100,40][600,90]"))]
     ui._adb = adb2
-    out = await ui.send(acct(), "10001", "喂")
+    out = await ui.send(acct(), ("g_" + "10001"), "喂")
     assert "input tap 320 1123" in adb2.taps
 
 
@@ -442,7 +446,8 @@ async def test_中文换行表情占位原样经base64送达(rig):
     adb.fg = CHAT_ACT
     adb.dumps = [CHAT_TREE, CHAT_TREE, CHAT_TREE, chat_tree_with_input(attr_normalize(text)), CHAT_TREE, CHAT_TREE]
     ui._store = _FakeStore({"10001": "张三-华泰固收"})
-    out = await ui.send(acct(), "10001", text)
+    install_static_navigation(adb, peer_uid=PRIVATE_CHAT_UID)
+    out = await ui.send(acct(), PRIVATE_CHAT_UID, text)
     # 送出去的是原文(base64,不经 shell 转义);回读比对按 XML 属性规范化(换行→空格)后逐字比
     assert out.ok is True and adb.typed == [text]
 
@@ -454,7 +459,8 @@ async def test_回读仍带换行但规范化后一致_点发送(rig):
     adb.fg = CHAT_ACT
     adb.dumps = [CHAT_TREE, CHAT_TREE, CHAT_TREE, chat_tree_with_input(text), CHAT_TREE, CHAT_TREE]
     ui._store = _FakeStore({"10001": "张三-华泰固收"})
-    out = await ui.send(acct(), "10001", text)
+    install_static_navigation(adb, peer_uid=PRIVATE_CHAT_UID)
+    out = await ui.send(acct(), PRIVATE_CHAT_UID, text)
     assert out.ok is True, out
     assert adb.typed == [text]
     assert adb.taps[-1] == "input tap 660 1085"
@@ -465,7 +471,8 @@ async def test_输入回读不符_不点发送(rig):
     adb.fg = CHAT_ACT
     adb.dumps = [CHAT_TREE, CHAT_TREE, CHAT_TREE, chat_tree_with_input("估值+8 能出")]
     ui._store = _FakeStore({"10001": "张三-华泰固收"})
-    out = await ui.send(acct(), "10001", "估值+8 能出么")
+    install_static_navigation(adb, peer_uid=PRIVATE_CHAT_UID)
+    out = await ui.send(acct(), PRIVATE_CHAT_UID, "估值+8 能出么")
     assert out.ok is False and out.reason == "input_readback_mismatch"
     assert "input tap 660 1085" not in adb.taps                     # 没点发送键
 
@@ -478,6 +485,7 @@ async def test_名片页身份不符_不进聊天页(rig):
                 node(text="发消息", bounds="[480,1070][580,1120]"))
     adb.dumps = [search, search, tree(node(rid=f"{PKG}:id/title", text="QQ好友", bounds="[100,230][600,270]"),
                                     node(rid=f"{PKG}:id/item1", text="某人", bounds="[100,280][600,330]")), card]
+    install_static_navigation(adb)
     out = await ui.send(acct(), "10001", "喂")
     assert out.ok is False and out.reason == "card_identity_mismatch"
     assert "input tap 530 1095" not in adb.taps                     # 没点「发消息」

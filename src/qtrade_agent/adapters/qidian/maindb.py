@@ -6,7 +6,6 @@
 调用方(poll.py)只依赖 ``MainDb`` 协议;任何 sqlite 报错统一抛 ``MainDbError(reason)``,``reason ∈ {open_failed, schema_mismatch}``。
 """
 from __future__ import annotations
-
 import logging
 import os
 import shlex

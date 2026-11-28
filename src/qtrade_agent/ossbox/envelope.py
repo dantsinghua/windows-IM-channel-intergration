@@ -4,7 +4,6 @@
 所以对象体同时带两份密封，不能用一把钥覆盖另一把。
 """
 from __future__ import annotations
-
 import base64
 import json
 

@@ -119,9 +119,9 @@ Describe '可重入 —— Get-QtResumeStep(§2.3 可重入总则 / §2.12)' {
         @{ From = 'KERNEL_STAGED'; To = 'WSLCONFIG_WRITTEN' }
         @{ From = 'WSLCONFIG_WRITTEN'; To = 'KERNEL_VERIFIED' }
         @{ From = 'KERNEL_VERIFIED'; To = 'DISTRO_IMPORTED' }
-        @{ From = 'DISTRO_IMPORTED'; To = 'IMAGES_LOADED' }
-        @{ From = 'IMAGES_LOADED'; To = 'WINAGENT_INSTALLED' }
-        @{ From = 'WINAGENT_INSTALLED'; To = 'CLIENTS_CHECKED' }
+        @{ From = 'DISTRO_IMPORTED'; To = 'WINAGENT_INSTALLED' }
+        @{ From = 'IMAGES_LOADED'; To = 'CLIENTS_CHECKED' }
+        @{ From = 'WINAGENT_INSTALLED'; To = 'IMAGES_LOADED' }
         @{ From = 'CLIENTS_CHECKED'; To = 'SELFTEST_OK' }
         @{ From = 'SELFTEST_OK'; To = 'DONE' }
     ) {

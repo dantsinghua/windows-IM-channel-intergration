@@ -1,6 +1,5 @@
 """Bounded, local, daily operational logs; never dump credential fields."""
 from __future__ import annotations
-
 import copy
 import logging
 from logging.handlers import TimedRotatingFileHandler

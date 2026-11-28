@@ -10,9 +10,10 @@
 SMTP 另分 ``SmtpPermanentError``(5xx:550/552/553 → 直接 DEAD,不重试)与 ``SmtpTemporaryError``(421/450/451/452 与网络错 → 退避)。
 """
 from __future__ import annotations
-
-from dataclasses import dataclass, field
+from contextlib import contextmanager
 from typing import Any, Optional, Protocol
+
+from .fake_backends import FakeImap, FakeMessage, FakePop3, FakeSmtp, _headers_of
 
 
 class MailError(Exception):
@@ -41,7 +42,6 @@ class SmtpTemporaryError(MailError):
 
 class SmtpPermanentError(MailError):
     """SMTP 5xx 永久码(550 收件人不存在 / 552 超限 / 553):**不重试直接 DEAD**(§2.1)。"""
-
 
 # ---------------------------------------------------------------------------- 协议
 class ImapBackend(Protocol):
@@ -81,277 +81,56 @@ class SmtpBackend(Protocol):
     def quit(self) -> None: ...
 
 
-def _headers_of(raw: bytes) -> bytes:
-    """取原文的头部分(到第一个空行为止);``IMAP BODY.PEEK[HEADER]`` / ``POP3 TOP n 0`` 的等价物。"""
-    for sep in (b"\r\n\r\n", b"\n\n"):
-        head, found, _ = raw.partition(sep)
-        if found:
-            return head + sep
-    return raw
+class MailConnection:
+    """Common connection options for the standard-library mail transports."""
+
+    def __init__(self, *, host: str, port: int, ssl: bool, user: str, password: str, timeout_s: int = 30):
+        self._set_endpoint(host, port, ssl, user, password)
+        self.timeout_s = timeout_s
+        self._c: Any = None
+
+    def _set_endpoint(self, host, port, ssl, user, password):
+        self.host, self.port, self.ssl = host, port, ssl
+        self.user, self.password = user, password
+
+    def _open_tls(self, module, plain, secure, upgrade):
+        use_ssl = self.ssl
+        factory = getattr(module, secure if use_ssl else plain)
+        self._c = factory(self.host, self.port, timeout=self.timeout_s)
+        if not use_ssl:
+            getattr(self._c, upgrade)()
+
+    def _close(self, command):
+        try:
+            getattr(self._c, command)()
+        except Exception:  # noqa: BLE001 —— 关连接失败不该影响主流程
+            pass
 
 
-# ---------------------------------------------------------------------------- 假实现(测试用;不碰网络)
-@dataclass
-class FakeMessage:
-    uid: int
-    raw: bytes
-    size: Optional[int] = None          # None = len(raw);用于造「大信」而不真的造 25 MB 字节
-    flags: set[str] = field(default_factory=set)
-
-    @property
-    def size_bytes(self) -> int:
-        return self.size if self.size is not None else len(self.raw)
-
-
-class FakeImap:
-    """假 IMAP 服务器 + 客户端(一体)。``folders`` 为 ``{夹名: [FakeMessage]}``,UID 全局递增。"""
-
-    def __init__(self, *, caps: Optional[set[str]] = None, uidvalidity: int = 1,
-                 quota_used: Optional[int] = None, quota_limit: Optional[int] = None):
-        self.caps = set(caps if caps is not None else {"IMAP4REV1", "IDLE", "UIDPLUS", "MOVE", "QUOTA", "ID"})
-        self.folders: dict[str, list[FakeMessage]] = {"INBOX": [], "Junk": []}
-        self.uidvalidity = uidvalidity
-        self.quota_used = quota_used
-        self.quota_limit = quota_limit
-        self.selected = "INBOX"
-        self.logged_in = False
-        self._next_uid = 1
-        self.expunged: list[int] = []               # 真删过的 UID(验收断言用)
-        self.moved: list[tuple[int, str]] = []      # (uid, dest)
-        self.raise_on_connect: Optional[Exception] = None
-        self.raise_on_fetch: Optional[Exception] = None
-        self.idle_pending = False
-        self.id_sent = False
-
-    # ---- 造数据(测试侧)
-    def add(self, raw: bytes, *, folder: str = "INBOX", size: Optional[int] = None) -> int:
-        uid = self._next_uid
-        self._next_uid += 1
-        self.folders.setdefault(folder, []).append(FakeMessage(uid, raw, size))
-        return uid
-
-    def find(self, uid: int, folder: Optional[str] = None) -> Optional[FakeMessage]:
-        for m in self.folders.get(folder or self.selected, []):
-            if m.uid == uid:
-                return m
-        return None
-
-    def uids_in(self, folder: str) -> list[int]:
-        return [m.uid for m in self.folders.get(folder, [])]
-
-    # ---- 协议面
-    def connect_login(self) -> None:
-        if self.raise_on_connect is not None:
-            raise self.raise_on_connect
-        self.logged_in = True
-        self.id_sent = True
-
-    def capabilities(self) -> set[str]:
-        return set(self.caps)
-
-    def select(self, folder: str, *, readonly: bool = True) -> tuple[int, int]:
-        self.folders.setdefault(folder, [])
-        self.selected = folder
-        return self.uidvalidity, len(self.folders[folder])
-
-    def search_uids(self, since_uid: int) -> list[int]:
-        msgs = self.folders.get(self.selected, [])
-        if not msgs:
-            return []
-        # IMAP 规定 `n:*` 至少返回最大 UID —— 照真服务器把最后一封也塞回来,由调用方过滤 > last_uid
-        got = [m.uid for m in msgs if m.uid >= since_uid]
-        if not got:
-            got = [msgs[-1].uid]
-        return sorted(got)
-
-    def fetch_size(self, uid: int) -> int:
-        m = self.find(uid)
-        if m is None:
-            raise MailTransientError(f"uid {uid} 不存在")
-        return m.size_bytes
-
-    def fetch_headers(self, uid: int) -> bytes:
-        """``BODY.PEEK[HEADER]``:只取头,**不是正文**——OVERSIZE 分支「只登记元数据」用(§2.1 / §5)。"""
-        m = self.find(uid)
-        if m is None:
-            raise MailTransientError(f"uid {uid} 不存在")
-        return _headers_of(m.raw)
-
-    def fetch_raw(self, uid: int) -> bytes:
-        if self.raise_on_fetch is not None:
-            raise self.raise_on_fetch
-        m = self.find(uid)
-        if m is None:
-            raise MailTransientError(f"uid {uid} 不存在")
-        return m.raw
-
-    def create_folder(self, folder: str) -> None:
-        self.folders.setdefault(folder, [])
-
-    def uid_move(self, uid: int, dest: str) -> Optional[int]:
-        if "MOVE" not in self.caps:
-            raise MailTransientError("服务器不支持 MOVE")
-        m = self.find(uid)
-        if m is None:
-            return None
-        self.folders[self.selected].remove(m)
-        self.create_folder(dest)
-        new_uid = self._next_uid
-        self._next_uid += 1
-        self.folders[dest].append(FakeMessage(new_uid, m.raw, m.size))
-        self.moved.append((uid, dest))
-        return new_uid
-
-    def uid_copy(self, uid: int, dest: str) -> Optional[int]:
-        m = self.find(uid)
-        if m is None:
-            return None
-        self.create_folder(dest)
-        new_uid = self._next_uid
-        self._next_uid += 1
-        self.folders[dest].append(FakeMessage(new_uid, m.raw, m.size))
-        self.moved.append((uid, dest))
-        return new_uid
-
-    def store_deleted(self, uid: int) -> None:
-        m = self.find(uid)
-        if m is not None:
-            m.flags.add("\\Deleted")
-
-    def uid_expunge(self, uids: list[int]) -> None:
-        if "UIDPLUS" not in self.caps:
-            raise MailTransientError("服务器不支持 UIDPLUS")
-        keep = []
-        for m in self.folders.get(self.selected, []):
-            if m.uid in uids and "\\Deleted" in m.flags:
-                self.expunged.append(m.uid)
-            else:
-                keep.append(m)
-        self.folders[self.selected] = keep
-
-    def expunge_folder(self) -> None:
-        keep = []
-        for m in self.folders.get(self.selected, []):
-            if "\\Deleted" in m.flags:
-                self.expunged.append(m.uid)
-            else:
-                keep.append(m)
-        self.folders[self.selected] = keep
-
-    def search_deleted(self) -> list[int]:
-        return [m.uid for m in self.folders.get(self.selected, []) if "\\Deleted" in m.flags]
-
-    def quota(self) -> Optional[tuple[int, int]]:
-        if "QUOTA" not in self.caps or self.quota_limit is None:
-            return None
-        return int(self.quota_used or 0), int(self.quota_limit)
-
-    def idle_wait(self, timeout_s: float) -> bool:
-        pending, self.idle_pending = self.idle_pending, False
-        return pending
-
-    def logout(self) -> None:
-        self.logged_in = False
-
-
-class FakePop3:
-    """假 POP3 服务器 + 客户端。``DELE`` 只标记,``quit()`` 返回 ``+OK`` 时才真删(§2.1 表:`QUIT` 正常结束才生效)。"""
-
-    def __init__(self):
-        self.messages: list[tuple[str, bytes, Optional[int]]] = []   # (uidl, raw, size)
-        self.logged_in = False
-        self._marked: set[int] = set()
-        self.deleted: list[str] = []                 # 真删掉的 uidl(验收断言用)
-        self.raise_on_connect: Optional[Exception] = None
-        self.quit_ok = True                          # False = QUIT 未 +OK ⇒ 服务器撤销全部 DELE
-
-    # ---- 造数据
-    def add(self, uidl: str, raw: bytes, *, size: Optional[int] = None) -> str:
-        self.messages.append((uidl, raw, size))
-        return uidl
-
-    def uidls(self) -> list[str]:
-        return [u for u, _, _ in self.messages]
-
-    # ---- 协议面
-    def connect_login(self) -> None:
-        if self.raise_on_connect is not None:
-            raise self.raise_on_connect
-        self.logged_in = True
-        self._marked = set()
-
-    def stat(self) -> tuple[int, int]:
-        return len(self.messages), sum((s if s is not None else len(r)) for _, r, s in self.messages)
-
-    def uidl(self) -> list[tuple[int, str]]:
-        return [(i + 1, u) for i, (u, _, _) in enumerate(self.messages)]
-
-    def list_size(self, n: int) -> int:
-        uidl, raw, size = self.messages[n - 1]
-        return size if size is not None else len(raw)
-
-    def top(self, n: int, lines: int = 0) -> bytes:
-        raw = self.messages[n - 1][1]
-        head, _, _ = raw.partition(b"\r\n\r\n")
-        return head
-
-    def retr(self, n: int) -> bytes:
-        return self.messages[n - 1][1]
-
-    def dele(self, n: int) -> None:
-        self._marked.add(n)
-
-    def quit(self) -> bool:
-        if not self.quit_ok:
-            self._marked = set()            # RSET 语义:断线/失败撤销全部 DELE
-            self.logged_in = False
-            return False
-        keep = []
-        for i, item in enumerate(self.messages, start=1):
-            if i in self._marked:
-                self.deleted.append(item[0])
-            else:
-                keep.append(item)
-        self.messages = keep
-        self._marked = set()
-        self.logged_in = False
-        return True
-
-
-class FakeSmtp:
-    """假 SMTP。``sent`` 存 ``(from, to[], msg_bytes)``;``fail_times``/``fail_exc`` 造失败。"""
-
-    def __init__(self):
-        self.sent: list[tuple[str, list[str], bytes]] = []
-        self.logged_in = False
-        self.fail_times = 0
-        self.fail_exc: Exception = SmtpTemporaryError("451 临时故障")
-        self.raise_on_connect: Optional[Exception] = None
-
-    def connect_login(self) -> None:
-        if self.raise_on_connect is not None:
-            raise self.raise_on_connect
-        self.logged_in = True
-
-    def send(self, from_addr: str, to_addrs: list[str], msg_bytes: bytes) -> str:
-        if self.fail_times > 0:
-            self.fail_times -= 1
-            raise self.fail_exc
-        self.sent.append((from_addr, list(to_addrs), msg_bytes))
-        return "250 OK"
-
-    def quit(self) -> None:
-        self.logged_in = False
-
+@contextmanager
+def inbound_connection_errors():
+    import socket
+    import ssl
+    try:
+        yield
+    except (ConnectionRefusedError, socket.gaierror) as e:
+        raise MailConnectError(str(e), kind="connect_refused") from e
+    except (socket.timeout, TimeoutError) as e:
+        raise MailConnectError(str(e), kind="connect_timeout") from e
+    except ssl.SSLError as e:
+        raise MailConnectError(str(e), kind="tls_handshake_failed") from e
 
 # ---------------------------------------------------------------------------- 标准库真实现(只包协议动作,开发机不跑)
-class ImapLibBackend:
+def _uids(data):
+    return sorted(map(int, (data[0] or b"").split())) if data else []
+
+
+class ImapLibBackend(MailConnection):
     """``imaplib`` 实现。163/126/yeah 登录后必须发 ``ID``(§2.1 服务商怪癖),否则 ``EXAMINE`` 报 ``Unsafe Login``。"""
 
     def __init__(self, *, host: str, port: int, ssl: bool, user: str, password: str,
                  send_id: bool = True, timeout_s: int = 30):
-        self.host, self.port, self.ssl = host, port, ssl
-        self.user, self.password = user, password
+        self._set_endpoint(host, port, ssl, user, password)
         self.send_id, self.timeout_s = send_id, timeout_s
         self._c: Any = None
         self._selected = ""
@@ -359,20 +138,9 @@ class ImapLibBackend:
 
     def connect_login(self) -> None:
         import imaplib
-        import socket
-        import ssl as ssl_mod
         try:
-            if self.ssl:
-                self._c = imaplib.IMAP4_SSL(self.host, self.port, timeout=self.timeout_s)
-            else:
-                self._c = imaplib.IMAP4(self.host, self.port, timeout=self.timeout_s)
-                self._c.starttls()
-        except (ConnectionRefusedError, socket.gaierror) as e:
-            raise MailConnectError(str(e), kind="connect_refused") from e
-        except (socket.timeout, TimeoutError) as e:
-            raise MailConnectError(str(e), kind="connect_timeout") from e
-        except ssl_mod.SSLError as e:
-            raise MailConnectError(str(e), kind="tls_handshake_failed") from e
+            with inbound_connection_errors():
+                self._open_tls(imaplib, "IMAP4", "IMAP4_SSL", "starttls")
         except imaplib.IMAP4.error as e:
             raise MailConnectError(str(e), kind="imap_not_enabled") from e
         try:
@@ -404,8 +172,7 @@ class ImapLibBackend:
 
     def search_uids(self, since_uid: int) -> list[int]:
         data = self._uid("SEARCH", None, f"{max(1, since_uid)}:*")   # type: ignore[arg-type]
-        raw = (data[0] or b"").split() if data else []
-        return sorted(int(x) for x in raw)
+        return _uids(data)
 
     def fetch_size(self, uid: int) -> int:
         data = self._uid("FETCH", str(uid), "(RFC822.SIZE)")
@@ -418,29 +185,25 @@ class ImapLibBackend:
         raise MailTransientError(f"取不到 uid {uid} 的 RFC822.SIZE")
 
     def fetch_headers(self, uid: int) -> bytes:
-        data = self._uid("FETCH", str(uid), "(BODY.PEEK[HEADER])")    # 只取头,不取正文(OVERSIZE 分支)
-        for item in data:
-            if isinstance(item, tuple) and len(item) >= 2:
-                return item[1]
-        raise MailTransientError(f"取不到 uid {uid} 的邮件头")
+        return self._fetch_bytes(uid, '(BODY.PEEK[HEADER])', '邮件头')  # 只取头,不取正文(OVERSIZE 分支)
 
     def fetch_raw(self, uid: int) -> bytes:
-        data = self._uid("FETCH", str(uid), "(BODY.PEEK[])")          # PEEK:不改已读态
-        for item in data:
+        return self._fetch_bytes(uid, '(BODY.PEEK[])', '正文')  # PEEK:不改已读态
+
+    def _fetch_bytes(self, uid, query, label):
+        for item in self._uid("FETCH", str(uid), query):
             if isinstance(item, tuple) and len(item) >= 2:
                 return item[1]
-        raise MailTransientError(f"取不到 uid {uid} 的正文")
+        raise MailTransientError(f"取不到 uid {uid} 的{label}")
 
     def create_folder(self, folder: str) -> None:
         self._c.create(f'"{folder}"')
 
     def uid_move(self, uid: int, dest: str) -> Optional[int]:
-        data = self._uid("MOVE", str(uid), f'"{dest}"')
-        return _copyuid(data)
+        return _copyuid(self._uid("MOVE", str(uid), f'"{dest}"'))
 
     def uid_copy(self, uid: int, dest: str) -> Optional[int]:
-        data = self._uid("COPY", str(uid), f'"{dest}"')
-        return _copyuid(data)
+        return _copyuid(self._uid("COPY", str(uid), f'"{dest}"'))
 
     def store_deleted(self, uid: int) -> None:
         self._uid("STORE", str(uid), "+FLAGS", "(\\Deleted)")
@@ -453,8 +216,7 @@ class ImapLibBackend:
 
     def search_deleted(self) -> list[int]:
         data = self._uid("SEARCH", None, "DELETED")                   # type: ignore[arg-type]
-        raw = (data[0] or b"").split() if data else []
-        return sorted(int(x) for x in raw)
+        return _uids(data)
 
     def quota(self) -> Optional[tuple[int, int]]:
         if "QUOTA" not in self._caps:
@@ -475,10 +237,7 @@ class ImapLibBackend:
         return False
 
     def logout(self) -> None:
-        try:
-            self._c.logout()
-        except Exception:                                             # noqa: BLE001 —— 关连接失败不该影响主流程
-            pass
+        self._close("logout")
 
 
 def _copyuid(data: list[bytes]) -> Optional[int]:
@@ -493,31 +252,13 @@ def _copyuid(data: list[bytes]) -> Optional[int]:
     return None
 
 
-class PopLibBackend:
+class PopLibBackend(MailConnection):
     """``poplib`` 实现。``DELE`` 只是标记,``QUIT`` 正常结束才生效(§2.1)。"""
-
-    def __init__(self, *, host: str, port: int, ssl: bool, user: str, password: str, timeout_s: int = 30):
-        self.host, self.port, self.ssl = host, port, ssl
-        self.user, self.password = user, password
-        self.timeout_s = timeout_s
-        self._c: Any = None
 
     def connect_login(self) -> None:
         import poplib
-        import socket
-        import ssl as ssl_mod
-        try:
-            if self.ssl:
-                self._c = poplib.POP3_SSL(self.host, self.port, timeout=self.timeout_s)
-            else:
-                self._c = poplib.POP3(self.host, self.port, timeout=self.timeout_s)
-                self._c.stls()
-        except (ConnectionRefusedError, socket.gaierror) as e:
-            raise MailConnectError(str(e), kind="connect_refused") from e
-        except (socket.timeout, TimeoutError) as e:
-            raise MailConnectError(str(e), kind="connect_timeout") from e
-        except ssl_mod.SSLError as e:
-            raise MailConnectError(str(e), kind="tls_handshake_failed") from e
+        with inbound_connection_errors():
+            self._open_tls(poplib, "POP3", "POP3_SSL", "stls")
         try:
             self._c.user(self.user)
             self._c.pass_(self.password)
@@ -540,8 +281,7 @@ class PopLibBackend:
     def list_size(self, n: int) -> int:
         text = self._c.list(n)
         text = text.decode(errors="replace") if isinstance(text, bytes) else str(text)
-        parts = text.split()
-        return int(parts[-1])
+        return int(text.split()[-1])
 
     def top(self, n: int, lines: int = 0) -> bytes:
         return b"\r\n".join(self._c.top(n, lines)[1])
@@ -561,24 +301,14 @@ class PopLibBackend:
         return bool(resp) and resp.startswith(b"+OK")
 
 
-class SmtpLibBackend:
+class SmtpLibBackend(MailConnection):
     """``smtplib`` 实现。``ssl=True`` → ``SMTP_SSL``(465);``ssl=False`` → ``SMTP`` + ``STARTTLS``(失败即失败,不降级明文)。"""
-
-    def __init__(self, *, host: str, port: int, ssl: bool, user: str, password: str, timeout_s: int = 30):
-        self.host, self.port, self.ssl = host, port, ssl
-        self.user, self.password = user, password
-        self.timeout_s = timeout_s
-        self._c: Any = None
 
     def connect_login(self) -> None:
         import smtplib
         import socket
         try:
-            if self.ssl:
-                self._c = smtplib.SMTP_SSL(self.host, self.port, timeout=self.timeout_s)
-            else:
-                self._c = smtplib.SMTP(self.host, self.port, timeout=self.timeout_s)
-                self._c.starttls()
+            self._open_tls(smtplib, "SMTP", "SMTP_SSL", "starttls")
         except (ConnectionRefusedError, socket.gaierror, socket.timeout, TimeoutError, OSError) as e:
             raise SmtpTemporaryError(str(e)) from e
         try:
@@ -605,7 +335,4 @@ class SmtpLibBackend:
         return "250 OK"
 
     def quit(self) -> None:
-        try:
-            self._c.quit()
-        except Exception:                                            # noqa: BLE001
-            pass
+        self._close("quit")  # noqa: BLE001

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage, useExclusiveAction } from '@/stores/load-state'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
@@ -12,6 +13,7 @@ import { ApiFailure } from '@/api/http'
 import StateDot from '@/components/StateDot.vue'
 import PromptCard from '@/components/PromptCard.vue'
 import AccountSessionResetStatus from '@/components/AccountSessionResetStatus.vue'
+import WechatUplinkSettings from '@/components/WechatUplinkSettings.vue'
 import { ACCOUNT_STATES, ALERT_CODES, CHANNEL_TEXT, LOGIN_PHASE_TITLE, QIDIAN_READ_DEGRADED_CODES, STATE_CODES, stateCardSubtitle, stateCardTitle } from '@/i18n/zh-CN/codes'
 
 const AccountScreen = defineAsyncComponent(() => import('@/pages/screen/ScreenPage.vue'))
@@ -46,7 +48,7 @@ const pwModal = ref(false)
 const pwSecret = ref('')
 const pwRemember = ref(false)
 const passwordPurpose = ref<'login' | 'credential'>('login')
-const busy = ref(false)
+const { busy, run: runAction } = useExclusiveAction(error => message.error(errorText(error)))
 const webuiUntil = ref<number | null>(null)
 const webuiHeld = ref(false)
 const now = ref(Date.now())
@@ -55,7 +57,7 @@ let tick: ReturnType<typeof setInterval> | null = null
 
 function errorText(error: unknown): string {
   if (error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')) return '请求超过 15 秒，按钮已放开'
-  return error instanceof ApiFailure ? error.message + '（trace ' + error.traceShort + '）' : error instanceof Error ? error.message : String(error)
+  return error instanceof ApiFailure ? error.message + '（trace ' + error.traceShort + '）' : errorMessage(error)
 }
 async function reload(): Promise<void> {
   const targetId = id.value
@@ -126,11 +128,7 @@ async function runStateAction(action: string): Promise<void> {
     case 'password': passwordPurpose.value = 'login'; pwModal.value = true; break
     case 'goto-screen': screenOpen.value = true; break
     case 'refresh-qr':
-      if (busy.value) return
-      busy.value = true
-      try { await accounts.refreshPrompt(id.value) }
-      catch (error) { message.error(errorText(error)) }
-      finally { busy.value = false }
+      await runAction(() => accounts.refreshPrompt(id.value))
       break
     case 'key-retry':
       // R6-91:没回填过 wxid 的号(首登没走完)要重跑登录流才能回填/绑定;跑起来过的号才单独重取钥
@@ -151,19 +149,16 @@ async function runStateAction(action: string): Promise<void> {
 }
 async function openWebui(): Promise<void> {
   if (!window.qt?.app.openExternal) { message.info('请在机器人采集终端打开 NapCat'); return }
-  if (busy.value) return
-  busy.value = true
-  try {
+  await runAction(async () => {
     const result = await accountsApi.webuiOpen(id.value, { persist: true })
-    const opened = await window.qt.app.openExternal(result.url)
+    const opened = await window.qt!.app.openExternal(result.url)
     if (opened === false) message.error('浏览器没有打开，请再点一次')
     else {
       webuiHeld.value = true
       webuiUntil.value = null
       message.success('已打开 NapCat')
     }
-  } catch (error) { message.error(errorText(error)) }
-  finally { busy.value = false }
+  })
 }
 async function closeWebui(): Promise<void> {
   if (await act(() => accountsApi.webuiClose(id.value), 'NapCat 已关闭')) {
@@ -232,6 +227,7 @@ onUnmounted(() => { if (tick) clearInterval(tick); pwSecret.value = '' })
           <div v-else class="channel-preview"><div class="preview-orbit">企</div><h3>打开专属账号画面</h3><p>按需连接实时画面，完成登录、验证码与日常操作。</p><a-button type="primary" :data-testid="T.op('screen')" @click="screenOpen = true">连接企点画面</a-button></div>
         </section>
         <aside class="account-sidebar">
+          <WechatUplinkSettings v-if="a.channel === 'wechat' && !session.gateVisible" :key="a.id" :account-id="a.id" />
           <AccountSessionResetStatus v-if="a.channel === 'qidian'" :account-id="a.id" />
           <section v-if="showStateCard" class="qt-card state-guide" :data-testid="T.stateCard">
             <div class="qt-row"><strong>{{ stateCardTitle(stateCode) }}</strong><span v-if="codeMeta?.group === 'wait'" class="workspace-label" :data-testid="T.stateCardLoginPhase">{{ LOGIN_PHASE_TITLE }}</span></div>

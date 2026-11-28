@@ -10,16 +10,7 @@
 #requires -Version 5.1
 Set-StrictMode -Version Latest
 
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Native.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Exit.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.State.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Log.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Wsl.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Kernel.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.WinAgent.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.WeChat.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Firewall.psm1') -DisableNameChecking
-Import-Module (Join-Path $PSScriptRoot 'QTrade.Console.psm1') -DisableNameChecking
+. (Join-Path $PSScriptRoot 'QtPart-ModuleImports.ps1') 'Native' 'Exit' 'State' 'Log' 'Wsl' 'Kernel' 'WinAgent' 'WeChat' 'Firewall' 'Console'
 
 # `/QT_KEEP_DATA=1` 时**保留**的子项(§2.14 第 1 步)
 $script:QtKeepOnUninstall = @('winagent\winagent.db', 'wsl\data-backup-*', 'wsl\.wslconfig.bak-*')
@@ -34,11 +25,7 @@ function Get-QtUninstallPlan {
         {KeepData, BackupData, RemovePaths[], KeepPaths[], WslConfig{RemoveKernelLine, RemoveKeys[], AskRestoreMemory, AskRestoreKernel}, Steps[]}
     #>
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] $State,
-        [bool] $KeepData = $true,
-        [string] $Root
-    )
+    param([Parameter(Mandatory)] $State, [bool] $KeepData = $true, [string] $Root)
     $paths = Get-QtPaths -Root $Root
     $keysAdded = @()
     if ($State.wslconfig -and (Test-QtHasProperty -Object $State.wslconfig -Name 'keys_added')) {
@@ -197,10 +184,7 @@ function Remove-QtInstallFiles {
         {Removed[], Kept[]}
     #>
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)] $Plan,
-        [switch] $WhatIf
-    )
+    param([Parameter(Mandatory)] $Plan, [switch] $WhatIf)
     $removed = @()
     $kept = @()
     foreach ($root in $Plan.RemovePaths) {

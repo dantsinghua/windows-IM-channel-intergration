@@ -33,7 +33,8 @@ def lifecycle(tmp_path):
     app.scheduler = Scheduler(clock=app.clock)
     app.xunjia_v22_host = None
     app.collector_reporting_settings = SimpleNamespace(state="pending")
-    app.bus = SimpleNamespace(close=AsyncMock())
+    app.accounts = SimpleNamespace(wait_quiescent=AsyncMock())
+    app.bus = SimpleNamespace(request_stop=lambda: None, wait_quiescent=AsyncMock(), close=AsyncMock())
     app.webhooks = SimpleNamespace(stop=AsyncMock())
     app.workflows = SimpleNamespace(tasks={})
     return app, now
@@ -176,8 +177,8 @@ def test_package_shared_runtime_is_declared_and_vendored():
     project = tomllib.loads((SOURCE / "pyproject.toml").read_text())["project"]
     deps = {canonicalize_name(Requirement(dep).name): Requirement(dep) for dep in project["dependencies"]}
     assert "xunjia-collector-runtime" in deps, "SHARED runtime is absent from wheel dependency metadata"
-    assert "2.2.12" in deps["xunjia-collector-runtime"].specifier
-    assert (SOURCE / "vendor/xunjia_collector_runtime-2.2.12-py3-none-any.whl").is_file()
+    assert str(deps["xunjia-collector-runtime"].specifier) == "==2.2.22"
+    assert (SOURCE / "vendor/xunjia_collector_runtime-2.2.22-py3-none-any.whl").is_file()
 
 
 def test_package_clean_wheels_import_shared_runtime(tmp_path):
@@ -224,7 +225,7 @@ def test_inst01_verify_kernel_mode_dispatched_before_baseline_static():
     text = (SOURCE / "installer/engine/qtrade-setup-engine.iss").read_text(encoding="utf-8-sig")
     body = text.split("procedure CurStepChanged", 1)[1]
     before_precheck = body.split("RunStep(ST_PRECHECK)", 1)[0]
-    assert re.search(r"CompareText\(OptMode,\s*'verify-kernel'\)", before_precheck, re.I), "INST-01: verify-kernel mode falls through to ordinary baseline"
+    assert re.search(r"if\s+\(OptStageRoot\s*=\s*''\)\s+and\s+\(ResumeAction\s*=\s*'VERIFY_TARGET'\)\s+then\s+begin\s+if\s+not\s+RunStep\('verify-kernel'\)\s+then\s+FailWith\([^;]+;\s+ResumeStep\s*:=\s*ST_DISTRO_IMPORTED;", before_precheck, re.I), "INST-01: verify-kernel mode falls through to ordinary baseline"
     assert "resume_step" in body, "INST-01: trusted resume_step is never consumed"
 
 
@@ -260,14 +261,16 @@ def test_inst01_resume_six_skips_prior_blocks_without_skipping_distro_static():
         assert enclosing == [limit], f"{step} is nested under resume limits {enclosing}, expected only {limit}"
         assert all(6 <= maximum for maximum in enclosing) == (step == "ST_DISTRO_IMPORTED")
     early = body.split("RunStep(ST_PRECHECK)", 1)[0]
-    assert re.search(r"CompareText\(OptMode,\s*'verify-kernel'\)\s*=\s*0", early)
-    assert re.search(r"CompareText\(OptMode,\s*'resume'\)\s*=\s*0", early)
+    assert re.search(r"if\s+\(OptStageRoot\s*=\s*''\)\s+and\s+\(ResumeAction\s*=\s*'VERIFY_TARGET'\)\s+then\s+begin\s+if\s+not\s+RunStep\('verify-kernel'\)\s+then", early)
+    assert re.search(r"if\s+OptStageRoot\s*=\s*''\s+then\s+CheckResumeAction\(\);\s+ResumeAction\s*:=\s*JsonStr\(LastStepJson,\s*'resume_action'\);", early)
     assert "ResumeStep := ST_DISTRO_IMPORTED" in early
 
 
-async def test_boot_retry_is_registered_with_scheduler_and_cancelled_on_stop(tmp_path):
+async def test_boot_retry_is_registered_with_scheduler_and_drained_on_stop(tmp_path):
     from tests.test_integration_wiring_common import make_agent
     app, _ = make_agent(tmp_path)
+    release = asyncio.Event()
+    completed = asyncio.Event()
     try:
         job = app.scheduler.jobs.get("collector_reporting_recovery")
         assert job is not None, "BOOT-RETRY: recovery callback never registered in actual open()"
@@ -282,17 +285,35 @@ async def test_boot_retry_is_registered_with_scheduler_and_cancelled_on_stop(tmp
         async def pending():
             started.set()
             try:
-                await asyncio.Future()
-            finally:
+                await release.wait()
+                assert app.store.con.execute("SELECT 1").fetchone()[0] == 1
+                completed.set()
+            except asyncio.CancelledError:
                 cancelled.set()
+                raise
         job.fn = pending
         await scheduler.start()
         app._started = True
         scheduler.trigger(job.name)
         await asyncio.wait_for(started.wait(), 1)
-        await app.stop()
-        assert cancelled.is_set()
+        timer, runner = job._task, job._runner
+        stop_task = asyncio.create_task(app.stop(wait_s=2))
+        try:
+            await asyncio.wait_for(asyncio.gather(timer, return_exceptions=True), timeout=2)
+            assert timer.cancelled() and not runner.done() and not stop_task.done()
+            assert app.store.con.execute("SELECT 1").fetchone()[0] == 1
+            pending = await app.stop(wait_s=0)
+            assert pending["phase"] == "DRAINING" and not pending["quiescent"] and pending["pending"]
+            scheduler.trigger(job.name)
+            await asyncio.sleep(0)
+            assert job._runner is runner and not completed.is_set()
+        finally:
+            release.set()
+            stopped = await asyncio.wait_for(stop_task, timeout=3)
+        assert stopped["phase"] == "STOPPED" and stopped["quiescent"] and not stopped["pending"]
+        assert completed.is_set() and not cancelled.is_set() and runner.done() and not runner.cancelled()
         assert job._runner is None and job._task is None
     finally:
+        release.set()
         if app.store._con is not None:
             await app.stop()

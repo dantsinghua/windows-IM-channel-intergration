@@ -7,9 +7,5 @@ import { router } from './router'
 import './theme/tokens.css'
 import 'ant-design-vue/dist/reset.css'
 
-const app = createApp(App)
-app.use(createPinia())
-app.use(router)
-app.use(Antd)
-app.provide('antdLocale', zhCN)
-app.mount('#app')
+const app = createApp(App).use(createPinia()).use(router).use(Antd).provide('antdLocale', zhCN)
+void router.isReady().then(() => app.mount('#app'))

@@ -7,12 +7,11 @@
 - 05 §2.2.6 补强:Vault 相关审计**不记值、不记值的长度、不记摘要**——``vault.*`` 动作的 detail 只允许白名单键。
 """
 from __future__ import annotations
-
 import json
 import time
 from typing import Any, Callable, Optional
 
-from .db import Db
+from .db import Db, filtered_rows
 from .logfmt import get_logger, redact
 
 log = get_logger("audit")
@@ -51,17 +50,11 @@ class Audit:
              cursor: Optional[int] = None) -> dict[str, Any]:
         """#44 ``GET /wa/v1/audit``:分页(``since/until/limit/cursor``,C-42 统一参数名)。``cursor`` = 上一页最后一行 id。"""
         limit = max(1, min(int(limit), 500))
-        sql = "SELECT * FROM wa_audit_log WHERE 1=1"
-        params: list[Any] = []
-        if since is not None:
-            sql, _ = sql + " AND ts_ms >= ?", params.append(since)
-        if until is not None:
-            sql, _ = sql + " AND ts_ms <= ?", params.append(until)
-        if cursor is not None:
-            sql, _ = sql + " AND id < ?", params.append(cursor)
-        sql += " ORDER BY id DESC LIMIT ?"
-        params.append(limit + 1)
-        rows = self._db.query(sql, tuple(params))
+        filters = ((since is not None, "ts_ms >= ?", since),
+                   (until is not None, "ts_ms <= ?", until),
+                   (cursor is not None, "id < ?", cursor))
+        rows = filtered_rows(self._db, "SELECT * FROM wa_audit_log WHERE 1=1", filters,
+                             "id DESC", limit=limit + 1)
         next_cursor = rows[limit - 1]["id"] if len(rows) > limit else None
         return {"items": [_row_view(r) for r in rows[:limit]], "next_cursor": next_cursor}
 
