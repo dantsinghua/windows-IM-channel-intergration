@@ -1,0 +1,22 @@
+{
+  "console/tests/support/exported-type-source.ts": {
+    "before": null,
+    "after": "b8537f303f18e23dca7288061ca023ad1296bf7d1dc150e1239948d9492d1809",
+    "owner": "ui-contract-qa"
+  },
+  "console/tests/support/render-page-sections.ts": {
+    "before": null,
+    "after": "37e64a71a91bc94bad52c3ac985f2dca3d9e54cc3beab5ad9bf13f731c5c73ac",
+    "owner": "ui-cap-independent"
+  },
+  "console/tests/unit/mock-shape.spec.ts": {
+    "before": "8ebd746a62fb5ed8d7ae19b6786aa4695f7ee31f55823f936d2d54b7dbc486ce",
+    "after": "44a7cc3752c415257b62a5bf08f80bbc3e9488cda9cf206e959e320ed1b6ad45",
+    "owner": "ui-contract-qa"
+  },
+  "console/vitest.config.ts": {
+    "before": "e4de5310442e3b2a28d191eebb6d4ff3bc512dae602a9c3eb3f5b16868ee8369",
+    "after": "1900ca26832ff6af5bcb750ac31e7979d829feb7266b0d3d7a308d25aa87f151",
+    "owner": "ui-cap-independent"
+  }
+}

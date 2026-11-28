@@ -1,0 +1,237 @@
+{
+  "stats": {
+    "original": {
+      "files": 385,
+      "effective": 75351,
+      "physical": 89555,
+      "blank": 8228,
+      "above150": 145,
+      "above200": 112,
+      "above300": 76
+    },
+    "previous": {
+      "files": 612,
+      "effective": 75277,
+      "physical": 90240,
+      "blank": 8949,
+      "above150": 131,
+      "above200": 94,
+      "above300": 17
+    },
+    "final": {
+      "files": 510,
+      "effective": 74289,
+      "physical": 89148,
+      "blank": 8842,
+      "above150": 200,
+      "above200": 137,
+      "above300": 19
+    }
+  },
+  "domains": {
+    "安装与交付": {
+      "original": {
+        "files": 61,
+        "effective": 13326,
+        "physical": 16974,
+        "blank": 1051,
+        "above150": 28,
+        "above200": 23,
+        "above300": 16
+      },
+      "previous": {
+        "files": 78,
+        "effective": 13297,
+        "physical": 16999,
+        "blank": 1102,
+        "above150": 31,
+        "above200": 24,
+        "above300": 10
+      },
+      "final": {
+        "files": 75,
+        "effective": 13210,
+        "physical": 16904,
+        "blank": 1094,
+        "above150": 33,
+        "above200": 25,
+        "above300": 10
+      }
+    },
+    "采集端": {
+      "original": {
+        "files": 165,
+        "effective": 36267,
+        "physical": 42008,
+        "blank": 4440,
+        "above150": 69,
+        "above200": 54,
+        "above300": 37
+      },
+      "previous": {
+        "files": 300,
+        "effective": 36225,
+        "physical": 42539,
+        "blank": 4980,
+        "above150": 60,
+        "above200": 45,
+        "above300": 5
+      },
+      "final": {
+        "files": 234,
+        "effective": 35627,
+        "physical": 41845,
+        "blank": 4884,
+        "above150": 109,
+        "above200": 78,
+        "above300": 7
+      }
+    },
+    "控制台": {
+      "original": {
+        "files": 86,
+        "effective": 12250,
+        "physical": 14889,
+        "blank": 1085,
+        "above150": 25,
+        "above200": 18,
+        "above300": 12
+      },
+      "previous": {
+        "files": 132,
+        "effective": 12220,
+        "physical": 14886,
+        "blank": 1110,
+        "above150": 25,
+        "above200": 14,
+        "above300": 0
+      },
+      "final": {
+        "files": 116,
+        "effective": 12043,
+        "physical": 14718,
+        "blank": 1118,
+        "above150": 30,
+        "above200": 15,
+        "above300": 0
+      }
+    },
+    "工具与内核构建": {
+      "original": {
+        "files": 18,
+        "effective": 1351,
+        "physical": 1505,
+        "blank": 95,
+        "above150": 3,
+        "above200": 1,
+        "above300": 0
+      },
+      "previous": {
+        "files": 20,
+        "effective": 1351,
+        "physical": 1525,
+        "blank": 115,
+        "above150": 0,
+        "above200": 0,
+        "above300": 0
+      },
+      "final": {
+        "files": 18,
+        "effective": 1328,
+        "physical": 1502,
+        "blank": 113,
+        "above150": 3,
+        "above200": 1,
+        "above300": 0
+      }
+    },
+    "WinAgent": {
+      "original": {
+        "files": 55,
+        "effective": 12157,
+        "physical": 14179,
+        "blank": 1557,
+        "above150": 20,
+        "above200": 16,
+        "above300": 11
+      },
+      "previous": {
+        "files": 82,
+        "effective": 12184,
+        "physical": 14291,
+        "blank": 1642,
+        "above150": 15,
+        "above200": 11,
+        "above300": 2
+      },
+      "final": {
+        "files": 67,
+        "effective": 12081,
+        "physical": 14179,
+        "blank": 1633,
+        "above150": 25,
+        "above200": 18,
+        "above300": 2
+      }
+    }
+  },
+  "initial_rows_disagree": [],
+  "missing_original": [],
+  "original_paths_removed_in_round": [],
+  "removed_files_already_present_on_earliest_disk": [],
+  "deleted": 105,
+  "added": [
+    "src/qtrade_agent/mail/fake_backends.py",
+    "src/qtrade_agent/winagent_endpoints.py",
+    "winagent/src/qtrade_winagent/monitor_samples.py"
+  ],
+  "real_diff_unlisted": [],
+  "unchanged_or_external_manifest_files": [],
+  "protected": {
+    "src/qtrade_agent/adapters/qidian/org.py": true,
+    "src/qtrade_agent/ossbox/collector_settings.py": true,
+    "src/qtrade_agent/ossbox/xunjia_v22.py": true,
+    "src/qtrade_agent/ossbox/institution.py": true,
+    "src/qtrade_agent/app.py": true
+  },
+  "original_data": {
+    ".sql": {
+      "total": 6,
+      "changed": []
+    },
+    ".json": {
+      "total": 20,
+      "changed": []
+    },
+    ".patch": {
+      "total": 3,
+      "changed": []
+    }
+  },
+  "mismatched_freeze_hash": [],
+  "tracked_deletions": [],
+  "sha256": "a7e4d708fb993bfc8c97ac0b91f9c17c1efefa65532c4e5a98a41f3b13ac7d5d",
+  "manifest_sha256": "e517168cde23f1e40fee2d8e4852c9c3b00851e26bae200c3c8a489bd5481ff4",
+  "expected_core_hash_matches": true,
+  "over300": {
+    "installer/build/build.ps1": 591,
+    "installer/engine/modules/QTrade.Kernel.psm1": 550,
+    "installer/engine/modules/QTrade.Native.psm1": 371,
+    "installer/engine/modules/QTrade.WeChat.psm1": 490,
+    "installer/engine/modules/QTrade.Wsl.psm1": 538,
+    "installer/engine/qtrade-setup-engine.iss": 947,
+    "installer/engine/run-step.ps1": 1046,
+    "installer/rootfs/profiles/device_profiles.json": 521,
+    "installer/sfx-stub/qtrade-sfx.patch": 324,
+    "installer/signing/QTrade.Signing.psm1": 522,
+    "src/qtrade_agent/adapters/qidian/org.py": 320,
+    "src/qtrade_agent/app.py": 1238,
+    "src/qtrade_agent/ossbox/institution.py": 561,
+    "src/qtrade_agent/ossbox/institution_receiver.py": 311,
+    "src/qtrade_agent/ossbox/xunjia_v22.py": 847,
+    "src/qtrade_agent/pool_calibrate.py": 302,
+    "src/qtrade_agent/store/schema_agent.sql": 549,
+    "winagent/src/qtrade_winagent/wechat.py": 1324,
+    "winagent/src/qtrade_winagent/win/wechat.py": 2284
+  }
+}

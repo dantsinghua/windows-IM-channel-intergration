@@ -1,0 +1,55 @@
+{
+  "initial_P": "/tmp/qtrade-simplify-approved-ygj4bdhr/base",
+  "input": "../verified-product-final",
+  "overlay": "overlay",
+  "manifest": "manifest.json",
+  "manifest_sha256": "20bb66e17893cf4aec8d7343731f1d0eb01f77db87fbe77975bca3d20b522ed4",
+  "totals": {
+    "P": {
+      "files": 7,
+      "effective": 3856,
+      "physical": 4380,
+      "max_effective": 765
+    },
+    "product": {
+      "files": 19,
+      "effective": 3911,
+      "physical": 4518,
+      "max_effective": 290
+    },
+    "new": {
+      "files": 15,
+      "effective": 3851,
+      "physical": 4426,
+      "max_effective": 311
+    }
+  },
+  "removed": [
+    "src/qtrade_agent/maintenance_pressure.py",
+    "src/qtrade_agent/winagent_probes.py",
+    "src/qtrade_agent/winagent_fake.py",
+    "src/qtrade_agent/scrcpy_subscriptions.py",
+    "src/qtrade_agent/ossbox/institution_ledger.py"
+  ],
+  "consolidated_source_sites": {
+    "maintenance_retention_settings": 2,
+    "maintenance_file_ref_cleanup": 2,
+    "ordinary_probe_status": 4,
+    "host_binding_read": 2,
+    "host_media_ref_projection": 2,
+    "host_media_ref_publication": 2,
+    "host_source_deadlines": 2,
+    "bounded_owner_cleanup": 2,
+    "owner_registration_read_and_insert_sql": 3,
+    "retained_cursor_pages": 3,
+    "capture_deadline_update": 2
+  },
+  "synthetic": {
+    "public": "probes.json",
+    "registered_owners": "retained-probe.json",
+    "cursor_deadlines": "deadline-probe.json"
+  },
+  "blind": "results/verified-services-agent-subset-paired.summary.json",
+  "wheel": "wheel-evidence.json",
+  "rejected": "A generic committed-batch generator added five effective lines and changed StopIteration propagation for an injected operation. The separate transaction loops were retained."
+}

@@ -1,0 +1,3006 @@
+{
+  "label": "product-final",
+  "scope": [
+    "console/src/App.vue",
+    "console/src/api/client.ts",
+    "console/src/api/clients/accounts.ts",
+    "console/src/api/clients/messages.ts",
+    "console/src/api/clients/operations.ts",
+    "console/src/api/clients/post.ts",
+    "console/src/api/clients/settings.ts",
+    "console/src/api/clients/system.ts",
+    "console/src/api/http.ts",
+    "console/src/api/http/binary.ts",
+    "console/src/api/http/json.ts",
+    "console/src/api/http/protocol.ts",
+    "console/src/api/models/accounts.ts",
+    "console/src/api/models/audit.ts",
+    "console/src/api/models/jobs.ts",
+    "console/src/api/models/mail.ts",
+    "console/src/api/models/messages.ts",
+    "console/src/api/models/probes.ts",
+    "console/src/api/models/settings.ts",
+    "console/src/api/models/system.ts",
+    "console/src/api/types.ts",
+    "console/src/codec/stream-protocol.ts",
+    "console/src/codec/stream.ts",
+    "console/src/i18n/zh-CN/codes.ts",
+    "console/src/i18n/zh-CN/codes/accounts.ts",
+    "console/src/i18n/zh-CN/codes/alerts.ts",
+    "console/src/i18n/zh-CN/codes/mail.ts",
+    "console/src/i18n/zh-CN/codes/operations.ts",
+    "console/src/i18n/zh-CN/codes/result.ts",
+    "console/src/pages/acct/AcctNewPage.css",
+    "console/src/pages/acct/AcctNewPage.vue",
+    "console/src/pages/acct/WechatWizardSteps.vue",
+    "console/src/pages/acct/accountCreation.ts",
+    "console/src/pages/acct/wechatSetup.ts",
+    "console/src/pages/acct/wizardState.ts",
+    "console/src/pages/mail/MailPage.vue",
+    "console/src/pages/mail/OssboxConfig.vue",
+    "console/src/pages/mail/reporting-error.ts",
+    "console/src/pages/mail/useMailboxForm.ts",
+    "console/src/pages/screen/ScreenPage.vue",
+    "console/src/pages/screen/pointer.ts",
+    "console/src/pages/screen/pointer/geometry.ts",
+    "console/src/pages/screen/pointer/relay.ts",
+    "console/src/pages/screen/useScreenInput.ts",
+    "console/src/pages/screen/useScreenViewer.ts",
+    "console/src/stores/audit.ts",
+    "console/src/stores/load-state.ts",
+    "console/src/stores/mail-scope.ts",
+    "console/src/stores/mail.ts",
+    "console/src/stores/message-results.ts",
+    "console/src/stores/messages.ts",
+    "console/src/stores/resources.ts",
+    "console/src/stores/settings.ts",
+    "console/src/stores/setup.ts",
+    "console/src/stores/workflows.ts",
+    "console/src/testids.ts",
+    "console/src/testids/account-detail.ts",
+    "console/src/testids/accounts.ts",
+    "console/src/testids/audit.ts",
+    "console/src/testids/fixed.ts",
+    "console/src/testids/mail-environment.ts",
+    "console/src/testids/operations.ts",
+    "console/src/testids/settings.ts",
+    "console/src/testids/shell.ts",
+    "console/src/useShellRuntime.ts",
+    "console/vitest.config.ts",
+    "installer/build/build.ps1",
+    "installer/build/collect-payload.ps1",
+    "installer/build/portable-payload.ps1",
+    "installer/build/w1-legacy-scripts.json",
+    "installer/engine/code/qt-command-line.inc",
+    "installer/engine/code/qt-json-fields.inc",
+    "installer/engine/code/qt-process-api.inc",
+    "installer/engine/code/qt-process-structures.inc",
+    "installer/engine/code/qt-resume.inc",
+    "installer/engine/modules/QTrade.Diag.psm1",
+    "installer/engine/modules/QTrade.Distro.psm1",
+    "installer/engine/modules/QTrade.Firewall.psm1",
+    "installer/engine/modules/QTrade.Kernel.psm1",
+    "installer/engine/modules/QTrade.Native.psm1",
+    "installer/engine/modules/QTrade.Payload.psm1",
+    "installer/engine/modules/QTrade.Preflight.psm1",
+    "installer/engine/modules/QTrade.Selftest.psm1",
+    "installer/engine/modules/QTrade.Stage.psm1",
+    "installer/engine/modules/QTrade.State.psm1",
+    "installer/engine/modules/QTrade.Uninstall.psm1",
+    "installer/engine/modules/QTrade.Upgrade.psm1",
+    "installer/engine/modules/QTrade.WeChat.psm1",
+    "installer/engine/modules/QTrade.WinAgent.psm1",
+    "installer/engine/modules/QTrade.Wsl.psm1",
+    "installer/engine/modules/QtPart-Distro-Bootstrap.ps1",
+    "installer/engine/modules/QtPart-ModuleImports.ps1",
+    "installer/engine/modules/QtPart-Native-IO.ps1",
+    "installer/engine/modules/QtPart-Preflight-Facts.ps1",
+    "installer/engine/modules/QtPart-Stage-InitialState.ps1",
+    "installer/engine/modules/QtPart-Stage-Ownership.ps1",
+    "installer/engine/modules/QtPart-State-Evidence.ps1",
+    "installer/engine/modules/QtPart-State-ResumeFacts.ps1",
+    "installer/engine/modules/QtPart-WinAgent-Bootstrap.ps1",
+    "installer/engine/qtrade-setup-engine.iss",
+    "installer/rootfs/Dockerfile",
+    "installer/rootfs/build-rootfs.sh",
+    "installer/rootfs/gen-wheel-manifest.sh",
+    "installer/rootfs/rootfs-build-steps.sh",
+    "installer/rootfs/verify-wheels.py",
+    "installer/rootfs/wheel_inputs.py",
+    "installer/sfx-stub/QTrade.SfxStub.psm1",
+    "installer/signing/QTrade.Signing.psm1",
+    "scripts/local_e2e/build_tools.py",
+    "scripts/local_e2e/desktop_runtime.py",
+    "scripts/local_e2e/diagnostics.py",
+    "scripts/local_e2e/guest.py",
+    "scripts/local_e2e/launch.py",
+    "scripts/local_e2e/prepare.py",
+    "src/qtrade_agent/account_service/__init__.py",
+    "src/qtrade_agent/account_service/directory.py",
+    "src/qtrade_agent/account_service/lifecycle.py",
+    "src/qtrade_agent/account_service/login.py",
+    "src/qtrade_agent/account_service/qq.py",
+    "src/qtrade_agent/account_service/wechat.py",
+    "src/qtrade_agent/accounts.py",
+    "src/qtrade_agent/adapters/qidian/ui.py",
+    "src/qtrade_agent/adapters/qidian/ui_controls.py",
+    "src/qtrade_agent/adapters/qidian/ui_delivery.py",
+    "src/qtrade_agent/adapters/qidian/ui_private.py",
+    "src/qtrade_agent/adapters/qidian/ui_profile.py",
+    "src/qtrade_agent/adapters/qidian/ui_search.py",
+    "src/qtrade_agent/adapters/qq/adapter.py",
+    "src/qtrade_agent/adapters/qq/health.py",
+    "src/qtrade_agent/adapters/qq/health_alerts.py",
+    "src/qtrade_agent/adapters/qq/history.py",
+    "src/qtrade_agent/adapters/qq/onebot.py",
+    "src/qtrade_agent/adapters/qq/onebot_fake.py",
+    "src/qtrade_agent/adapters/qq/onebot_protocol.py",
+    "src/qtrade_agent/adapters/qq/receive.py",
+    "src/qtrade_agent/adapters/qq/sessions.py",
+    "src/qtrade_agent/adapters/wechat/account_merge.py",
+    "src/qtrade_agent/adapters/wechat/adapter.py",
+    "src/qtrade_agent/adapters/wechat/client.py",
+    "src/qtrade_agent/adapters/wechat/fake_client.py",
+    "src/qtrade_agent/adapters/wechat/login.py",
+    "src/qtrade_agent/adapters/wechat/poll.py",
+    "src/qtrade_agent/adapters/wechat/read_retry.py",
+    "src/qtrade_agent/adapters/wechat/readback.py",
+    "src/qtrade_agent/bus/bus.py",
+    "src/qtrade_agent/bus/command_execute.py",
+    "src/qtrade_agent/config.py",
+    "src/qtrade_agent/events.py",
+    "src/qtrade_agent/health_containers.py",
+    "src/qtrade_agent/healthloop.py",
+    "src/qtrade_agent/hmac_inbound.py",
+    "src/qtrade_agent/mail/attachments.py",
+    "src/qtrade_agent/mail/backends.py",
+    "src/qtrade_agent/mail/cleanup.py",
+    "src/qtrade_agent/mail/cleanup_archive.py",
+    "src/qtrade_agent/mail/cleanup_policy.py",
+    "src/qtrade_agent/mail/cleanup_sources.py",
+    "src/qtrade_agent/mail/command_classification.py",
+    "src/qtrade_agent/mail/command_fields.py",
+    "src/qtrade_agent/mail/command_receipts.py",
+    "src/qtrade_agent/mail/command_validation.py",
+    "src/qtrade_agent/mail/config.py",
+    "src/qtrade_agent/mail/connection.py",
+    "src/qtrade_agent/mail/delivery.py",
+    "src/qtrade_agent/mail/delivery_facts.py",
+    "src/qtrade_agent/mail/delivery_materialize.py",
+    "src/qtrade_agent/mail/delivery_plan.py",
+    "src/qtrade_agent/mail/delivery_state.py",
+    "src/qtrade_agent/mail/fake_imap.py",
+    "src/qtrade_agent/mail/fetch_health.py",
+    "src/qtrade_agent/mail/fetch_protocols.py",
+    "src/qtrade_agent/mail/fetcher.py",
+    "src/qtrade_agent/mail/imap_client.py",
+    "src/qtrade_agent/mail/inbox_rows.py",
+    "src/qtrade_agent/mail/inbox_status.py",
+    "src/qtrade_agent/mail/ingest.py",
+    "src/qtrade_agent/mail/mail_pages.py",
+    "src/qtrade_agent/mail/mail_store.py",
+    "src/qtrade_agent/mail/mail_watermarks.py",
+    "src/qtrade_agent/mail/mime.py",
+    "src/qtrade_agent/mail/outbox_rows.py",
+    "src/qtrade_agent/mail/parser.py",
+    "src/qtrade_agent/mail/pop_smtp_clients.py",
+    "src/qtrade_agent/mail/route_secret_fields.py",
+    "src/qtrade_agent/mail/route_secrets.py",
+    "src/qtrade_agent/mail/routes.py",
+    "src/qtrade_agent/mail/send_message.py",
+    "src/qtrade_agent/mail/send_queue.py",
+    "src/qtrade_agent/mail/sender.py",
+    "src/qtrade_agent/mail/service.py",
+    "src/qtrade_agent/mail/service_status.py",
+    "src/qtrade_agent/mail/store_rows.py",
+    "src/qtrade_agent/mail/template_defaults.py",
+    "src/qtrade_agent/mail/template_rules.py",
+    "src/qtrade_agent/mail/templates.py",
+    "src/qtrade_agent/mail/transport_config.py",
+    "src/qtrade_agent/maintenance.py",
+    "src/qtrade_agent/maintenance_pressure.py",
+    "src/qtrade_agent/maintenance_purge.py",
+    "src/qtrade_agent/media.py",
+    "src/qtrade_agent/media_files.py",
+    "src/qtrade_agent/monitor.py",
+    "src/qtrade_agent/ossbox/capture.py",
+    "src/qtrade_agent/ossbox/capture_coordination.py",
+    "src/qtrade_agent/ossbox/capture_staging.py",
+    "src/qtrade_agent/ossbox/crypto.py",
+    "src/qtrade_agent/ossbox/gcm_auth.py",
+    "src/qtrade_agent/ossbox/history_outbox.py",
+    "src/qtrade_agent/ossbox/history_publish.py",
+    "src/qtrade_agent/ossbox/host_retention_cleanup.py",
+    "src/qtrade_agent/ossbox/institution_ledger.py",
+    "src/qtrade_agent/ossbox/institution_receiver.py",
+    "src/qtrade_agent/ossbox/institution_recovery.py",
+    "src/qtrade_agent/ossbox/retention.py",
+    "src/qtrade_agent/ossbox/services.py",
+    "src/qtrade_agent/pool_calibrate.py",
+    "src/qtrade_agent/pool_estimates.py",
+    "src/qtrade_agent/runtime/adb_backend.py",
+    "src/qtrade_agent/runtime/backends.py",
+    "src/qtrade_agent/runtime/containers.py",
+    "src/qtrade_agent/runtime/hostfs.py",
+    "src/qtrade_agent/runtime/runtime.py",
+    "src/qtrade_agent/scrcpy_channel.py",
+    "src/qtrade_agent/scrcpy_connection.py",
+    "src/qtrade_agent/scrcpy_subscriptions.py",
+    "src/qtrade_agent/screen_scrcpy.py",
+    "src/qtrade_agent/store/account_lifecycle.py",
+    "src/qtrade_agent/store/account_settings.py",
+    "src/qtrade_agent/store/activity.py",
+    "src/qtrade_agent/store/capture_sources.py",
+    "src/qtrade_agent/store/commands.py",
+    "src/qtrade_agent/store/database_health.py",
+    "src/qtrade_agent/store/message_batches.py",
+    "src/qtrade_agent/store/message_merging.py",
+    "src/qtrade_agent/store/message_readback.py",
+    "src/qtrade_agent/store/message_rows.py",
+    "src/qtrade_agent/store/queries.py",
+    "src/qtrade_agent/store/resource_pools.py",
+    "src/qtrade_agent/store/rows.py",
+    "src/qtrade_agent/store/store.py",
+    "src/qtrade_agent/store/transactions.py",
+    "src/qtrade_agent/webhook.py",
+    "src/qtrade_agent/wechat_publication.py",
+    "src/qtrade_agent/wechat_slot.py",
+    "src/qtrade_agent/wechat_slot_state.py",
+    "src/qtrade_agent/wechat_uplink.py",
+    "src/qtrade_agent/winagent_client.py",
+    "src/qtrade_agent/winagent_fake.py",
+    "src/qtrade_agent/winagent_probes.py",
+    "src/qtrade_agent/workflow/definition.py",
+    "src/qtrade_agent/workflow/engine.py",
+    "src/qtrade_agent/workflow/model.py",
+    "src/qtrade_agent/workflow/run_control.py",
+    "src/qtrade_agent/workflow/run_steps.py",
+    "src/qtrade_agent/workflow/yaml_min.py",
+    "src/qtrade_agent/workflow/yaml_values.py",
+    "winagent/src/qtrade_winagent/alert_records.py",
+    "winagent/src/qtrade_winagent/alerts.py",
+    "winagent/src/qtrade_winagent/audit.py",
+    "winagent/src/qtrade_winagent/backend_types.py",
+    "winagent/src/qtrade_winagent/backends.py",
+    "winagent/src/qtrade_winagent/cleanup.py",
+    "winagent/src/qtrade_winagent/cleanup_worker.py",
+    "winagent/src/qtrade_winagent/config.py",
+    "winagent/src/qtrade_winagent/config_host.py",
+    "winagent/src/qtrade_winagent/config_toml.py",
+    "winagent/src/qtrade_winagent/fake_workstation.py",
+    "winagent/src/qtrade_winagent/fakes.py",
+    "winagent/src/qtrade_winagent/filtered_query.py",
+    "winagent/src/qtrade_winagent/main_svc.py",
+    "winagent/src/qtrade_winagent/main_user.py",
+    "winagent/src/qtrade_winagent/monitor.py",
+    "winagent/src/qtrade_winagent/monitor_disk.py",
+    "winagent/src/qtrade_winagent/monitor_health.py",
+    "winagent/src/qtrade_winagent/monitor_state.py",
+    "winagent/src/qtrade_winagent/netprobe.py",
+    "winagent/src/qtrade_winagent/pipe.py",
+    "winagent/src/qtrade_winagent/probe_records.py",
+    "winagent/src/qtrade_winagent/service_listeners.py",
+    "winagent/src/qtrade_winagent/session_lifecycle.py",
+    "winagent/src/qtrade_winagent/startup.py",
+    "winagent/src/qtrade_winagent/user.py",
+    "winagent/src/qtrade_winagent/user_pipe.py",
+    "winagent/src/qtrade_winagent/vault.py",
+    "winagent/src/qtrade_winagent/vault_inventory.py",
+    "winagent/src/qtrade_winagent/win/netinfo.py",
+    "winagent/src/qtrade_winagent/win/session_facts.py",
+    "winagent/src/qtrade_winagent/win/sysinfo.py",
+    "winagent/src/qtrade_winagent/win/wsl.py",
+    "winagent/src/qtrade_winagent/win/wsl_holder.py",
+    "winagent/src/qtrade_winagent/wsl_config_edit.py",
+    "winagent/src/qtrade_winagent/wsl_config_file.py",
+    "winagent/src/qtrade_winagent/wslctl.py"
+  ],
+  "stats": {
+    "before": {
+      "files": 116,
+      "effective": 42669,
+      "over": 100
+    },
+    "after": {
+      "files": 293,
+      "effective": 42614,
+      "over": 91
+    },
+    "paths": 293,
+    "removed": []
+  },
+  "changes": [
+    {
+      "path": "console/src/App.vue",
+      "before": {
+        "sha": "222fd8ebbce18141f610e5892e6f4a76bcfbdc3a1aacb880874063e2d7d55a9b",
+        "effective": 363
+      },
+      "after": {
+        "sha": "92d88bf8dc06f99e06740fdd9703fd3988e3fe52056ab413f58c1bf1b9bd874e",
+        "effective": 235
+      }
+    },
+    {
+      "path": "console/src/api/client.ts",
+      "before": {
+        "sha": "54ae8dc2ae3a4d383b0554330f1bf4dca10284dfc1a963cfcdaf4cc325c56f59",
+        "effective": 436
+      },
+      "after": {
+        "sha": "437cb91488f3746c4e7811fe56aa54cdd762a0e70df5919c95d04cfe70d7c31e",
+        "effective": 5
+      }
+    },
+    {
+      "path": "console/src/api/clients/accounts.ts",
+      "before": null,
+      "after": {
+        "sha": "9d5309dd4665e8c89d689f8c6ce25b49bb0ab719e27531673a286eabea2188ce",
+        "effective": 70
+      }
+    },
+    {
+      "path": "console/src/api/clients/messages.ts",
+      "before": null,
+      "after": {
+        "sha": "f90ed2dd1cfb6de635404db50f3554a426a986188f6009381b51394e7d7a1802",
+        "effective": 41
+      }
+    },
+    {
+      "path": "console/src/api/clients/operations.ts",
+      "before": null,
+      "after": {
+        "sha": "d295506ece50f3ac5ec126fcf3e6997628318bbfa2183e01dc78836d7cf8d777",
+        "effective": 90
+      }
+    },
+    {
+      "path": "console/src/api/clients/post.ts",
+      "before": null,
+      "after": {
+        "sha": "a1e546a4806723c21ee38ed8437596a39604bf5d5577ee24a97445ab99ca6bc7",
+        "effective": 4
+      }
+    },
+    {
+      "path": "console/src/api/clients/settings.ts",
+      "before": null,
+      "after": {
+        "sha": "00430226c0b7ea99c57e33037bdb2c55b9ac5c2a86c6885476802d91dd57e776",
+        "effective": 138
+      }
+    },
+    {
+      "path": "console/src/api/clients/system.ts",
+      "before": null,
+      "after": {
+        "sha": "685dfde0bd01af3d1c79a9c6921589c7cb26e45ccba2623fcf91342e9b2d4e85",
+        "effective": 78
+      }
+    },
+    {
+      "path": "console/src/api/http.ts",
+      "before": {
+        "sha": "61037ba5482fca4ef79da29a2a668e5a1be199009f9bf7d49bb9f2db81654559",
+        "effective": 296
+      },
+      "after": {
+        "sha": "80bdeae92aa3a27c0489ee27f93bf26ab3fb21185b4455ba854e771f6f55e502",
+        "effective": 4
+      }
+    },
+    {
+      "path": "console/src/api/http/binary.ts",
+      "before": null,
+      "after": {
+        "sha": "3b7a6755432fe1aac7c6f356b1230e062cf81899782a0f6973623b00602ae9a5",
+        "effective": 62
+      }
+    },
+    {
+      "path": "console/src/api/http/json.ts",
+      "before": null,
+      "after": {
+        "sha": "a5f080b6db22f3a3473b872864e76dc8a0b938ee74b5efb996886c57ff3dc4aa",
+        "effective": 109
+      }
+    },
+    {
+      "path": "console/src/api/http/protocol.ts",
+      "before": null,
+      "after": {
+        "sha": "e90386a4a48df35774dbbad4f207fea2a0d0440408eddb4af826d7b37da9934a",
+        "effective": 131
+      }
+    },
+    {
+      "path": "console/src/api/models/accounts.ts",
+      "before": null,
+      "after": {
+        "sha": "cc1915b9705ad2818aabae1c25241fed0531ebb5468f053b92b0b63cd64ff091",
+        "effective": 111
+      }
+    },
+    {
+      "path": "console/src/api/models/audit.ts",
+      "before": null,
+      "after": {
+        "sha": "a458363faec550714a480c52c4ec9c1182884a9b4476a8b8811a07bd4e182a74",
+        "effective": 50
+      }
+    },
+    {
+      "path": "console/src/api/models/jobs.ts",
+      "before": null,
+      "after": {
+        "sha": "35500fd75f21853607e6b8665af5fd50e4f4912a2a276bd0ba79b8df59d19412",
+        "effective": 113
+      }
+    },
+    {
+      "path": "console/src/api/models/mail.ts",
+      "before": null,
+      "after": {
+        "sha": "8ccbc9a1eed24e21b0f110bb3bb7759fe5d8055e0aef85ba1d01a7150b48ab70",
+        "effective": 112
+      }
+    },
+    {
+      "path": "console/src/api/models/messages.ts",
+      "before": null,
+      "after": {
+        "sha": "9020a38e6a1f6c21ae00547b9fbbf5ad66c1d216d0024927966a1d589b1158ae",
+        "effective": 106
+      }
+    },
+    {
+      "path": "console/src/api/models/probes.ts",
+      "before": null,
+      "after": {
+        "sha": "059d142d448c4746100176ae99fcd97156919e93c433a5762619c78bf1624726",
+        "effective": 145
+      }
+    },
+    {
+      "path": "console/src/api/models/settings.ts",
+      "before": null,
+      "after": {
+        "sha": "74c0d0ef75d3b2de3b11f69511385919c822047c986f4ecaf0ad5db21ddd8e54",
+        "effective": 102
+      }
+    },
+    {
+      "path": "console/src/api/models/system.ts",
+      "before": null,
+      "after": {
+        "sha": "fe5dd930d4875782f4988a860cf3683cba8fabfb86e604d6d1c612ea7ddb501f",
+        "effective": 124
+      }
+    },
+    {
+      "path": "console/src/api/types.ts",
+      "before": {
+        "sha": "d0b6bb64a9618116384e581bc1e08c395e873e4463dcd237e57b326039d77abf",
+        "effective": 869
+      },
+      "after": {
+        "sha": "13743bcd07d59928273158e1b1dec203c66246ed8d79b47535a14546b831c118",
+        "effective": 8
+      }
+    },
+    {
+      "path": "console/src/codec/stream-protocol.ts",
+      "before": null,
+      "after": {
+        "sha": "f58259fd4d1b1ebc2c198f7fd8b9b63568cc2b9f9970a92e2e68e7cdeb49682f",
+        "effective": 154
+      }
+    },
+    {
+      "path": "console/src/codec/stream.ts",
+      "before": {
+        "sha": "8bfa4d4b9cfa72a07b312401a3a8a221142f097d9dfe7d86901d40ba91550f28",
+        "effective": 455
+      },
+      "after": {
+        "sha": "1e36bba440345d473202be73254bfe0c7222b24daf5599d93231d0859220a948",
+        "effective": 298
+      }
+    },
+    {
+      "path": "console/src/i18n/zh-CN/codes.ts",
+      "before": {
+        "sha": "d6e5efbce423458e6cc01ac238323154b54a0c3d4193b6c6926ab3023a09f2f8",
+        "effective": 532
+      },
+      "after": {
+        "sha": "d9adf90418cfafff41e6dd2b7d1b6f0ed7d9fcc8337283979b43c6f448261263",
+        "effective": 5
+      }
+    },
+    {
+      "path": "console/src/i18n/zh-CN/codes/accounts.ts",
+      "before": null,
+      "after": {
+        "sha": "9d9fee815099318ba1aa90b97d7e3c378aad71fee17961ab6e91f4c7fdd73abe",
+        "effective": 107
+      }
+    },
+    {
+      "path": "console/src/i18n/zh-CN/codes/alerts.ts",
+      "before": null,
+      "after": {
+        "sha": "73a40e97fa5fa25339ca36c783fab06b1702dc84a6eb7f6cc003bd6b4a9bd23a",
+        "effective": 75
+      }
+    },
+    {
+      "path": "console/src/i18n/zh-CN/codes/mail.ts",
+      "before": null,
+      "after": {
+        "sha": "0c62ce37d614d3a1495ae227b7a5a4624b04868d11ac9c25090fcc8701188a7a",
+        "effective": 101
+      }
+    },
+    {
+      "path": "console/src/i18n/zh-CN/codes/operations.ts",
+      "before": null,
+      "after": {
+        "sha": "bee52dcf19b6065c2a31d9d43c94bd2b3045e6453d87d3ac01c312db6d7e90b6",
+        "effective": 130
+      }
+    },
+    {
+      "path": "console/src/i18n/zh-CN/codes/result.ts",
+      "before": null,
+      "after": {
+        "sha": "b3ffcb9d553a441cf376a346908a9d9b7f20dc204aba6704f84ef6982b995c5a",
+        "effective": 53
+      }
+    },
+    {
+      "path": "console/src/pages/acct/AcctNewPage.css",
+      "before": null,
+      "after": {
+        "sha": "78554c43bcc3e525aff98fc87f32b2f6d6dbb44c0e0321d334eacb37b6330200",
+        "effective": 26
+      }
+    },
+    {
+      "path": "console/src/pages/acct/AcctNewPage.vue",
+      "before": {
+        "sha": "5818a08db94823ad1bcea052f5dfc19b9317fd360ee5b6fc03300463a9574a0b",
+        "effective": 942
+      },
+      "after": {
+        "sha": "f9a18cafe0c5043c84dbcafff2776392575ff1f5910cc0951d5c94f6f91f1801",
+        "effective": 299
+      }
+    },
+    {
+      "path": "console/src/pages/acct/WechatWizardSteps.vue",
+      "before": null,
+      "after": {
+        "sha": "9e672ba2022ab39a4903fce1f14e245e732e3af3cf68ed9b66e4a5be96eb0812",
+        "effective": 142
+      }
+    },
+    {
+      "path": "console/src/pages/acct/accountCreation.ts",
+      "before": null,
+      "after": {
+        "sha": "29d3f27bbb5be17f714c9662be924d81e731a5ca4bf57aae62ca2efb4f380543",
+        "effective": 256
+      }
+    },
+    {
+      "path": "console/src/pages/acct/wechatSetup.ts",
+      "before": null,
+      "after": {
+        "sha": "39d3ac89d6da5cd37d491d0fe4c54094d4ba3018f1c90d22687ba523827e9546",
+        "effective": 140
+      }
+    },
+    {
+      "path": "console/src/pages/acct/wizardState.ts",
+      "before": null,
+      "after": {
+        "sha": "fb83d73f118910c061ff4979cc5895a0d69f9c661284495b979274dcf243783e",
+        "effective": 195
+      }
+    },
+    {
+      "path": "console/src/pages/mail/MailPage.vue",
+      "before": {
+        "sha": "5fcaeb157df7813598901097a5d9f12b016554619bd590fedf1bf3fb1271cf59",
+        "effective": 379
+      },
+      "after": {
+        "sha": "fefb94d5116f218aa2625f77773fd9f2cf0e8ec1c3007893d5778ff05289262a",
+        "effective": 278
+      }
+    },
+    {
+      "path": "console/src/pages/mail/OssboxConfig.vue",
+      "before": {
+        "sha": "8d97f65159bcf4cef2bfc46f548c1721f0a93d4cc39e552cc0ccfc106a59a088",
+        "effective": 308
+      },
+      "after": {
+        "sha": "0847499de91a8331bd96dc081ab650b4d4092d365a11b1b2e83c0bfcafdef28c",
+        "effective": 278
+      }
+    },
+    {
+      "path": "console/src/pages/mail/reporting-error.ts",
+      "before": null,
+      "after": {
+        "sha": "5f79a013cba84151288e0cd45a8ccde4c62fa6795096f2ef79bb104f2d1b64b4",
+        "effective": 31
+      }
+    },
+    {
+      "path": "console/src/pages/mail/useMailboxForm.ts",
+      "before": null,
+      "after": {
+        "sha": "596017a1b72ff53e40c47dd5610c9a64fc0971d93bb01ea2b4eef6c955df9b07",
+        "effective": 93
+      }
+    },
+    {
+      "path": "console/src/pages/screen/ScreenPage.vue",
+      "before": {
+        "sha": "800e46745cf79894a9015a5011084a7452c8f5947a7284e44b9cfe9ce3f7c039",
+        "effective": 627
+      },
+      "after": {
+        "sha": "a9ad6123e0bbf91bb25c2f0c3f850706f2ff587833671b82a10ba4947b56a24b",
+        "effective": 216
+      }
+    },
+    {
+      "path": "console/src/pages/screen/pointer.ts",
+      "before": {
+        "sha": "1e8f60ea60a194b88136145c277fbf87fb3aa0a2e3d2f07bfe59612ac54f9a5d",
+        "effective": 168
+      },
+      "after": {
+        "sha": "092af5bc81e5d331d6243d90ac02ad821d80fdbd6918a828633f485351d340b6",
+        "effective": 3
+      }
+    },
+    {
+      "path": "console/src/pages/screen/pointer/geometry.ts",
+      "before": null,
+      "after": {
+        "sha": "e906d680a58ec038fc5db35053cb995e6626d30714b5d83fdd7de9b5a3acd014",
+        "effective": 52
+      }
+    },
+    {
+      "path": "console/src/pages/screen/pointer/relay.ts",
+      "before": null,
+      "after": {
+        "sha": "1a6ed9d4ddab6d9b9aa9dda2a48d3af8bf1b63306267e5b6742544c9965329ac",
+        "effective": 119
+      }
+    },
+    {
+      "path": "console/src/pages/screen/useScreenInput.ts",
+      "before": null,
+      "after": {
+        "sha": "fa51672aabc3caf057760cc5fc4853d4ab06735611f81108ed83142ed0d10e23",
+        "effective": 167
+      }
+    },
+    {
+      "path": "console/src/pages/screen/useScreenViewer.ts",
+      "before": null,
+      "after": {
+        "sha": "fa0a855bd48372c83375c89b86d62d88c6584f0e0dff469f087f489f7ecfbe88",
+        "effective": 247
+      }
+    },
+    {
+      "path": "console/src/stores/audit.ts",
+      "before": {
+        "sha": "82e0265968c373f861c359543e260ca1782a1bd4db0dc3639a9fa27bbbe73c33",
+        "effective": 57
+      },
+      "after": {
+        "sha": "db12bd3dce060f6642ddd61023b051d388218a88967820ebd8a1accf475e0f7a",
+        "effective": 50
+      }
+    },
+    {
+      "path": "console/src/stores/load-state.ts",
+      "before": null,
+      "after": {
+        "sha": "55f645a592193fb43f60b698c1e920bbc52685eb53655341c1cb1a190ba82511",
+        "effective": 17
+      }
+    },
+    {
+      "path": "console/src/stores/mail-scope.ts",
+      "before": null,
+      "after": {
+        "sha": "f96a91baba27043428b9e388cff9af7a59b879085cba3a5e3a328ba1b4a98eac",
+        "effective": 134
+      }
+    },
+    {
+      "path": "console/src/stores/mail.ts",
+      "before": {
+        "sha": "e69df0cf3571c0bdf3a494a89d6cdcd74c8038b4d821a6b9b491a032af6a66a9",
+        "effective": 90
+      },
+      "after": {
+        "sha": "bf754ffcb2a79de1e145229e2f909c70f15f0ffb8a841f9862482cf718a21ce2",
+        "effective": 83
+      }
+    },
+    {
+      "path": "console/src/stores/message-results.ts",
+      "before": null,
+      "after": {
+        "sha": "73b7921e9b838282fde6ef52b7dc4a126948aaa188384f6061e2209db496a52b",
+        "effective": 177
+      }
+    },
+    {
+      "path": "console/src/stores/messages.ts",
+      "before": {
+        "sha": "009bbc8683f0059541d9d828c51f77bdc3abcfce4d766d2a3e5c8d4d3d73a2f5",
+        "effective": 468
+      },
+      "after": {
+        "sha": "44d9bd6815397f2793e47a3081b09dbf37733a39851ba13179ca5b109f6b7eca",
+        "effective": 291
+      }
+    },
+    {
+      "path": "console/src/stores/resources.ts",
+      "before": {
+        "sha": "2154fb4d7449c71d65ca4739cd1f66f3b358f8ab545f54feb3089e85d35fe571",
+        "effective": 61
+      },
+      "after": {
+        "sha": "a106cca315b00f3977af19cbf00b2d2ba81d70dd918dfa1e08049b8b3da11d02",
+        "effective": 55
+      }
+    },
+    {
+      "path": "console/src/stores/settings.ts",
+      "before": {
+        "sha": "4171dcaa35a49de72abd72fbe3defeef9170353940673ca9932ef066b2d372a3",
+        "effective": 301
+      },
+      "after": {
+        "sha": "f07a05b9ec4e51f6b546e8aebaa5e640001cf2e4b9816ad75f5c2120b9f8ab01",
+        "effective": 163
+      }
+    },
+    {
+      "path": "console/src/stores/setup.ts",
+      "before": {
+        "sha": "a4915772df86780b20546944bb0626ac35425dc7aeb62355d818262471daae87",
+        "effective": 101
+      },
+      "after": {
+        "sha": "5f436392064e8fa455f0f70bdf0a22cc4e74411aa810d696be6eef45ec1dd453",
+        "effective": 94
+      }
+    },
+    {
+      "path": "console/src/stores/workflows.ts",
+      "before": {
+        "sha": "5b9ae0e7d525baed73fe11e2a0f7af53577b753af1076aab3f3d1cefb179ff5a",
+        "effective": 42
+      },
+      "after": {
+        "sha": "ec542680bff0d3c1435263c8bc444928ba621e4bad5f2f6a72dce9091a1ba34f",
+        "effective": 34
+      }
+    },
+    {
+      "path": "console/src/testids.ts",
+      "before": {
+        "sha": "7ed9b95bea3de12174a8d1660fdc27ff27a8abffe0e28afb36d8747f77d6b139",
+        "effective": 538
+      },
+      "after": {
+        "sha": "d7c2058b6317c89dfb54c2cce03a3115bb9fea97f0bf2dbaf98b635be352017c",
+        "effective": 7
+      }
+    },
+    {
+      "path": "console/src/testids/account-detail.ts",
+      "before": null,
+      "after": {
+        "sha": "6dfc8a70949a617cff873c7cb0c8afacbaf9bdc5516ea4faf2e7847f2ef21c7a",
+        "effective": 39
+      }
+    },
+    {
+      "path": "console/src/testids/accounts.ts",
+      "before": null,
+      "after": {
+        "sha": "f14f947c3af199700b2ba19e7a4ba460ae0a74dbe9d372a89da157918edfaec1",
+        "effective": 58
+      }
+    },
+    {
+      "path": "console/src/testids/audit.ts",
+      "before": null,
+      "after": {
+        "sha": "96f404e0f3d60f42999dfbc0837ac69b3a58d60a4785e5e0bac15c664a09513f",
+        "effective": 13
+      }
+    },
+    {
+      "path": "console/src/testids/fixed.ts",
+      "before": null,
+      "after": {
+        "sha": "78d94f47c9eebe645c1f5260facdf40859a4fc370ba371b8416f19ba93fcec83",
+        "effective": 7
+      }
+    },
+    {
+      "path": "console/src/testids/mail-environment.ts",
+      "before": null,
+      "after": {
+        "sha": "fb253dcc76ce10fe77f9a15559498ba62b6cf6b2c68506ed544b4130234a0343",
+        "effective": 76
+      }
+    },
+    {
+      "path": "console/src/testids/operations.ts",
+      "before": null,
+      "after": {
+        "sha": "2a144237104d406677386af50c04b6ec6c1c2cfb65259dfb43aae771f5036bda",
+        "effective": 79
+      }
+    },
+    {
+      "path": "console/src/testids/settings.ts",
+      "before": null,
+      "after": {
+        "sha": "d657802d9dfba8e78ab6d532343bf0eb6328f8e9074fd332172142efc9dd84ef",
+        "effective": 115
+      }
+    },
+    {
+      "path": "console/src/testids/shell.ts",
+      "before": null,
+      "after": {
+        "sha": "3df6056f5d088bc8a70a82fa23c67dbfceefd6d75e64881484f5574e060650cf",
+        "effective": 81
+      }
+    },
+    {
+      "path": "console/src/useShellRuntime.ts",
+      "before": null,
+      "after": {
+        "sha": "d7e6e81767fb6381fba9f1cba0da4843c89ca1e2cdb11634b90f68820bece378",
+        "effective": 128
+      }
+    },
+    {
+      "path": "console/vitest.config.ts",
+      "before": {
+        "sha": "e4de5310442e3b2a28d191eebb6d4ff3bc512dae602a9c3eb3f5b16868ee8369",
+        "effective": 14
+      },
+      "after": {
+        "sha": "1900ca26832ff6af5bcb750ac31e7979d829feb7266b0d3d7a308d25aa87f151",
+        "effective": 15
+      }
+    },
+    {
+      "path": "installer/build/build.ps1",
+      "before": {
+        "sha": "cab68c9735aef9cd388831e445e4b3c3b13eb22adee12842dae2d96e60c60216",
+        "effective": 592
+      },
+      "after": {
+        "sha": "10f472e2f5a4e174f27eea826bc5e7e46b45b3160f3c359561242c06435dc8aa",
+        "effective": 602
+      }
+    },
+    {
+      "path": "installer/build/collect-payload.ps1",
+      "before": {
+        "sha": "81b7d8751cb546073fe5a081280719d8e0773902a6e2c1770ed2e701231b1e73",
+        "effective": 272
+      },
+      "after": {
+        "sha": "4cc41ff4c74b00548ad18091c5cea98338120b882ccd82b1ce9c545b2e5e985e",
+        "effective": 259
+      }
+    },
+    {
+      "path": "installer/build/portable-payload.ps1",
+      "before": {
+        "sha": "e2216a1d0f29fb972aee48cf2c4cb1d339ecee17a44d8eb1a02e9fcafae7c3d0",
+        "effective": 56
+      },
+      "after": {
+        "sha": "ef81d1e748413872f7930e28386a61f2b3407343424e3b59a8310860f5302f4d",
+        "effective": 65
+      }
+    },
+    {
+      "path": "installer/build/w1-legacy-scripts.json",
+      "before": null,
+      "after": {
+        "sha": "27882f083f8f0a4a59a1d3049126668eafa68dfb1b004627c231eb4872ed0166",
+        "effective": 48
+      }
+    },
+    {
+      "path": "installer/engine/code/qt-command-line.inc",
+      "before": null,
+      "after": {
+        "sha": "81943671234329c88c1f667a359db00ca0d7af24d292b1ed422ce08771b7a0b2",
+        "effective": 40
+      }
+    },
+    {
+      "path": "installer/engine/code/qt-json-fields.inc",
+      "before": null,
+      "after": {
+        "sha": "068d2089e2d824e76824469749bfd635c0c5f0839bf34fb838d5c43168ee52a5",
+        "effective": 51
+      }
+    },
+    {
+      "path": "installer/engine/code/qt-process-api.inc",
+      "before": null,
+      "after": {
+        "sha": "a8c6429b8faea9f0150616a3e1c7318452d52acecb9a23c407e025146a6d4da1",
+        "effective": 19
+      }
+    },
+    {
+      "path": "installer/engine/code/qt-process-structures.inc",
+      "before": null,
+      "after": {
+        "sha": "e87614ee4da43ce5d0545a1a10e319afb9f124c58b450197eb5befb400ba3a6e",
+        "effective": 24
+      }
+    },
+    {
+      "path": "installer/engine/code/qt-resume.inc",
+      "before": null,
+      "after": {
+        "sha": "6df9471d2035487a1448bcc6226ae8367c4f292a0ea0e80779c37958e9fb3fad",
+        "effective": 70
+      }
+    },
+    {
+      "path": "installer/engine/modules/QTrade.Diag.psm1",
+      "before": {
+        "sha": "377d63e1c59c0241e426d2411aaf9a5733a666d0a759b38d8e6e6230c52e62a9",
+        "effective": 219
+      },
+      "after": {
+        "sha": "5c248ff5b5992820a96f0878b02e008bc295e96ee0533416151f91b37559bb59",
+        "effective": 215
+      }
+    },
+    {
+      "path": "installer/engine/modules/QTrade.Distro.psm1",
+      "before": {
+        "sha": "4e31480d2ca077496f63effff2abed792ab4ad31cf10beaebe407e31ce1d9f67",
+        "effective": 533
+      },
+      "after": {
+        "sha": "613b48bd9ad0e94916b995ee093f09f45143bf77b8abdadcff374b6d6ecb7fe6",
+        "effective": 290
+      }
+    },
+    {
+      "path": "installer/engine/modules/QTrade.Firewall.psm1",
+      "before": {
+        "sha": "574de28a5070e0eb4e2481ce3d13fae3d2965c5be4d8313ca3b7993a4b84012e",
+        "effective": 71
+      },
+      "after": {
+        "sha": "e8e4a5c42c2b8aa0f5d9578c6bd507122bf15651717a06a7b000c95dc5c24b88",
+        "effective": 69
+      }
+    },
+    {
+      "path": "installer/engine/modules/QTrade.Kernel.psm1",
+      "before": {
+        "sha": "6d8868b42be6dbc583f38da7eb583ffc1e6201689b13920b5a6f9c9071ad1813",
+        "effective": 554
+      },
+      "after": {
+        "sha": "ce930643103780fe5f4e44c7c2a9c5eccffb715650a0865cb59615b969f7014a",
+        "effective": 550
+      }
+    },
+    {
+      "path": "installer/engine/modules/QTrade.Native.psm1",
+      "before": {
+        "sha": "a13d035e839156043fe6f174087580faa1d7f609e2c1dac126129f09a8b3e8db",
+        "effective": 541
+      },
+      "after": {
+        "sha": "052cf487fcfd2ce3ad34b7226756338ee3a222e58716c2b8b3569c50db02dddc",
+        "effective": 371
+      }
+    },
+    {
+      "path": "installer/engine/modules/QTrade.Payload.psm1",
+      "before": {
+        "sha": "779dd57151199e0a05a4e4d8b670755309f407ff17edffe2be94f8e211740c04",
+        "effective": 172
+      },
+      "after": {
+        "sha": "50227044e2ae06f15793678ec8df5809ed8f12df81f1442a6c94abd8374348a8",
+        "effective": 169
+      }
+    },
+    {
+      "path": "installer/engine/modules/QTrade.Preflight.psm1",
+      "before": {
+        "sha": "fcec8e764444fb8c790cf58afe8ccc6ac6c575501f33e0fcfa4c4a859ca5bfb9",
+        "effective": 367
+      },
+      "after": {
+        "sha": "86ed8cb04b0d4b7ebb3fba78046e0b5007ecd302b9568e23b7f2fad171e2803f",
+        "effective": 294
+      }
+    },
+    {
+      "path": "installer/engine/modules/QTrade.Selftest.psm1",
+      "before": {
+        "sha": "652983896fdc539609dd3dc98c295916380243c31aa62b961266490a064b8843",
+        "effective": 204
+      },
+      "after": {
+        "sha": "89df39b9ca6e942299d3f171d6c2e8d0936c72a3f1af24c85783de78b979de9f",
+        "effective": 199
+      }
+    },
+    {
+      "path": "installer/engine/modules/QTrade.Stage.psm1",
+      "before": {
+        "sha": "ce8b3c3d22df1bcab2ca08ad64f0dbe8a022d6e7be7b3ffea560256dad31d4b4",
+        "effective": 765
+      },
+      "after": {
+        "sha": "1b1d75af59f7b4ac42ce0d06353f9946c5315bce3254b018b7f3523b97b5eaaa",
+        "effective": 271
+      }
+    },
+    {
+      "path": "installer/engine/modules/QTrade.State.psm1",
+      "before": {
+        "sha": "7771265a9247a211f37412db81b65db4b5d034903418abdc77ee67887dd37172",
+        "effective": 677
+      },
+      "after": {
+        "sha": "4ff3b467e06729cbe6c9554830a160e52849aae6fe1d153646f32ff030add9ea",
+        "effective": 287
+      }
+    },
+    {
+      "path": "installer/engine/modules/QTrade.Uninstall.psm1",
+      "before": {
+        "sha": "a28a84aebcf79da169c7ca6c17d73cdca0c90df02b77db21e0f841d9e6e944d7",
+        "effective": 205
+      },
+      "after": {
+        "sha": "e7917b0452d4a1bd19e4d3669cfe5152a478be2fd5192c9dc2ee542db6889aa0",
+        "effective": 196
+      }
+    },
+    {
+      "path": "installer/engine/modules/QTrade.Upgrade.psm1",
+      "before": {
+        "sha": "b9f76f090f6bef701dc86ce1e29e51754b1c9ebeda7cc227990566c7fffd743a",
+        "effective": 225
+      },
+      "after": {
+        "sha": "48c12e7b30fd64a68b64440cf477310939a912fbdc7f3a84a5d5154862ee5749",
+        "effective": 218
+      }
+    },
+    {
+      "path": "installer/engine/modules/QTrade.WeChat.psm1",
+      "before": {
+        "sha": "d4ee73ad98e7a18083e04129623e9f034a6b2fa4cd310a301ee8d2604037d7da",
+        "effective": 505
+      },
+      "after": {
+        "sha": "88767742d550bdbb69755b16401c4a28597b783ac204b387ca0d0dcbf8ce6f4f",
+        "effective": 490
+      }
+    },
+    {
+      "path": "installer/engine/modules/QTrade.WinAgent.psm1",
+      "before": {
+        "sha": "bdb75e9daf65c0451031abafa20dea403e69fc8dafa93bc2d66aa87a1bdbbfee",
+        "effective": 373
+      },
+      "after": {
+        "sha": "d3833a6a394277f9c79e6637ff723be0612fa11208ceb006bdfb06390a3d7e5f",
+        "effective": 278
+      }
+    },
+    {
+      "path": "installer/engine/modules/QTrade.Wsl.psm1",
+      "before": {
+        "sha": "2e2d92650efc304f6004a0ae57d822f6bb9a760206d3e4445826782b4286c5a2",
+        "effective": 559
+      },
+      "after": {
+        "sha": "9b33512d1ad6357915f970cba6049a82e127dcf0f13f5817ae382ced51ed7844",
+        "effective": 538
+      }
+    },
+    {
+      "path": "installer/engine/modules/QtPart-Distro-Bootstrap.ps1",
+      "before": null,
+      "after": {
+        "sha": "09545fe1f31f5fb314257c639e677c9689205a871a3dc8d35262ed33a57d78be",
+        "effective": 240
+      }
+    },
+    {
+      "path": "installer/engine/modules/QtPart-ModuleImports.ps1",
+      "before": null,
+      "after": {
+        "sha": "13d37d664a83a3326e89e6a92a048446c314b3ac55575d421855f098862ba48d",
+        "effective": 4
+      }
+    },
+    {
+      "path": "installer/engine/modules/QtPart-Native-IO.ps1",
+      "before": null,
+      "after": {
+        "sha": "9e66f2533f11cda1068997b44552e3ac4a0d657716db34ad09c1c168b655db31",
+        "effective": 171
+      }
+    },
+    {
+      "path": "installer/engine/modules/QtPart-Preflight-Facts.ps1",
+      "before": null,
+      "after": {
+        "sha": "c9123cef6690ed4028fe461912f172d7a0dc446b92702d43c550201a0b482295",
+        "effective": 74
+      }
+    },
+    {
+      "path": "installer/engine/modules/QtPart-Stage-InitialState.ps1",
+      "before": null,
+      "after": {
+        "sha": "0776611d81439150548f4e7dd2f11341e16b4c999fd608564d8bd98695d1ae08",
+        "effective": 267
+      }
+    },
+    {
+      "path": "installer/engine/modules/QtPart-Stage-Ownership.ps1",
+      "before": null,
+      "after": {
+        "sha": "40e9071439849a9a5403dc61e86ce82ed214ba38ebf5fe950bc5557ed5bbc137",
+        "effective": 237
+      }
+    },
+    {
+      "path": "installer/engine/modules/QtPart-State-Evidence.ps1",
+      "before": null,
+      "after": {
+        "sha": "8126092e4befd3776591091a822977ffc3f5e8fa0741b719c9f2d82611c361db",
+        "effective": 140
+      }
+    },
+    {
+      "path": "installer/engine/modules/QtPart-State-ResumeFacts.ps1",
+      "before": null,
+      "after": {
+        "sha": "9a8004f797e4b2563dc3ce5abb5cebedd1953297ebe82b1f88b8cc215838cc7f",
+        "effective": 260
+      }
+    },
+    {
+      "path": "installer/engine/modules/QtPart-WinAgent-Bootstrap.ps1",
+      "before": null,
+      "after": {
+        "sha": "b39d1a277f066ff0982dfe249bbaef8493e66dfac4460b39b5b6199232f904cf",
+        "effective": 93
+      }
+    },
+    {
+      "path": "installer/engine/qtrade-setup-engine.iss",
+      "before": {
+        "sha": "55b0020590ff3e73d9892733789842c91d12df24543026e9f0970dad89444ff4",
+        "effective": 1141
+      },
+      "after": {
+        "sha": "a6c1f61260a99bfa19bf5f427a400697d0950c23cdfa039cee4c3ba3509a2338",
+        "effective": 930
+      }
+    },
+    {
+      "path": "installer/rootfs/Dockerfile",
+      "before": {
+        "sha": "aea489776b4c0c874c53e2988e8d89c16cda1725a6706b35da70f50ad467bd81",
+        "effective": 112
+      },
+      "after": {
+        "sha": "45c82aba9e0c373a45bfb04c4bf30669b535f619875fb26c1198389958204f2b",
+        "effective": 112
+      }
+    },
+    {
+      "path": "installer/rootfs/build-rootfs.sh",
+      "before": {
+        "sha": "fb45cd8df84407ac4264b1b48df181678e07efcb645d44809f4dccdb7d91752f",
+        "effective": 215
+      },
+      "after": {
+        "sha": "3017c0e5612afd35363524ec9add568a428cead7bfe77768f0aef654f344c060",
+        "effective": 150
+      }
+    },
+    {
+      "path": "installer/rootfs/gen-wheel-manifest.sh",
+      "before": {
+        "sha": "25314840cd57b22e4e12b3a40600e6cac9b0ab1f23a3b4439331624d23e71d12",
+        "effective": 27
+      },
+      "after": {
+        "sha": "6f00c10ca723f032498bf58fd1f57d66c09f1e486fc79f77377a338516d8d537",
+        "effective": 27
+      }
+    },
+    {
+      "path": "installer/rootfs/rootfs-build-steps.sh",
+      "before": null,
+      "after": {
+        "sha": "802fe4b40f3552cc3597f047ffb1dcf8709ea2af733bbffce3a2778e41c622ac",
+        "effective": 84
+      }
+    },
+    {
+      "path": "installer/rootfs/verify-wheels.py",
+      "before": {
+        "sha": "9340e453096c570f69160f3d81a210918bf8899dbeee03b80ac1aa0217438663",
+        "effective": 184
+      },
+      "after": {
+        "sha": "e3c4e7c77f78a45bd1de6c58d6f1d635dc46e567a267cf2c28b7af4a5fc6ff50",
+        "effective": 150
+      }
+    },
+    {
+      "path": "installer/rootfs/wheel_inputs.py",
+      "before": null,
+      "after": {
+        "sha": "1d585d94312f27e0d359e471c8c68858d3b8c5694be5a80c48b4f9c833436ce9",
+        "effective": 41
+      }
+    },
+    {
+      "path": "installer/sfx-stub/QTrade.SfxStub.psm1",
+      "before": {
+        "sha": "2dda7c4f99f74b2ea62dbf35304aa77f4045c7bbeeb4d7607fe5c277b9a7d54c",
+        "effective": 330
+      },
+      "after": {
+        "sha": "76a8d7285484db2745049a5dd31cb4e169e25fccc0ce06b012aaf150b9e1684e",
+        "effective": 300
+      }
+    },
+    {
+      "path": "installer/signing/QTrade.Signing.psm1",
+      "before": {
+        "sha": "012ea30bfa5debc54dca826e98cbbaf277f0f9432369fd87d136f8e72d3a6d6c",
+        "effective": 545
+      },
+      "after": {
+        "sha": "35e9359f9a688fb410bdade2a44ad1ce1a0a0faf996e913208196c5e06caa2c3",
+        "effective": 522
+      }
+    },
+    {
+      "path": "scripts/local_e2e/build_tools.py",
+      "before": null,
+      "after": {
+        "sha": "e77f067827898bfce3490fdf5b0863c878e42d54c0383adcf0f814ba47ff3e97",
+        "effective": 101
+      }
+    },
+    {
+      "path": "scripts/local_e2e/desktop_runtime.py",
+      "before": null,
+      "after": {
+        "sha": "f9da1b7e74c933d96078d6595b62392163966588ad4ac08231e5761b95afc123",
+        "effective": 125
+      }
+    },
+    {
+      "path": "scripts/local_e2e/diagnostics.py",
+      "before": {
+        "sha": "244bd0e67bfac5076e5b4218b6cdeb9df9ee60e2337a447791028bc106d15fb6",
+        "effective": 54
+      },
+      "after": {
+        "sha": "80a7b3fd1565203f20ea1f74738cd54e8e40c3fef686bdd156db07d12f142223",
+        "effective": 66
+      }
+    },
+    {
+      "path": "scripts/local_e2e/guest.py",
+      "before": {
+        "sha": "466c420377a24d6e7b301c7e6c6bfa1c1894fb84ccb82afcf8f34eed1af08566",
+        "effective": 181
+      },
+      "after": {
+        "sha": "51296273d48615ef4f77516f4f8576ad3a9e5b5cfad557d0870b8d5947abfc1a",
+        "effective": 132
+      }
+    },
+    {
+      "path": "scripts/local_e2e/launch.py",
+      "before": {
+        "sha": "50a9f1c888f8ac89d31f1342a255817ea8f8a4d410494b9bf27f0cbb1fbe5d92",
+        "effective": 260
+      },
+      "after": {
+        "sha": "dabe5ab378c2518f5113f9fb87081f422c50539e813d350c76a4124812a6e055",
+        "effective": 129
+      }
+    },
+    {
+      "path": "scripts/local_e2e/prepare.py",
+      "before": {
+        "sha": "b420c1e6685f72fe2a3a1fe5059f0a402cab65df6a31b5e5d73cae54d7cbd9e2",
+        "effective": 171
+      },
+      "after": {
+        "sha": "c1df241bbbd1f0bbe948206792e0577f34030d739a6ccf480400f4dd40e22dbc",
+        "effective": 113
+      }
+    },
+    {
+      "path": "src/qtrade_agent/account_service/__init__.py",
+      "before": null,
+      "after": {
+        "sha": "e910109e29662cddca573b84c6b824819e5d064390a30977fa7c84e73c20d003",
+        "effective": 31
+      }
+    },
+    {
+      "path": "src/qtrade_agent/account_service/directory.py",
+      "before": null,
+      "after": {
+        "sha": "118290c3cbdee36128000ce65a627365a211ef2fec963c253be91648ccd86ad5",
+        "effective": 216
+      }
+    },
+    {
+      "path": "src/qtrade_agent/account_service/lifecycle.py",
+      "before": null,
+      "after": {
+        "sha": "a740c3a5ffca1517bab3384d5ef689139f62c6e5726330ce3a6d60b2e3097979",
+        "effective": 258
+      }
+    },
+    {
+      "path": "src/qtrade_agent/account_service/login.py",
+      "before": null,
+      "after": {
+        "sha": "c2babf589922e10abe0eb995e5161f12722c745c9d634dcda84eb713bae466e8",
+        "effective": 235
+      }
+    },
+    {
+      "path": "src/qtrade_agent/account_service/qq.py",
+      "before": null,
+      "after": {
+        "sha": "90e6ad2197b62b25b8ab6a44176dfa294472702e7148874c9158435ddc72b86e",
+        "effective": 228
+      }
+    },
+    {
+      "path": "src/qtrade_agent/account_service/wechat.py",
+      "before": null,
+      "after": {
+        "sha": "c068053346b30624ca1bc9d38a25c44d9d23ad1a17ba24cfec5c19af4b04abbc",
+        "effective": 106
+      }
+    },
+    {
+      "path": "src/qtrade_agent/accounts.py",
+      "before": {
+        "sha": "4450a831bd2dbb4ab81ef673008598ad49d445b1bcfcc6c3bc6e69774ce75f5e",
+        "effective": 1323
+      },
+      "after": {
+        "sha": "a66459aedd5f2170c1f6c34c8cb4f89f7a3839f02145c3abd04c6b52abfc15a0",
+        "effective": 276
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/qidian/ui.py",
+      "before": {
+        "sha": "6de5dbd5d992bc263e3da4fa1eabd6030492ac114ed74c94caa8947c71a1526b",
+        "effective": 1386
+      },
+      "after": {
+        "sha": "63ba0b0826b89abad50f05837bb53997dbbb179c94c53f06de275249b4f7fc20",
+        "effective": 298
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/qidian/ui_controls.py",
+      "before": null,
+      "after": {
+        "sha": "193b5ff97955d313920b091e34b07b530774344eb45d168d232e347329279fbd",
+        "effective": 210
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/qidian/ui_delivery.py",
+      "before": null,
+      "after": {
+        "sha": "9bc33dcca8d9f5209b053579cf5770068c5da51249c2b34d06c558c3f8e642bc",
+        "effective": 249
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/qidian/ui_private.py",
+      "before": null,
+      "after": {
+        "sha": "352f87d39e2e2eb72d5ad924e317569287dd7066ca3d19ab2ce2600c4e8780a5",
+        "effective": 217
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/qidian/ui_profile.py",
+      "before": null,
+      "after": {
+        "sha": "acde26b239c1b8043871c66441ec67dabfbafda494086df9495b606724d048f7",
+        "effective": 185
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/qidian/ui_search.py",
+      "before": null,
+      "after": {
+        "sha": "6b3eebf08d69b75007b28b1a1a374c1670a4d6da6c3137dd2485dbb31f8ca7a4",
+        "effective": 258
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/qq/adapter.py",
+      "before": {
+        "sha": "f2d4d33f1ad0a4ef16559582e31a02a797fda09b1eefb939e17aed922d28a2de",
+        "effective": 465
+      },
+      "after": {
+        "sha": "6379e9d0259d6d562e68fd763755b7da5cb74238174676574c7d1dae54262339",
+        "effective": 145
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/qq/health.py",
+      "before": {
+        "sha": "8b5b493524de509546c02ca3c85666ce1b8857a36d4d2808010fd4b4dde1b6d0",
+        "effective": 216
+      },
+      "after": {
+        "sha": "ef9643e21ff4bbe2df70ead9af0707e4612d9575c046fc9ead0fd68cfddef08a",
+        "effective": 107
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/qq/health_alerts.py",
+      "before": null,
+      "after": {
+        "sha": "42d48afb61483e4e8354c6d9dca2d4abd8bf510c09bf07618c160c148031780c",
+        "effective": 97
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/qq/history.py",
+      "before": null,
+      "after": {
+        "sha": "1fe97c67f6c263920051d0e36487e945370f5f88a0b6882aba5ed9374a9fb978",
+        "effective": 98
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/qq/onebot.py",
+      "before": {
+        "sha": "66eba1ade7ea59f26bf0453409cdfa1c73457a3a6c2be467327c40d71b74a199",
+        "effective": 336
+      },
+      "after": {
+        "sha": "b88bbee6d483f8aa462993dbd2cc795ee19fe4495fddc1e0fa545f364c877bb4",
+        "effective": 121
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/qq/onebot_fake.py",
+      "before": null,
+      "after": {
+        "sha": "24f6c0bcca4b1b632b076b6b9e8298fd240ee7e9598fac668a98a0df4f07f0a3",
+        "effective": 102
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/qq/onebot_protocol.py",
+      "before": null,
+      "after": {
+        "sha": "5d9a4016da93c221461c800a5a7d6200d6bf12cb1ba0ec5df103a9603552823b",
+        "effective": 117
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/qq/receive.py",
+      "before": null,
+      "after": {
+        "sha": "1f1f0297737e39b0e0c32986e0d6a21a109709b4af875726b1c72c9120c93444",
+        "effective": 132
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/qq/sessions.py",
+      "before": null,
+      "after": {
+        "sha": "35e7a3b17fd7b7abca12acaaaad9a0cdc3193c4394b73759332294f30bfd6824",
+        "effective": 95
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/wechat/account_merge.py",
+      "before": null,
+      "after": {
+        "sha": "ed5d49149b3dadabc7dd7ff2cf467fd7c0d5e698f9dfcdf2561148680bd1e24c",
+        "effective": 40
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/wechat/adapter.py",
+      "before": {
+        "sha": "65404cea1408ba958251f502e3793c66ca5d00c1fbad7bf66110b83cf26355f5",
+        "effective": 563
+      },
+      "after": {
+        "sha": "5a5ba1b2f60f3839c87391538d38e8e89090ce3ef14d16893dfabad981d136b5",
+        "effective": 300
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/wechat/client.py",
+      "before": {
+        "sha": "2df86af2bcea0dad44eaf43471750f8006ac6048415dc6532548ed75ea629f5b",
+        "effective": 309
+      },
+      "after": {
+        "sha": "3800782f4c158a5ed455c939c2b8d56284fbd05e45cb1b53188709d305404ae7",
+        "effective": 143
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/wechat/fake_client.py",
+      "before": null,
+      "after": {
+        "sha": "53a6ee7d598be0d147d0801dfb3d7fb10f9d46f489fe0c0ebc91fac1e9aa6344",
+        "effective": 148
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/wechat/login.py",
+      "before": {
+        "sha": "b806bcf4e940c215547f06ae52bdbe61a028c26156b0121330d3eb0632b7c2fd",
+        "effective": 326
+      },
+      "after": {
+        "sha": "9b8eb3a0ca1e8c6ec2c14ee3c961eb99213f8e1b7b98aa66c335c5118f05e730",
+        "effective": 285
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/wechat/poll.py",
+      "before": {
+        "sha": "66c5beaca85e6356b630e44cba899d59291d3ca33dff2cd262a8b44038848737",
+        "effective": 209
+      },
+      "after": {
+        "sha": "810321a9a00de17cf8f8c21334ace7afb2a37245c5935bbc7137d501b77df896",
+        "effective": 127
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/wechat/read_retry.py",
+      "before": null,
+      "after": {
+        "sha": "05f0f3c45c42f2c74849c427763d9be217f0c06b72e40d723e596a0fd7824395",
+        "effective": 79
+      }
+    },
+    {
+      "path": "src/qtrade_agent/adapters/wechat/readback.py",
+      "before": null,
+      "after": {
+        "sha": "966df0a29db06f5c12220b95a81b9cd0b2e5a8124683e3f9a79e55cf981be2d4",
+        "effective": 260
+      }
+    },
+    {
+      "path": "src/qtrade_agent/bus/bus.py",
+      "before": {
+        "sha": "1c019c1e8f17fe29fb07ab6ddcd7a12e8a73f83d8249a9f8b383ef8b7d05d31a",
+        "effective": 526
+      },
+      "after": {
+        "sha": "4183c5d558d4c92bed51c939680ad32b7c5bb06c5df3448d42e941f47f18c7d1",
+        "effective": 268
+      }
+    },
+    {
+      "path": "src/qtrade_agent/bus/command_execute.py",
+      "before": null,
+      "after": {
+        "sha": "c335d9d9d80eabcb3121a06f64b0d090ed9ec6815776ab48f8b25abb7c78964a",
+        "effective": 256
+      }
+    },
+    {
+      "path": "src/qtrade_agent/config.py",
+      "before": {
+        "sha": "1fde833564772595711ac54e53ebfc11af4209dc6740e35412d0b9eac2ea3db5",
+        "effective": 285
+      },
+      "after": {
+        "sha": "11908d7141c3a2de98635b384595cea8bf0b40c370150b431ee99f3e525dde7c",
+        "effective": 267
+      }
+    },
+    {
+      "path": "src/qtrade_agent/events.py",
+      "before": {
+        "sha": "947ec37eb7474afe8bf038b6445958bc5f7d0defec38d06af28bdf0d00e3ef81",
+        "effective": 182
+      },
+      "after": {
+        "sha": "8d2df19339068b636fcd2f3217e3339cf8494d4e14b6414997db79480efc9b6c",
+        "effective": 180
+      }
+    },
+    {
+      "path": "src/qtrade_agent/health_containers.py",
+      "before": null,
+      "after": {
+        "sha": "c1317c08889447f6c577f5c0bd917ffe2c597ffa051afa46c33b77df7e0a49eb",
+        "effective": 63
+      }
+    },
+    {
+      "path": "src/qtrade_agent/healthloop.py",
+      "before": {
+        "sha": "3b4649f5e7700d3b48bc221853451a3fe67135cd98b46ee040704ada5602d389",
+        "effective": 330
+      },
+      "after": {
+        "sha": "f76240d6cbce185b1b7fef63527346e69c4ee2ead4415a35d23ae6a9fc3ef452",
+        "effective": 266
+      }
+    },
+    {
+      "path": "src/qtrade_agent/hmac_inbound.py",
+      "before": {
+        "sha": "3e7f269dbbaaf7150449580dcb72d24bac4a14a611bfa084d11addcd9fc90422",
+        "effective": 298
+      },
+      "after": {
+        "sha": "e8f4cf7be2845d103cf95ca153acf7313392be4be3c3e8b17551815833db30ff",
+        "effective": 283
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/attachments.py",
+      "before": null,
+      "after": {
+        "sha": "a91ec1445891274f8f6ec32a452a0f944df792b52a76ce6309468b366f7a3e88",
+        "effective": 55
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/backends.py",
+      "before": {
+        "sha": "2d7afc58a0f0d2544fbe47a52d1cc994794df1dff4cad999a23e52407fec84e6",
+        "effective": 494
+      },
+      "after": {
+        "sha": "c6d702d2ebca7c19a76337f8e651fcfa1840a8519d195fb0036ed8d144560ebe",
+        "effective": 125
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/cleanup.py",
+      "before": {
+        "sha": "2d9b46d869442a22cf6308975c6687d8cebeaccee16fa33c190814fc9446aa64",
+        "effective": 453
+      },
+      "after": {
+        "sha": "d11d34589be1c1fb88f3d8a514d14778eb96cddef5f610d0e784eeaaa4123ba8",
+        "effective": 143
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/cleanup_archive.py",
+      "before": null,
+      "after": {
+        "sha": "98d448f333f0916935f5d51dd8b4de42a43d868ceaccf8267570e334e5888825",
+        "effective": 103
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/cleanup_policy.py",
+      "before": null,
+      "after": {
+        "sha": "1cd0a8afb8fec68823be28fc8048abb2f83eb8069ae894d98ad3be05453a5021",
+        "effective": 76
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/cleanup_sources.py",
+      "before": null,
+      "after": {
+        "sha": "94fff3d355715d7502d03f9701adc977e8f6f72270b96d2a2df473f5649934cb",
+        "effective": 145
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/command_classification.py",
+      "before": null,
+      "after": {
+        "sha": "ccec01878c7a2d866596b29be41b91d88ecb146326fe3e5da2d912fc0f613407",
+        "effective": 102
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/command_fields.py",
+      "before": null,
+      "after": {
+        "sha": "eb7fdf0333a884d8c5feaad8d2f009c6000e44f448db87971bc8569a7ef39e14",
+        "effective": 94
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/command_receipts.py",
+      "before": null,
+      "after": {
+        "sha": "eb2ea80e9407d752a7ed5c5f29d1a9390b717f91e6bebd2387675bb5818f9ca1",
+        "effective": 113
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/command_validation.py",
+      "before": null,
+      "after": {
+        "sha": "a1c9daf2925289c8481f6485c598d8d7e5bfa84ead4c3547004462e57357fc7c",
+        "effective": 117
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/config.py",
+      "before": {
+        "sha": "ca5de841c3ff3f15b9b9dc06b662e30d19c5ff32dfc93015190ad87df30e2892",
+        "effective": 198
+      },
+      "after": {
+        "sha": "b1fb90fc58c879200239e79c245ccebdadcc74d6390e7395e6c2d77e69ad35cb",
+        "effective": 103
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/connection.py",
+      "before": null,
+      "after": {
+        "sha": "48bce8e0b332a57715c679543359efe6e29882db6b60b7551cf981f5fe13b3b5",
+        "effective": 29
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/delivery.py",
+      "before": {
+        "sha": "e1dd8e251fa9adf0519f82e10bdb5ffff74945be316c040038774523b2554bfe",
+        "effective": 392
+      },
+      "after": {
+        "sha": "5931f9a18392a9583cd7289e17e7e86f00adbf2daf697aa3dcb6a23ccb92f67a",
+        "effective": 115
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/delivery_facts.py",
+      "before": null,
+      "after": {
+        "sha": "fb52d6e16ff53b253b2c8635e64233a3658f8ddc59359ea9c2f38bae45270767",
+        "effective": 81
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/delivery_materialize.py",
+      "before": null,
+      "after": {
+        "sha": "1c8c5629160ce542093508ef876b7c72450abdd1378b8a5923f9916a6219d2aa",
+        "effective": 87
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/delivery_plan.py",
+      "before": null,
+      "after": {
+        "sha": "ca8c80aa5a739a16240cd3ef052518e3569150077e835a5fd3cb0ebce6dd203f",
+        "effective": 39
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/delivery_state.py",
+      "before": null,
+      "after": {
+        "sha": "c5e5488c4a8332b98b9c75c69567f27f7819d76c28e15105765e98ea8c7aec1d",
+        "effective": 90
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/fake_imap.py",
+      "before": null,
+      "after": {
+        "sha": "4fd41d5f8ffa0cf422b5aa1ba3a08974ef837278867f03aec8f72292105e8dab",
+        "effective": 126
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/fetch_health.py",
+      "before": null,
+      "after": {
+        "sha": "b1a0064bd5ea375256cbd8a8932879f8878ce4c94582eeb24d5c320f00fe61a0",
+        "effective": 123
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/fetch_protocols.py",
+      "before": null,
+      "after": {
+        "sha": "bed2c700daa41da5b6ad1780b943616c50e22d420df5c6b41e1d463bba72d3ba",
+        "effective": 121
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/fetcher.py",
+      "before": {
+        "sha": "20e5a1a1e4c9769173e4cf9eb95974ecf4ce19fb9e6ad406d205001205458bfc",
+        "effective": 344
+      },
+      "after": {
+        "sha": "7475b194094d13393f76e924a6f35517d1fae7d01f05df672e1446aecd9af0b6",
+        "effective": 83
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/imap_client.py",
+      "before": null,
+      "after": {
+        "sha": "5eda611623fa2b73ddc5431add1b0d6ebcf5a7deb1488e26e19eb4cb1cefa596",
+        "effective": 113
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/inbox_rows.py",
+      "before": null,
+      "after": {
+        "sha": "bfbe4fbb01964b4f7e8e19086a43d6e10e2aadcbfe5293de2524a1209c9c03cd",
+        "effective": 64
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/inbox_status.py",
+      "before": null,
+      "after": {
+        "sha": "20efc852c33e0f7a4f522b10101e8b25a47e5282fa699118ee8101d6ba604bef",
+        "effective": 110
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/ingest.py",
+      "before": {
+        "sha": "cfa37eb90574badfd652ec13617d0b9da31a3fc820f46a71b61ffaa382ac9ea4",
+        "effective": 412
+      },
+      "after": {
+        "sha": "f9a3a281b1fda64b5cb4615a2321c40b103165e8be33b602be600a21eb9c6c0f",
+        "effective": 108
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/mail_pages.py",
+      "before": null,
+      "after": {
+        "sha": "de069e414f061a886da8d217d73af0f1b403f293e8f02338ec4c2ba1cad46455",
+        "effective": 47
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/mail_store.py",
+      "before": {
+        "sha": "1616c096c49bca8b331bb4ddae3d39ad4ef9bf8aba1e8b56f056a1deda5d9b18",
+        "effective": 552
+      },
+      "after": {
+        "sha": "e02032a73e4c417f8743ef16f12b27abd1e39b5944222de7507fe74ce9e37ec7",
+        "effective": 118
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/mail_watermarks.py",
+      "before": null,
+      "after": {
+        "sha": "4334fcff4d349e79ad9b5ec738c246e0cfd886980e56e356ea718b2dff0502d1",
+        "effective": 85
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/mime.py",
+      "before": null,
+      "after": {
+        "sha": "b0943f77f8a51b17dde36dbb6e07623ffa103722b2af90229102175c05cd2d04",
+        "effective": 102
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/outbox_rows.py",
+      "before": null,
+      "after": {
+        "sha": "3848a5945d6f71997caed157f368b2d041804fc392a2e9087addabc32adef8d0",
+        "effective": 82
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/parser.py",
+      "before": {
+        "sha": "0c08571e5bf9d041fbffaefb8ceb25665b3fa858a240ad85e87f21bb59079936",
+        "effective": 388
+      },
+      "after": {
+        "sha": "3c560f9dc627927399c64467064ac3c845c85fa443382676c2d88b2c44a446d9",
+        "effective": 138
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/pop_smtp_clients.py",
+      "before": null,
+      "after": {
+        "sha": "b47a2a40623a53bdcd3a823c34e5607ee3ce24c937f3a71b0ee51d81e594478e",
+        "effective": 78
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/route_secret_fields.py",
+      "before": null,
+      "after": {
+        "sha": "702ec6d704b977ab318479954f1fea5ac828d006d9f2dc7970ded6da36d60b91",
+        "effective": 66
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/route_secrets.py",
+      "before": {
+        "sha": "a39218d88f3a68d256bd4db0688fe93fca6137ba6f474fdd44a02600fcf48c43",
+        "effective": 159
+      },
+      "after": {
+        "sha": "2e4f26a12d879bcffacdbfd05beb97e1e24bcead39337ffcd68f42fc95351cf3",
+        "effective": 95
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/routes.py",
+      "before": {
+        "sha": "18b03863aa73d0f1f862d0a7069d286e43290fb89601569d768952547948145d",
+        "effective": 169
+      },
+      "after": {
+        "sha": "e2e27f1a593ef50173113367018c69a1fa78eb759eebf474ba2fb59b8fcb2985",
+        "effective": 143
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/send_message.py",
+      "before": null,
+      "after": {
+        "sha": "ed5f1270065519cc94792107d57f919769b32e400f98275a156d96f9d2e6a753",
+        "effective": 101
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/send_queue.py",
+      "before": null,
+      "after": {
+        "sha": "9fb7f1b8f1d169b32ceef070d8c12910958e978edf1cad6508e5d3e0ce634115",
+        "effective": 136
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/sender.py",
+      "before": {
+        "sha": "4855094494a1248024c7c8ae65e979c67cebd9368660c7b9384f7f54ce992a7a",
+        "effective": 357
+      },
+      "after": {
+        "sha": "d0f55f576ba32a47ed889f86c7e3acd47df14975e0351e453eb57ef715cd8cf0",
+        "effective": 137
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/service.py",
+      "before": {
+        "sha": "e04d4138344fccde2dc6cfcf1a16b4be6f5c1c4ee2a5fac1965cc80fb41cecbb",
+        "effective": 219
+      },
+      "after": {
+        "sha": "ffb60ad6d3db73c9f20c2d572dec3b28e1f384f2a86a5f47309c3479f72dd5f8",
+        "effective": 132
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/service_status.py",
+      "before": null,
+      "after": {
+        "sha": "b037e3087200e45c94ee3f09658dfeda076d74dfe067c727ae5a0b5ecf77aaf2",
+        "effective": 90
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/store_rows.py",
+      "before": null,
+      "after": {
+        "sha": "5c026391401107f3a899d5a5276a6c0067cdd0e29c37a2f217995951a0d615d9",
+        "effective": 10
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/template_defaults.py",
+      "before": null,
+      "after": {
+        "sha": "c26318b1ec20a927386211646f2806db5fc1852a9fe0dd1ec96ee22ef1a8a3fa",
+        "effective": 80
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/template_rules.py",
+      "before": null,
+      "after": {
+        "sha": "c3f2a2d0f41c04a5677dab92fd588796b8acdd0669892e2b7d0b05ebc7868f9a",
+        "effective": 85
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/templates.py",
+      "before": {
+        "sha": "0d825c1aed4b521b0df606ded955734a07e10fd18cefabc4505c14ec9a037a48",
+        "effective": 270
+      },
+      "after": {
+        "sha": "665e1f6ee812b569d173d9a93f2d650e2b9d99ca788b9c87efc42f0fa63fcfb9",
+        "effective": 105
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/transport_config.py",
+      "before": null,
+      "after": {
+        "sha": "c1fde47c2b6397ad360794fc8231a19061049397255d5e3f0e47e886ed23ef4f",
+        "effective": 104
+      }
+    },
+    {
+      "path": "src/qtrade_agent/maintenance.py",
+      "before": {
+        "sha": "bd5ff27cd34af420bc21bd86c40ecc2a3c45b9c4901ed087fe847b2bba0278cc",
+        "effective": 571
+      },
+      "after": {
+        "sha": "15fcabc328f9fab5ff8d307429d8736a2602dfd1c0cf52239f25753bf67b3f51",
+        "effective": 272
+      }
+    },
+    {
+      "path": "src/qtrade_agent/maintenance_pressure.py",
+      "before": null,
+      "after": {
+        "sha": "3a7df7e952b3321fd418f43c6ce47b0e70a0c1939b38b287ea292aa2b3531045",
+        "effective": 126
+      }
+    },
+    {
+      "path": "src/qtrade_agent/maintenance_purge.py",
+      "before": null,
+      "after": {
+        "sha": "ee4f0e99e78ffcf36578cb3a9572e30ddc288b927438a7464412df91ca86f79c",
+        "effective": 182
+      }
+    },
+    {
+      "path": "src/qtrade_agent/media.py",
+      "before": {
+        "sha": "5f52de8eda1b6650ee50d82d52b930b70dd01952de3309f24cd8608917a04554",
+        "effective": 496
+      },
+      "after": {
+        "sha": "5857e4bebe18cd7c81c381562bbd4ff6de038d5d9e404c4f6e100a9ff552e46a",
+        "effective": 242
+      }
+    },
+    {
+      "path": "src/qtrade_agent/media_files.py",
+      "before": null,
+      "after": {
+        "sha": "ff7423ca57ff784cc1f542e95da0841be97ce7770045d3524f16a78b1c5f2699",
+        "effective": 246
+      }
+    },
+    {
+      "path": "src/qtrade_agent/monitor.py",
+      "before": {
+        "sha": "064edebad614ac7499c59c11a1f4fad820be400e28808babaa5dea2c0838d77c",
+        "effective": 311
+      },
+      "after": {
+        "sha": "64c1861c18914b53178d4d3b77718d370de00520e9806005d8db020ec05a8107",
+        "effective": 300
+      }
+    },
+    {
+      "path": "src/qtrade_agent/ossbox/capture.py",
+      "before": {
+        "sha": "51d61782fc5396150e5f82b6b4bc49cb9895cdb992b2d6794f8fa5ab5eea65fd",
+        "effective": 765
+      },
+      "after": {
+        "sha": "936f114bc3087a10e54ad414d7fec07e491c4aaadbfceb7a1c7d45008fb7f783",
+        "effective": 290
+      }
+    },
+    {
+      "path": "src/qtrade_agent/ossbox/capture_coordination.py",
+      "before": null,
+      "after": {
+        "sha": "5990f86c932e436641c85e7794f0668e26243ae3188b457ec2dd6be9b569b86c",
+        "effective": 247
+      }
+    },
+    {
+      "path": "src/qtrade_agent/ossbox/capture_staging.py",
+      "before": null,
+      "after": {
+        "sha": "235763c8828da18b1b5f7b68e78957fdaf573f8d439bdcafd9f197f0ffd2adf5",
+        "effective": 236
+      }
+    },
+    {
+      "path": "src/qtrade_agent/ossbox/crypto.py",
+      "before": {
+        "sha": "606fe4bbfe84c1854b516ec2ad831265279be8475c6ec440973b109bd7232b4c",
+        "effective": 163
+      },
+      "after": {
+        "sha": "b75cf2a4cf4c4c4babb94e109da8b5b48e0bfc7b49ec1008a4fde8f42c7e6c17",
+        "effective": 137
+      }
+    },
+    {
+      "path": "src/qtrade_agent/ossbox/gcm_auth.py",
+      "before": null,
+      "after": {
+        "sha": "bc0ebef8fd269fac9bb167cc19ccff91f985ce1c88e526198c48d6f5ed8ce750",
+        "effective": 25
+      }
+    },
+    {
+      "path": "src/qtrade_agent/ossbox/history_outbox.py",
+      "before": null,
+      "after": {
+        "sha": "90e16d8f8a0b1a3b4f2161a278ae2fe175087e70c0c518dbdb55d6cef1fdb58f",
+        "effective": 49
+      }
+    },
+    {
+      "path": "src/qtrade_agent/ossbox/history_publish.py",
+      "before": {
+        "sha": "a4901d601ebce5620571b030b017ca1c0fbeb39fe43567b182b8c3d0d816f158",
+        "effective": 160
+      },
+      "after": {
+        "sha": "dca28b3d0b85b3ba2d9617631a68188a934d5e7c510fafcac62efd23b94cce13",
+        "effective": 109
+      }
+    },
+    {
+      "path": "src/qtrade_agent/ossbox/host_retention_cleanup.py",
+      "before": null,
+      "after": {
+        "sha": "5fd14e5d4dc46915934281f5aa4da6a4bdbe139ea5b58baa2548ea331675da33",
+        "effective": 196
+      }
+    },
+    {
+      "path": "src/qtrade_agent/ossbox/institution_ledger.py",
+      "before": null,
+      "after": {
+        "sha": "2bb39391772ea23964acfb9c9f9cf8a8f30c497c3cfad42b11a3c835ba25f39e",
+        "effective": 147
+      }
+    },
+    {
+      "path": "src/qtrade_agent/ossbox/institution_receiver.py",
+      "before": {
+        "sha": "8eebc45aabf48af936d9e1f5c2453014f5b0c3cde7fb40d53cf84c23c49fbb52",
+        "effective": 561
+      },
+      "after": {
+        "sha": "755cd54c6f2d620419fe351f841de7f6fccf20e7cc73d069af795027a46bf391",
+        "effective": 251
+      }
+    },
+    {
+      "path": "src/qtrade_agent/ossbox/institution_recovery.py",
+      "before": null,
+      "after": {
+        "sha": "795a23af0b87a2117c05f2121210619708d1997d1db91d0028f9592500d2b96c",
+        "effective": 170
+      }
+    },
+    {
+      "path": "src/qtrade_agent/ossbox/retention.py",
+      "before": {
+        "sha": "9a0e2d784e327a6571c03edd031febb310e086eb9a26a449751bc12cf666f88c",
+        "effective": 479
+      },
+      "after": {
+        "sha": "06084cb1734be71262bcfcfd75040ee83eb611f716c3eaf984e86a3e71e551b8",
+        "effective": 287
+      }
+    },
+    {
+      "path": "src/qtrade_agent/ossbox/services.py",
+      "before": {
+        "sha": "75bcad4ad1f2c3b626627f395678ba879bed2d67642d0ff72976d5b3fbe0778c",
+        "effective": 162
+      },
+      "after": {
+        "sha": "4cfd46b527255f22e41f5236f9b2e52c003c68948effcd2fdccf30d6839be7c2",
+        "effective": 145
+      }
+    },
+    {
+      "path": "src/qtrade_agent/pool_calibrate.py",
+      "before": {
+        "sha": "31891f78639fc2ab8b935ec4b6af68a918be4266994b2d23f0dc17de2bba9ec0",
+        "effective": 320
+      },
+      "after": {
+        "sha": "d347dba08c71c8e31c581a97c7a0fdd2ac8ce189850737e095c0127dd807ddb8",
+        "effective": 278
+      }
+    },
+    {
+      "path": "src/qtrade_agent/pool_estimates.py",
+      "before": null,
+      "after": {
+        "sha": "f924e85c802c0711e51d417f5945f8588244a4ca263b783f4b4c2b30ab64fedc",
+        "effective": 28
+      }
+    },
+    {
+      "path": "src/qtrade_agent/runtime/adb_backend.py",
+      "before": null,
+      "after": {
+        "sha": "c5164fa30056d9451dd85f67e69c9c16d841691cc6f9ffa87cb6863a94595558",
+        "effective": 164
+      }
+    },
+    {
+      "path": "src/qtrade_agent/runtime/backends.py",
+      "before": {
+        "sha": "9f725533d9816ec8affe13a5f4758394f2325335fa1240f60c99aed4c6e16b22",
+        "effective": 414
+      },
+      "after": {
+        "sha": "4059a268c0291a76cc6e19e76b3187e144f50119af46d3bff3555b99bd212fcf",
+        "effective": 246
+      }
+    },
+    {
+      "path": "src/qtrade_agent/runtime/containers.py",
+      "before": null,
+      "after": {
+        "sha": "33700938cf6682dde7aca2e7257a73f1741534336a55a38a66280f26988cda8d",
+        "effective": 226
+      }
+    },
+    {
+      "path": "src/qtrade_agent/runtime/hostfs.py",
+      "before": null,
+      "after": {
+        "sha": "74c777781475d25e3104f31c3a77ad3623d3c677b2d240a838a1b0f858f01f3a",
+        "effective": 91
+      }
+    },
+    {
+      "path": "src/qtrade_agent/runtime/runtime.py",
+      "before": {
+        "sha": "23a3f1267517b866d843001978a506faa307de4ea6ac33e09cb0e76f5910a5b2",
+        "effective": 612
+      },
+      "after": {
+        "sha": "ad435dbed71c61b45b818b6f9c2a916119e8dcd525a8a68089d27bb9e2bb0728",
+        "effective": 300
+      }
+    },
+    {
+      "path": "src/qtrade_agent/scrcpy_channel.py",
+      "before": null,
+      "after": {
+        "sha": "68ed674bdee574586142a6fe6a62be4d5f97cec17476e76800e088863f9c167d",
+        "effective": 186
+      }
+    },
+    {
+      "path": "src/qtrade_agent/scrcpy_connection.py",
+      "before": null,
+      "after": {
+        "sha": "efd684995f56834269e71cc0c4218e4ba44cfe8d88112c70a0874cf6e4e583e4",
+        "effective": 162
+      }
+    },
+    {
+      "path": "src/qtrade_agent/scrcpy_subscriptions.py",
+      "before": null,
+      "after": {
+        "sha": "dd56329c10a458dfc4b98128bcdf7bdc54c810c31e967d8fd2bd1b16230efd90",
+        "effective": 131
+      }
+    },
+    {
+      "path": "src/qtrade_agent/screen_scrcpy.py",
+      "before": {
+        "sha": "6c8a2b083c4e53933080d6c38ad1c565d250f66ef894b41c70adf3d83df83204",
+        "effective": 743
+      },
+      "after": {
+        "sha": "5726767b08df1fc3f2a43c7cca85f203884580fb94b0c2f7ce3d8d62dc47c8d2",
+        "effective": 285
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/account_lifecycle.py",
+      "before": null,
+      "after": {
+        "sha": "61e678e768f81ecc85fbef18241bb1cec7ff9628a8fe0a31135187d8f57d845c",
+        "effective": 136
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/account_settings.py",
+      "before": null,
+      "after": {
+        "sha": "4e3b5c14b77631af2356783f533795c085e397eeb84527be6876f3d67edf8112",
+        "effective": 142
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/activity.py",
+      "before": null,
+      "after": {
+        "sha": "f8f381c49eeffbb4bc46c7e7d5fa02dee7d182104337b15ec28033d5754c075b",
+        "effective": 101
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/capture_sources.py",
+      "before": null,
+      "after": {
+        "sha": "604e6d4f62dcd77230529db6203774fd496e15ffcd78b9c94b75d81192898fd0",
+        "effective": 93
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/commands.py",
+      "before": null,
+      "after": {
+        "sha": "1581fd9cdcd6c9eb717c1b8d5b52d7091a8b2889502ea7e699ad424aa22c077e",
+        "effective": 144
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/database_health.py",
+      "before": null,
+      "after": {
+        "sha": "88cd108b4e33fca0dd56cee6bc10612784090dee1e5ba0d80828541a13dc6ee8",
+        "effective": 124
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/message_batches.py",
+      "before": null,
+      "after": {
+        "sha": "9feb85806f9f435f8ec2ef924f2382bfd3ff3ed927f77490fd932eeccbca71a4",
+        "effective": 118
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/message_merging.py",
+      "before": null,
+      "after": {
+        "sha": "0043d9578bb9b0763f2fb7f45af3065ccf5d3063b85ddcebe45a8cc6c0b11035",
+        "effective": 136
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/message_readback.py",
+      "before": null,
+      "after": {
+        "sha": "655e92f470e0172ae444e813622c721d3f9b1e93702a5ed2cd7abd67528948b4",
+        "effective": 146
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/message_rows.py",
+      "before": null,
+      "after": {
+        "sha": "a5e6c3be2e9f21a6d2c07968438cf5ee11625284ef85e79059906f063f3165a9",
+        "effective": 112
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/queries.py",
+      "before": null,
+      "after": {
+        "sha": "f64824519f681215466f9365a6cf4066498bdbd8df7020e119ad75b9e1a46142",
+        "effective": 140
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/resource_pools.py",
+      "before": null,
+      "after": {
+        "sha": "6c2dbc7ea2e830e84d51c3691e7d67a503e12e8ff5c9c3151c095cc1e09f5b0c",
+        "effective": 93
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/rows.py",
+      "before": null,
+      "after": {
+        "sha": "bc96faa02b2a39aff106eb3b33315dc60f7596960bc6965914be6e62a340ed94",
+        "effective": 11
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/store.py",
+      "before": {
+        "sha": "b2ab5b5e4631c0489392de0a5dab842bfcf318670afc3059f922541c7cd15128",
+        "effective": 1641
+      },
+      "after": {
+        "sha": "9362419be5d6ff606a96776b71768914fa7aee7c75c6ad786c477fc8ef255689",
+        "effective": 140
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/transactions.py",
+      "before": {
+        "sha": "5fd6b1dffcd3a792a74644782d05ed7584e3cff876a6ec1c78c1e018c98605e7",
+        "effective": 8
+      },
+      "after": {
+        "sha": "fefc3840283296a1d235b153ec34d817107fbc2a3e23098a11bf8cdeade4c66f",
+        "effective": 12
+      }
+    },
+    {
+      "path": "src/qtrade_agent/webhook.py",
+      "before": {
+        "sha": "d03ff6e21fc5a552992108e6283414b2aac21d1bd4f3c5dd04358eec3f4501bb",
+        "effective": 284
+      },
+      "after": {
+        "sha": "1d615b487019047f62ae0b1d2a2b4fab5da34552ec295b09846f5aff646a16ab",
+        "effective": 279
+      }
+    },
+    {
+      "path": "src/qtrade_agent/wechat_publication.py",
+      "before": null,
+      "after": {
+        "sha": "16f297d8a025ef02f535051f0807d2c41155ebff935f30e37a079c96fedfa32b",
+        "effective": 129
+      }
+    },
+    {
+      "path": "src/qtrade_agent/wechat_slot.py",
+      "before": {
+        "sha": "d748452f60615b6b8a0e0cf0c8a6d8d8a2741ec630abb2efc053da3df3aeb304",
+        "effective": 228
+      },
+      "after": {
+        "sha": "1871098b667ea875648ffce7ef263385b973705d175b4310fda67079c68aada8",
+        "effective": 123
+      }
+    },
+    {
+      "path": "src/qtrade_agent/wechat_slot_state.py",
+      "before": null,
+      "after": {
+        "sha": "b2443fc3cdad1eb98b0c648a443ae4cbbd48ee56a506bc639b7a03aad5b899bf",
+        "effective": 103
+      }
+    },
+    {
+      "path": "src/qtrade_agent/wechat_uplink.py",
+      "before": {
+        "sha": "3cc9fe29a5aeae755d95112bcfc7ae5b57827f24f5d204f4cb262d4111b01681",
+        "effective": 227
+      },
+      "after": {
+        "sha": "10735d966ac2c26f79482669c890e0fcc4f36a0f769d78ead4ea6e6dc8aec3e4",
+        "effective": 91
+      }
+    },
+    {
+      "path": "src/qtrade_agent/winagent_client.py",
+      "before": {
+        "sha": "aca8fc3d1e15a451b944367ee37a8f403fc73d1acf51d5b9c83d1055418cf975",
+        "effective": 544
+      },
+      "after": {
+        "sha": "a657982a09060e4b1a0687bfb313d952d2e7d49e71df46f903a95354b887d7e0",
+        "effective": 275
+      }
+    },
+    {
+      "path": "src/qtrade_agent/winagent_fake.py",
+      "before": null,
+      "after": {
+        "sha": "0270723a90cf63120a5f8e7ffe4e5f1f075e1898e8d6e27b929c3f7f014279ed",
+        "effective": 157
+      }
+    },
+    {
+      "path": "src/qtrade_agent/winagent_probes.py",
+      "before": null,
+      "after": {
+        "sha": "1b147f148dc2993827a36dd16ea699d105ed6d4c0d2f6e5a8ed976f5ad198504",
+        "effective": 122
+      }
+    },
+    {
+      "path": "src/qtrade_agent/workflow/definition.py",
+      "before": null,
+      "after": {
+        "sha": "637b54ce36374fb14367bff58facccf2796b9f753bce98cff25dada14d6f969c",
+        "effective": 41
+      }
+    },
+    {
+      "path": "src/qtrade_agent/workflow/engine.py",
+      "before": {
+        "sha": "efedbe8c0052eb3c73c38ed60f7e1c5baaaa82c6d07f0b4b6fc7d72aee583d45",
+        "effective": 293
+      },
+      "after": {
+        "sha": "a4d351db4c06f6306db6f1ac959dbdd86bbe9b24d4bc5f661cc236798b0fa5ee",
+        "effective": 96
+      }
+    },
+    {
+      "path": "src/qtrade_agent/workflow/model.py",
+      "before": {
+        "sha": "95ab3b3e8dae13d8201f8a0c97549a6325a028f0fd4f73e695752694915ee993",
+        "effective": 166
+      },
+      "after": {
+        "sha": "6e4e94d2258990889f2f8e461cf39270199d375824690398e53c2b00ba495441",
+        "effective": 125
+      }
+    },
+    {
+      "path": "src/qtrade_agent/workflow/run_control.py",
+      "before": null,
+      "after": {
+        "sha": "e564f9e0944ed08a52e0ee6002f4a6bf6bbd4ef97c1d59ec763ef46b00c72db2",
+        "effective": 104
+      }
+    },
+    {
+      "path": "src/qtrade_agent/workflow/run_steps.py",
+      "before": null,
+      "after": {
+        "sha": "59a8be93cb209871fe5047379c95d8057cc0f900c788279e757c09153cc85fab",
+        "effective": 116
+      }
+    },
+    {
+      "path": "src/qtrade_agent/workflow/yaml_min.py",
+      "before": {
+        "sha": "9fa8a129478554d850c28bca8a861f7e2402b8e6083416e8d17390f42e1c5c8b",
+        "effective": 195
+      },
+      "after": {
+        "sha": "afe4bff55ca3a11ba4aa04d2a686b6716375a23ff3260e9045bf8ac19cc272c7",
+        "effective": 92
+      }
+    },
+    {
+      "path": "src/qtrade_agent/workflow/yaml_values.py",
+      "before": null,
+      "after": {
+        "sha": "4e2a4abcae01168f1b5d96e7927f5caec088603bea5171be47e18cc935f1e048",
+        "effective": 78
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/alert_records.py",
+      "before": null,
+      "after": {
+        "sha": "e23ee44ea9b24b6fa5333139347f8caeb137d133fdc17c4164e105e78d0fc223",
+        "effective": 20
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/alerts.py",
+      "before": {
+        "sha": "7ca76b6669712fb1d3772bfc458d720bdd578e262cce0d37ff3c68345f208766",
+        "effective": 162
+      },
+      "after": {
+        "sha": "e0f6475e3b8712666aa4b5552829acbee025f4bfc18836ceb6e970e5d1144c4e",
+        "effective": 142
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/audit.py",
+      "before": {
+        "sha": "635b18ca9f5e9be7f18a675ac340adf82c29f1557cc89a961a3b631bab41eac9",
+        "effective": 59
+      },
+      "after": {
+        "sha": "284ecb600f27563f4e7e2fd64e278cafb828bd5d29f57b2a124ad540f05a10af",
+        "effective": 54
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/backend_types.py",
+      "before": null,
+      "after": {
+        "sha": "8dcaeb71292a3ec90aa9679c905c04b4ebf563b8eda6ebd509155c06544a2441",
+        "effective": 76
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/backends.py",
+      "before": {
+        "sha": "42b28c63cc192caf5c85951829b3ae8b6c9eed278e15639e1fa2d5f6332908e5",
+        "effective": 223
+      },
+      "after": {
+        "sha": "cc29d6635869f0b0eeb775fa0dcd465aa4bebcd93b22eb4ad8d23405b196fdbc",
+        "effective": 147
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/cleanup.py",
+      "before": {
+        "sha": "454175ab895693e055bf965937d8fe14f81ac1a7171ff148a25047e4f44387cf",
+        "effective": 330
+      },
+      "after": {
+        "sha": "6bf653ebb316d3c166f39bdeaae6fbb7c8b85122d2785e1bdf1dffa9cf225cc3",
+        "effective": 262
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/cleanup_worker.py",
+      "before": null,
+      "after": {
+        "sha": "f1b999237af51dab486edf5022f1bacd4aab1aacf544436725d4968944c6fa3d",
+        "effective": 73
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/config.py",
+      "before": {
+        "sha": "d3bf2d56f7b08592ba3b54e6bf026df485eff2b47af54a93c40eb0b858745044",
+        "effective": 295
+      },
+      "after": {
+        "sha": "2d7698d96e810ee5f9976f02489682dd9b2a6e56644b6c8a1492dff5792d5326",
+        "effective": 115
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/config_host.py",
+      "before": null,
+      "after": {
+        "sha": "9402f050d3a46ec7259327419481f9470dd671d2f449f13bf2d5acf24b4d011c",
+        "effective": 107
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/config_toml.py",
+      "before": null,
+      "after": {
+        "sha": "521d392ff7583d1ae690009ddbb9865b9cea3870b4dbd2a93203c9fa08bb8006",
+        "effective": 65
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/fake_workstation.py",
+      "before": null,
+      "after": {
+        "sha": "987856cf825f54538695876f233795001549200eaa8076d2d86aa73127a3de24",
+        "effective": 277
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/fakes.py",
+      "before": {
+        "sha": "65fab5ad301b0e4ce47aa506100c8a93615f90ef6048509c72e44494f6918801",
+        "effective": 520
+      },
+      "after": {
+        "sha": "f2856c16e7c66f0a13cf3fb79ac44fc78bc3beadbdd56f4e72369204cba40222",
+        "effective": 240
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/filtered_query.py",
+      "before": null,
+      "after": {
+        "sha": "bc90b4a025d92160aa0aafee7fd47ba0799377f83196816dcf2989a78bfecc1a",
+        "effective": 11
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/main_svc.py",
+      "before": {
+        "sha": "10937f308d62fd48304b48726c162617de68d3dd67cd4541c097c5550f07e245",
+        "effective": 474
+      },
+      "after": {
+        "sha": "ee6f02c1b8516d042efce54f05c23b4fffa60965f71fbf5789ce005a3d08336c",
+        "effective": 296
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/main_user.py",
+      "before": {
+        "sha": "a18c8f4b93d0ad56d811a2b8e237e750c89b333e4b6eb362594e548f060fb004",
+        "effective": 145
+      },
+      "after": {
+        "sha": "dbdff7de1f5acdf22762502f02d9c92c28d8415e316fcaf8717515a340913401",
+        "effective": 145
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/monitor.py",
+      "before": {
+        "sha": "f4216385888e1464d899ba5871ef84cb1bb33770c9dd5e4214f331d860108108",
+        "effective": 366
+      },
+      "after": {
+        "sha": "93934da02c7046b0236ea4f8ee490ba7fe6a5c4d3b4903446de270957e7627ed",
+        "effective": 125
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/monitor_disk.py",
+      "before": null,
+      "after": {
+        "sha": "35ea1fac45ad7b0d8eb99859d5d821397404dea511852c795c81cdcb117d288b",
+        "effective": 83
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/monitor_health.py",
+      "before": null,
+      "after": {
+        "sha": "cd68dba775daaddd442064a42bc52d7174bcd8aa094af2a2f27166be8b9efb3e",
+        "effective": 118
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/monitor_state.py",
+      "before": null,
+      "after": {
+        "sha": "fa0a94949950cd109b8157f6aab01600da5fd18d9f33f888f9c757f7129bc21a",
+        "effective": 31
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/netprobe.py",
+      "before": {
+        "sha": "5054a0ddfc4465147cd732450eb5c1b220f098898ac14136227a9d71d9e0ae0a",
+        "effective": 478
+      },
+      "after": {
+        "sha": "c106b13c3c68969f70024b087ae7ebdb756cd425317871edc1e35e30443b6096",
+        "effective": 300
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/pipe.py",
+      "before": {
+        "sha": "b6af5a7072802b2e9686414d614f0c997893a9e1cc09ef0b5492f81950f6d906",
+        "effective": 455
+      },
+      "after": {
+        "sha": "4dfe642b29840fe4e29bf93cc560f3b4d670f746fffefc2e165989292fadb0f7",
+        "effective": 290
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/probe_records.py",
+      "before": null,
+      "after": {
+        "sha": "bf7a282d2e9dfd1deb7f64f644b0a82061f57ed0725385a0656b38ab0ab7bc3b",
+        "effective": 171
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/service_listeners.py",
+      "before": null,
+      "after": {
+        "sha": "339955f6cc6d91739abe2df1f1579bba2b82e97553cd844831a0e7bcd3551cda",
+        "effective": 130
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/session_lifecycle.py",
+      "before": null,
+      "after": {
+        "sha": "f29e450b6dae7f8de4bca81fa54e6f741ee3d96a9bc2c74ef70e08e2ce88bb3c",
+        "effective": 176
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/startup.py",
+      "before": {
+        "sha": "9b465b7381492e858126e5a5f1a7cdda599843d5faee03dd2421c37df6d28be2",
+        "effective": 47
+      },
+      "after": {
+        "sha": "75b89e0fde3f646e0f1f519aa6e9b8c42730d219d56b2c985c46ba1e199460af",
+        "effective": 124
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/user.py",
+      "before": {
+        "sha": "ca135f843fe94962be56f7ebe275fbf3e4cfb73d8ca1489e449620f88bc83c6f",
+        "effective": 460
+      },
+      "after": {
+        "sha": "210fdff3e0274a2721a98efa0e89a93aad622c31e972742045f447317261548b",
+        "effective": 292
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/user_pipe.py",
+      "before": null,
+      "after": {
+        "sha": "e0f9fd5bcbbd4e59b50f6cb3368efc1f9a0b3376cfa008e668b903b8847c88d1",
+        "effective": 171
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/vault.py",
+      "before": {
+        "sha": "39a22e1dca80ca3d79422143b30bbfde92b0a0ee782002592a0d23ea3b69c78d",
+        "effective": 206
+      },
+      "after": {
+        "sha": "c7afadae4aec5003b95f96e8f4208c823774cbff980b577f8987fe6d792631a4",
+        "effective": 149
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/vault_inventory.py",
+      "before": null,
+      "after": {
+        "sha": "d62118fca110e93f73141306b2f90625d0ae7bed6e2bf737d7c7071c491776c4",
+        "effective": 61
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/win/netinfo.py",
+      "before": {
+        "sha": "dfcd8dbe9c8da089dc35ea70e1d939e5ce47d55db9fd24926674242a21e99108",
+        "effective": 103
+      },
+      "after": {
+        "sha": "3c3fa53b8b6f8e23848d663eefb11cb4148ae546ba079f388a14610b746b9059",
+        "effective": 95
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/win/session_facts.py",
+      "before": null,
+      "after": {
+        "sha": "c493b139c22ad2af38a639dc2754a57dcbe6d926d333b9546ce960d873ca0144",
+        "effective": 48
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/win/sysinfo.py",
+      "before": {
+        "sha": "6e8b809dea27e1eeea187acc5c3334cf24804d55907465879f6a6460c9d2b468",
+        "effective": 191
+      },
+      "after": {
+        "sha": "16ae6c22903a5ad86225042157ce4cd8ddf095e4e96aaf73753f807045d22685",
+        "effective": 150
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/win/wsl.py",
+      "before": {
+        "sha": "a5b96c9136b4a3af7a8d946e540f9a78edee26d930ad3f37f53286d2ae5cd1ea",
+        "effective": 191
+      },
+      "after": {
+        "sha": "d8d83ee08f8dcd61d622a6defdc8a08da8fef756119406c4832517ec8af14b6c",
+        "effective": 95
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/win/wsl_holder.py",
+      "before": null,
+      "after": {
+        "sha": "eed32e3f69a3354cbd0469d9997df055936ab1158d12fda96b7500d235c9c093",
+        "effective": 95
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/wsl_config_edit.py",
+      "before": null,
+      "after": {
+        "sha": "dcf2627ee0f56e3c82abddbb88cf4f5c0336215050cfe12e072ba0ed3b806483",
+        "effective": 91
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/wsl_config_file.py",
+      "before": null,
+      "after": {
+        "sha": "28c2aca3a34d5518cae8e54f1eb8396ab5fee1a0799702853f0f795b24e5ae4b",
+        "effective": 62
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/wslctl.py",
+      "before": {
+        "sha": "855691a3e4a0ce53182daf7d4d4f9e0bd6417439b156a13957379b6d59cf421d",
+        "effective": 303
+      },
+      "after": {
+        "sha": "2e079cd1c35f54cc47dad9811ec4eeb01d1841d46efcddb1c265607eeed4fe12",
+        "effective": 149
+      }
+    }
+  ]
+}

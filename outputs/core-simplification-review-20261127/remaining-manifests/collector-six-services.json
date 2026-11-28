@@ -1,0 +1,214 @@
+{
+  "baseline": "verified-agent-cap-bus",
+  "effective_net": 59,
+  "totals": {
+    "before": 3663,
+    "after": 3722,
+    "comments": 196,
+    "docstrings": 88
+  },
+  "groups": [
+    {
+      "domain": "capture",
+      "manifest": "frozen-v2/capture/manifest.json",
+      "manifest_sha256": "e46547030023b3e4b8eb13d6613d8145d107a7f804adfa07ace9f706207ef6cc",
+      "before": 765,
+      "after": 773,
+      "max": 290,
+      "comments": 20,
+      "docstrings": 7,
+      "paths": [
+        {
+          "path": "src/qtrade_agent/ossbox/capture.py",
+          "physical_before": 830,
+          "physical_after": 322,
+          "removed": 516,
+          "added": 8
+        },
+        {
+          "path": "src/qtrade_agent/ossbox/capture_coordination.py",
+          "physical_before": 0,
+          "physical_after": 270,
+          "removed": 0,
+          "added": 270
+        },
+        {
+          "path": "src/qtrade_agent/ossbox/capture_staging.py",
+          "physical_before": 0,
+          "physical_after": 257,
+          "removed": 0,
+          "added": 257
+        }
+      ]
+    },
+    {
+      "domain": "institution_receiver",
+      "manifest": "frozen-v2/institution_receiver/manifest.json",
+      "manifest_sha256": "937d49aae86e555802611ffa96dc7da47f198cb917dd6c0d2e92b8363ddb1a64",
+      "before": 561,
+      "after": 568,
+      "max": 251,
+      "comments": 15,
+      "docstrings": 3,
+      "paths": [
+        {
+          "path": "src/qtrade_agent/ossbox/institution_receiver.py",
+          "physical_before": 608,
+          "physical_after": 272,
+          "removed": 342,
+          "added": 6
+        },
+        {
+          "path": "src/qtrade_agent/ossbox/institution_ledger.py",
+          "physical_before": 0,
+          "physical_after": 172,
+          "removed": 0,
+          "added": 172
+        },
+        {
+          "path": "src/qtrade_agent/ossbox/institution_recovery.py",
+          "physical_before": 0,
+          "physical_after": 182,
+          "removed": 0,
+          "added": 182
+        }
+      ]
+    },
+    {
+      "domain": "maintenance",
+      "manifest": "frozen-v2/maintenance/manifest.json",
+      "manifest_sha256": "d30104512ebb05abd543bfb7cba984ecac4dc664551ca1531bbd779d2bace455",
+      "before": 571,
+      "after": 580,
+      "max": 272,
+      "comments": 52,
+      "docstrings": 26,
+      "paths": [
+        {
+          "path": "src/qtrade_agent/maintenance.py",
+          "physical_before": 679,
+          "physical_after": 338,
+          "removed": 352,
+          "added": 11
+        },
+        {
+          "path": "src/qtrade_agent/maintenance_pressure.py",
+          "physical_before": 0,
+          "physical_after": 151,
+          "removed": 0,
+          "added": 151
+        },
+        {
+          "path": "src/qtrade_agent/maintenance_purge.py",
+          "physical_before": 0,
+          "physical_after": 216,
+          "removed": 0,
+          "added": 216
+        }
+      ]
+    },
+    {
+      "domain": "retention",
+      "manifest": "frozen-v2/retention/manifest.json",
+      "manifest_sha256": "46587fbbd1912ecbbb0c95fc0a662b1246fadbb185c71d8f030af4d1c6a27300",
+      "before": 479,
+      "after": 483,
+      "max": 287,
+      "comments": 10,
+      "docstrings": 4,
+      "paths": [
+        {
+          "path": "src/qtrade_agent/ossbox/retention.py",
+          "physical_before": 526,
+          "physical_after": 321,
+          "removed": 209,
+          "added": 4
+        },
+        {
+          "path": "src/qtrade_agent/ossbox/host_retention_cleanup.py",
+          "physical_before": 0,
+          "physical_after": 217,
+          "removed": 0,
+          "added": 217
+        }
+      ]
+    },
+    {
+      "domain": "screen_scrcpy",
+      "manifest": "frozen-v2/screen_scrcpy/manifest.json",
+      "manifest_sha256": "97604d012364fe51877b9b12cff12721d1e32c3ce4b89f45ce78ad354fce7abc",
+      "before": 743,
+      "after": 764,
+      "max": 285,
+      "comments": 51,
+      "docstrings": 30,
+      "paths": [
+        {
+          "path": "src/qtrade_agent/screen_scrcpy.py",
+          "physical_before": 877,
+          "physical_after": 367,
+          "removed": 522,
+          "added": 12
+        },
+        {
+          "path": "src/qtrade_agent/scrcpy_connection.py",
+          "physical_before": 0,
+          "physical_after": 177,
+          "removed": 0,
+          "added": 177
+        },
+        {
+          "path": "src/qtrade_agent/scrcpy_channel.py",
+          "physical_before": 0,
+          "physical_after": 223,
+          "removed": 0,
+          "added": 223
+        },
+        {
+          "path": "src/qtrade_agent/scrcpy_subscriptions.py",
+          "physical_before": 0,
+          "physical_after": 158,
+          "removed": 0,
+          "added": 158
+        }
+      ]
+    },
+    {
+      "domain": "winagent_client",
+      "manifest": "frozen-v2/winagent_client/manifest.json",
+      "manifest_sha256": "1e8d041a2ea5e5c896257661c0df41a6f2ab53717a251b4eace5b6faa7d063ee",
+      "before": 544,
+      "after": 554,
+      "max": 275,
+      "comments": 48,
+      "docstrings": 18,
+      "paths": [
+        {
+          "path": "src/qtrade_agent/winagent_client.py",
+          "physical_before": 643,
+          "physical_after": 341,
+          "removed": 310,
+          "added": 8
+        },
+        {
+          "path": "src/qtrade_agent/winagent_probes.py",
+          "physical_before": 0,
+          "physical_after": 147,
+          "removed": 0,
+          "added": 147
+        },
+        {
+          "path": "src/qtrade_agent/winagent_fake.py",
+          "physical_before": 0,
+          "physical_after": 181,
+          "removed": 0,
+          "added": 181
+        }
+      ]
+    }
+  ],
+  "api_ast": "static.json",
+  "synthetic_imports": "probes.json",
+  "targeted": "results/verified-combined-agent-subset-six-services.summary.json",
+  "wheel": "wheel-evidence.json"
+}

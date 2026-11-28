@@ -1,0 +1,65 @@
+{
+  "current": {
+    "files": 519,
+    "effective": 73969,
+    "over": 205,
+    "from151to200": 65,
+    "from201to300": 125,
+    "above300": 15,
+    "physical": 88437
+  },
+  "domains": {
+    "WinAgent": {
+      "files": 67,
+      "effective": 12072,
+      "over": 25,
+      "from151to200": 7,
+      "from201to300": 16,
+      "above300": 2,
+      "physical": 14089
+    },
+    "安装与交付": {
+      "files": 75,
+      "effective": 13114,
+      "over": 33,
+      "from151to200": 8,
+      "from201to300": 15,
+      "above300": 10,
+      "physical": 16772
+    },
+    "工具与内核构建": {
+      "files": 18,
+      "effective": 1328,
+      "over": 3,
+      "from151to200": 2,
+      "from201to300": 1,
+      "above300": 0,
+      "physical": 1497
+    },
+    "控制台": {
+      "files": 116,
+      "effective": 11911,
+      "over": 29,
+      "from151to200": 15,
+      "from201to300": 14,
+      "above300": 0,
+      "physical": 14525
+    },
+    "采集端": {
+      "files": 243,
+      "effective": 35544,
+      "over": 115,
+      "from151to200": 33,
+      "from201to300": 79,
+      "above300": 3,
+      "physical": 41554
+    }
+  },
+  "drift": [],
+  "extra": [],
+  "inventory_read_before_code_commit": "d46403222eba27b49514d43c289ae16e34e56291",
+  "source_commit": "375f4abb27698dd4ddb3443a3d21de72adc881f3",
+  "original_project_count": 385,
+  "previous_delivery_count": 510,
+  "index_ledger_start_count": 435
+}

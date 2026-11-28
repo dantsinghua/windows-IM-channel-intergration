@@ -1,0 +1,141 @@
+{
+  "developer_checks": {
+    "bus-results": {
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 33
+    },
+    "combined-final": {
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 413
+    },
+    "oss-protocol": {
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 34
+    },
+    "projections": {
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 223
+    },
+    "pure-read": {
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 137
+    },
+    "sealed": {
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 413
+    },
+    "wechat-diagnostics": {
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "tests": 164
+    }
+  },
+  "diagnostics": {
+    "cpython312_compiled": 13,
+    "unresolved_names": 0
+  },
+  "differential": {
+    "overall-channels": {
+      "message": [
+        144,
+        "d094f86ff45c8f1c0341d17982caf22de87bebef21e13b04b0bc9596e109e234"
+      ],
+      "transport": [
+        3436,
+        "7fa6546e57b48e254a849b3be17f954852ced5c871946af35a67a160a6678148"
+      ],
+      "wire": [
+        98,
+        "a2420067ac36084012efd6d83012cd7043bd4dcc4201404e39cca917e7cfe9e1"
+      ]
+    },
+    "overall-channels-deep": {
+      "message": [
+        144,
+        "d094f86ff45c8f1c0341d17982caf22de87bebef21e13b04b0bc9596e109e234"
+      ],
+      "transport": [
+        3436,
+        "7fa6546e57b48e254a849b3be17f954852ced5c871946af35a67a160a6678148"
+      ],
+      "wire": [
+        98,
+        "a2420067ac36084012efd6d83012cd7043bd4dcc4201404e39cca917e7cfe9e1"
+      ]
+    }
+  },
+  "snapshots": {
+    "frozen-cumulative": {
+      "comments_missing": 0,
+      "manifest_sha256": "3d7c491217fa41696cfd9d3d881e426fc4df9c71ad624b792d0eb1b30d6c85f5",
+      "removed_count": 11,
+      "totals": {
+        "after": {
+          "effective": 5630,
+          "files": 28,
+          "physical": 6532
+        },
+        "before": {
+          "effective": 5801,
+          "files": 39,
+          "physical": 6718
+        }
+      }
+    },
+    "frozen-increment": {
+      "comments_missing": 0,
+      "manifest_sha256": "acfe4d521fbdcd17a2e362d6034c8ceed7485dd3960071c0fdecdf49335dd606",
+      "removed_count": 0,
+      "totals": {
+        "after": {
+          "effective": 2368,
+          "files": 13,
+          "physical": 2786
+        },
+        "before": {
+          "effective": 2468,
+          "files": 13,
+          "physical": 2873
+        }
+      }
+    }
+  },
+  "source_groups": {
+    "bus_uncertain_result_and_ledger": [
+      "bus/command_execute.py",
+      "bus/bus.py"
+    ],
+    "native_messages": [
+      "adapters/base.py",
+      "adapters/qidian/msgdata.py",
+      "adapters/qq/normalize.py",
+      "adapters/wechat/normalize.py"
+    ],
+    "qidian_reply_and_poll": [
+      "adapters/qidian/reply.py",
+      "adapters/qidian/poll.py"
+    ],
+    "transport_payloads": [
+      "ossbox/imap_out.py",
+      "ossbox/schema.py",
+      "ossbox/services.py"
+    ],
+    "wechat_results": [
+      "adapters/wechat/adapter.py",
+      "adapters/wechat/login.py"
+    ]
+  }
+}

@@ -1,0 +1,223 @@
+{
+  "baseline_notes": {
+    "ui": {
+      "old": 830,
+      "new": 833,
+      "missing_copies": 0,
+      "missing_distinct": [],
+      "affected_origins": {}
+    },
+    "bash": {
+      "old": 221,
+      "new": 222,
+      "missing_copies": 0,
+      "missing_distinct": [],
+      "affected_origins": {}
+    },
+    "powershell": {
+      "old": 2759,
+      "new": 2760,
+      "missing_copies": 0,
+      "missing_distinct": [],
+      "affected_origins": {}
+    },
+    "bat": {
+      "old": 19,
+      "new": 19,
+      "missing_copies": 0,
+      "missing_distinct": [],
+      "affected_origins": {}
+    },
+    "inno_decl": {
+      "old": 33,
+      "new": 33,
+      "missing_copies": 0,
+      "missing_distinct": [],
+      "affected_origins": {}
+    },
+    "delphi": {
+      "old": 131,
+      "new": 131,
+      "missing_copies": 0,
+      "missing_distinct": [],
+      "affected_origins": {}
+    },
+    "docker": {
+      "old": 118,
+      "new": 118,
+      "missing_copies": 0,
+      "missing_distinct": [],
+      "affected_origins": {}
+    },
+    "py_comment": {
+      "old": 2642,
+      "new": 2663,
+      "missing_copies": 0,
+      "missing_distinct": [],
+      "affected_origins": {}
+    },
+    "py_docstring": {
+      "old": 1649,
+      "new": 1659,
+      "missing_copies": 4,
+      "missing_distinct": [],
+      "affected_origins": {
+        "8ab19954cdd970c3a5b1958bc013ba10b5ad682be6520bce4659b948a4892e50": [
+          "src/qtrade_agent/api/routes_ext2.py",
+          "src/qtrade_agent/maintenance.py",
+          "src/qtrade_agent/pool_calibrate.py",
+          "src/qtrade_agent/webhook.py",
+          "src/qtrade_agent/workflow/engine.py"
+        ]
+      }
+    }
+  },
+  "previous_notes": {
+    "ui": {
+      "old": 832,
+      "new": 833,
+      "missing_copies": 0,
+      "missing_distinct": [],
+      "affected_origins": {}
+    },
+    "bash": {
+      "old": 222,
+      "new": 222,
+      "missing_copies": 0,
+      "missing_distinct": [],
+      "affected_origins": {}
+    },
+    "powershell": {
+      "old": 2760,
+      "new": 2760,
+      "missing_copies": 0,
+      "missing_distinct": [],
+      "affected_origins": {}
+    },
+    "delphi": {
+      "old": 131,
+      "new": 131,
+      "missing_copies": 0,
+      "missing_distinct": [],
+      "affected_origins": {}
+    },
+    "bat": {
+      "old": 19,
+      "new": 19,
+      "missing_copies": 0,
+      "missing_distinct": [],
+      "affected_origins": {}
+    },
+    "inno_decl": {
+      "old": 33,
+      "new": 33,
+      "missing_copies": 0,
+      "missing_distinct": [],
+      "affected_origins": {}
+    },
+    "docker": {
+      "old": 118,
+      "new": 118,
+      "missing_copies": 0,
+      "missing_distinct": [],
+      "affected_origins": {}
+    },
+    "py_comment": {
+      "old": 2664,
+      "new": 2663,
+      "missing_copies": 4,
+      "missing_distinct": [],
+      "affected_origins": {
+        "9bfdcf34392da01dd2c292dd4532002a5b94c504bf33b9877019fa3ec84092dc": [
+          "src/qtrade_agent/maintenance_pressure.py",
+          "src/qtrade_agent/maintenance_purge.py",
+          "src/qtrade_agent/ossbox/capture_coordination.py",
+          "src/qtrade_agent/ossbox/capture_staging.py",
+          "src/qtrade_agent/ossbox/host_retention_cleanup.py",
+          "src/qtrade_agent/ossbox/institution_ledger.py",
+          "src/qtrade_agent/ossbox/institution_recovery.py",
+          "src/qtrade_agent/scrcpy_channel.py"
+        ]
+      }
+    },
+    "py_docstring": {
+      "old": 1662,
+      "new": 1659,
+      "missing_copies": 4,
+      "missing_distinct": [
+        "6e5b19e04de37c3460b193bc05c270658a2c0d4d32553dfa587f5db49844404d",
+        "2bed630952a2bc8d5ee77f6a3316ef99632ba519539b4141f896afe994446aea",
+        "2a4553e5f8202f5320d7aebefc3fddbc8f5c3bf96eb4ad5ab9df779edff94825"
+      ],
+      "affected_origins": {
+        "6e5b19e04de37c3460b193bc05c270658a2c0d4d32553dfa587f5db49844404d": [
+          "installer/rootfs/wheel_inputs.py"
+        ],
+        "2bed630952a2bc8d5ee77f6a3316ef99632ba519539b4141f896afe994446aea": [
+          "scripts/local_e2e/build_tools.py"
+        ],
+        "2a4553e5f8202f5320d7aebefc3fddbc8f5c3bf96eb4ad5ab9df779edff94825": [
+          "scripts/local_e2e/desktop_runtime.py"
+        ],
+        "6a9a61a3604ac8d95d865986643e06212eece565d4b2aa4abb2362aaa63eeb37": [
+          "src/qtrade_agent/api/app.py",
+          "src/qtrade_agent/api/application.py"
+        ]
+      }
+    }
+  },
+  "python_code_volume": {
+    "earliest": {
+      "py_code_tokens": 457051,
+      "py_semicolons": 150,
+      "py_statements": 39892
+    },
+    "previous": {
+      "py_code_tokens": 458661,
+      "py_semicolons": 109,
+      "py_statements": 40052
+    },
+    "final": {
+      "py_code_tokens": 453964,
+      "py_semicolons": 106,
+      "py_statements": 39417
+    }
+  },
+  "exact_python_functions_min_3_statements": {
+    "earliest": {
+      "duplicated_bodies": 5,
+      "extra_copies": 6
+    },
+    "previous": {
+      "duplicated_bodies": 3,
+      "extra_copies": 4
+    },
+    "final": {
+      "duplicated_bodies": 2,
+      "extra_copies": 2
+    }
+  },
+  "examples": [
+    {
+      "old": [
+        [
+          "src/qtrade_agent/api/routes_ext.py",
+          "_read_text",
+          79
+        ],
+        [
+          "src/qtrade_agent/sysenv.py",
+          "_read_text",
+          31
+        ]
+      ],
+      "new": [
+        [
+          "src/qtrade_agent/sysenv.py",
+          "_read_text",
+          31
+        ]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,149 @@
+{
+  "asOf": "2026-11-28T07:57:03.812454+08:00",
+  "source": {
+    "date": "2026-11-28T07:51:43.381295+08:00",
+    "count": 510,
+    "drift": 0,
+    "changesChecked": 32,
+    "hash": "99fe94d19e798b6ccc1fbb801b69450dbd4d17913f497aaba593902bc2ebfd8a",
+    "native": {
+      "volumes": [
+        {
+          "drive": "C",
+          "freeBytes": 80176979968,
+          "requiredBytes": 98784247808,
+          "spaceGate": false
+        },
+        {
+          "drive": "D",
+          "freeBytes": 65521922048,
+          "requiredBytes": 98784247808,
+          "spaceGate": false
+        }
+      ],
+      "protectedRootPresent": false,
+      "uiCulture": "zh-CN"
+    }
+  },
+  "sourcePlan": {
+    "pendingBehaviorProposalFiles": 5,
+    "unchangedAgainstPlan": 5,
+    "filesAbove300EffectiveLines": 19
+  },
+  "prevPackage": {
+    "oldVersion": "1.0.7",
+    "windowsFile": "C:\\Users\\anlin\\Desktop\\盈米\\tmp\\QTrade-1.0.7-20261030\\QTrade-Setup-1.0.7.exe",
+    "oldBytes": 2602028472,
+    "oldFileSHA256": "7efd61d9358493b0e2ac7500949c702cb0d8b9f971c32818fc37382afff4265f",
+    "wholeFileIndependentlyRehashedWindowsAndWSL": true,
+    "oldManifest": "afbd3e900584cd0d6417d62c41d4526735b13e170069ba4af078d08ee6fc1668",
+    "counts": {
+      "old": 1536,
+      "new": 510,
+      "overlap": 353,
+      "same": 137,
+      "different": 216,
+      "newOnly": 157
+    },
+    "matchingCurrentSourceInstallerLocated": false
+  },
+  "windowsMachine": {
+    "OSBuild": "26200",
+    "version": "10.0.26200",
+    "UILanguage": "zh-CN",
+    "vmms": "Running",
+    "standardVmQuery": "permission-denied",
+    "standardVmCount": null,
+    "isoCountInConventionalDirectory": 0,
+    "productionRootPresent": false,
+    "cleanChineseWindows10Identified": false,
+    "unprivilegedHyperVInventoryComplete": false,
+    "hostWindowsFamily": "Windows 11",
+    "otherLocalHypervisorsConfirmed": false,
+    "queryExceptionType": "VirtualizationException"
+  },
+  "existingRuntime": {
+    "time": "2026-11-28T07:51:47.089287+08:00",
+    "winagent": {
+      "http": 200
+    },
+    "renderer": {
+      "http": 200
+    },
+    "collector": {
+      "http": 200,
+      "pid": 10773,
+      "gatewayActive": true,
+      "workers": 1
+    },
+    "deployment": {
+      "workingDirectoryMatchesExistingDeployment": true,
+      "recordedManifestHash": "3d426f0ff6bd13d87d025b95121c2bc14d7502190d7e6cbd922e50267f8a43d0",
+      "runtimeDiskVsCurrentSource": {
+        "scope": 232,
+        "shared": 154,
+        "same": 51,
+        "different": 103,
+        "missing": 78
+      },
+      "identityScope": "running PID cwd and installed files; no per-module memory inspection"
+    }
+  },
+  "consolePackage": {
+    "windowsDirectory": "C:\\Users\\anlin\\Desktop\\QTrade-Console-x64-validation-20261128-8hpuw_ps\\win-unpacked",
+    "componentReceipt": "C:\\Users\\anlin\\Desktop\\QTrade-Console-x64-validation-20261128-8hpuw_ps\\VERIFICATION.json",
+    "componentReceiptSHA256": "1d2bc10be0033bd0cb5cf4799760b69701cfdd683ae01fbc999582600ac2d5d3",
+    "fileCount": 72,
+    "bytes": 384349084,
+    "source": 116,
+    "package": {
+      "name": "qtrade-console",
+      "version": "1.0.0",
+      "main": "dist/electron/main/index.cjs",
+      "arch": "x64",
+      "electron": "33.4.11",
+      "electron_builder": "25.1.8",
+      "publish": "never",
+      "signed": false
+    },
+    "exeSHA256": "f3de4e511d23ae11a3ea2f7370260177ee9fe5ea00d1b18bc0278307ca860da2",
+    "asarSHA256": "f39f405a2b90fe1e0644470b586f90bb58d69385e78ca38dc1bcd39e823eec34",
+    "extractedFilesVerified": 37,
+    "rendererInArchive": 35,
+    "electronInArchive": 2,
+    "authenticode": "NotSigned",
+    "productionElectronMainLaunched": false
+  },
+  "windowsEdgeFromActualAsar": {
+    "browser": "158.0.4370.45",
+    "pages": [
+      "dash",
+      "mail",
+      "set"
+    ],
+    "distinctArchiveFilesActuallyServed": 14,
+    "fixtureGETs": 29,
+    "rendererPageErrors": 0,
+    "missingStaticFiles": 0,
+    "productionBackendRequests": 0,
+    "writes": 0,
+    "rendererHashesMatchAsar": true,
+    "webSocketsHandledInTest": 1
+  },
+  "remaining": {
+    "currentFullInstallerLocatedOrBuilt": false,
+    "cleanChineseWindows10Installation": "pending",
+    "currentFullPackageStart": "pending",
+    "realAccountRoundTripOnCurrentVersion": "pending",
+    "buildPrerequisiteGiB": 92,
+    "targetMachineIdentified": false
+  },
+  "spaceSampleLimitedToEarlierTestDirectories": {
+    "currentDayCompletedTestPrefixesDirectories": 19,
+    "filesSized": 1295,
+    "logicalBytes": 49714965,
+    "complete": true,
+    "unreadable": 0,
+    "deletedFiles": 0
+  }
+}

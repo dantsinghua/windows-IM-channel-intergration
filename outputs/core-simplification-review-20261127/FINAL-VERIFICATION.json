@@ -1,0 +1,1529 @@
+{
+  "readback": {
+    "files": 510,
+    "sha256": "a7e4d708fb993bfc8c97ac0b91f9c17c1efefa65532c4e5a98a41f3b13ac7d5d",
+    "head": "d46403222eba27b49514d43c289ae16e34e56291",
+    "protected_five_unchanged": true,
+    "deleted_tasks_only": 105,
+    "original_paths_removed": 0,
+    "metrics": {
+      "files": 510,
+      "effective": 74289,
+      "over": 200,
+      "from151to200": 63,
+      "from201to300": 118,
+      "above300": 19,
+      "physical": 89148
+    }
+  },
+  "source_sha256_definition": "Sorted UTF-8 path, tab, SHA256, LF",
+  "initial_and_final": {
+    "original": {
+      "files": 385,
+      "effective": 75351,
+      "physical": 89555,
+      "blank": 8228,
+      "above150": 145,
+      "above200": 112,
+      "above300": 76
+    },
+    "previous": {
+      "files": 612,
+      "effective": 75277,
+      "physical": 90240,
+      "blank": 8949,
+      "above150": 131,
+      "above200": 94,
+      "above300": 17
+    },
+    "final": {
+      "files": 510,
+      "effective": 74289,
+      "physical": 89148,
+      "blank": 8842,
+      "above150": 200,
+      "above200": 137,
+      "above300": 19
+    }
+  },
+  "domains": {
+    "WinAgent": {
+      "files": 67,
+      "effective": 12081,
+      "physical": 14179,
+      "blank": 1633,
+      "above150": 25,
+      "from151to200": 7,
+      "from201to300": 16,
+      "above300": 2
+    },
+    "安装与交付": {
+      "files": 75,
+      "effective": 13210,
+      "physical": 16904,
+      "blank": 1094,
+      "above150": 33,
+      "from151to200": 8,
+      "from201to300": 15,
+      "above300": 10
+    },
+    "工具与内核构建": {
+      "files": 18,
+      "effective": 1328,
+      "physical": 1502,
+      "blank": 113,
+      "above150": 3,
+      "from151to200": 2,
+      "from201to300": 1,
+      "above300": 0
+    },
+    "控制台": {
+      "files": 116,
+      "effective": 12043,
+      "physical": 14718,
+      "blank": 1118,
+      "above150": 30,
+      "from151to200": 15,
+      "from201to300": 15,
+      "above300": 0
+    },
+    "采集端": {
+      "files": 234,
+      "effective": 35627,
+      "physical": 41845,
+      "blank": 4884,
+      "above150": 109,
+      "from151to200": 31,
+      "from201to300": 71,
+      "above300": 7
+    }
+  },
+  "over_300": {
+    "winagent/src/qtrade_winagent/win/wechat.py": 2284,
+    "winagent/src/qtrade_winagent/wechat.py": 1324,
+    "src/qtrade_agent/app.py": 1238,
+    "installer/engine/run-step.ps1": 1046,
+    "installer/engine/qtrade-setup-engine.iss": 947,
+    "src/qtrade_agent/ossbox/xunjia_v22.py": 847,
+    "installer/build/build.ps1": 591,
+    "src/qtrade_agent/ossbox/institution.py": 561,
+    "installer/engine/modules/QTrade.Kernel.psm1": 550,
+    "src/qtrade_agent/store/schema_agent.sql": 549,
+    "installer/engine/modules/QTrade.Wsl.psm1": 538,
+    "installer/signing/QTrade.Signing.psm1": 522,
+    "installer/rootfs/profiles/device_profiles.json": 521,
+    "installer/engine/modules/QTrade.WeChat.psm1": 490,
+    "installer/engine/modules/QTrade.Native.psm1": 371,
+    "installer/sfx-stub/qtrade-sfx.patch": 324,
+    "src/qtrade_agent/adapters/qidian/org.py": 320,
+    "src/qtrade_agent/ossbox/institution_receiver.py": 311,
+    "src/qtrade_agent/pool_calibrate.py": 302
+  },
+  "change_from_initial": {
+    "effective": -1062,
+    "physical": -407
+  },
+  "gates": {
+    "agent": {
+      "status": 1,
+      "seconds": 1195.6,
+      "total": 4718,
+      "passed": 4717,
+      "failed": 1,
+      "errors": 0,
+      "skipped": 0,
+      "failure_classes": {
+        "AssertionError": 1
+      }
+    },
+    "win_linux": {
+      "status": 0,
+      "seconds": 193.1,
+      "total": 1697,
+      "passed": 1693,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 4,
+      "failure_classes": {}
+    },
+    "win_native": {
+      "status": 0,
+      "seconds": 156,
+      "actual_root_exists": false,
+      "passed": 1697,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "agent_baseline_failure_ids": [
+      "20ffdb10da7cb54a595aef6e13fde4776907244c04e3443fad187133fae0fad9"
+    ],
+    "agent_same_module_on_original": {
+      "status": 0,
+      "seconds": 11.9,
+      "total": 6,
+      "passed": 6,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "failure_classes": {}
+    },
+    "agent_same_module_on_final": {
+      "status": 0,
+      "seconds": 11.1,
+      "total": 6,
+      "passed": 6,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "failure_classes": {}
+    },
+    "agent_repeat": {
+      "status": 0,
+      "seconds": 956.9,
+      "total": 4718,
+      "passed": 4718,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "failure_classes": {}
+    },
+    "agent_repeat_baseline_failure_ids": [],
+    "source_fixtures": {
+      "compared": 508,
+      "groups": {
+        "console/mock/": 2,
+        "package-spec": 9,
+        "console/tests/": 76,
+        "installer/tests/": 82,
+        "tests/": 264,
+        "winagent/tests/": 75
+      },
+      "differences": []
+    },
+    "windows_live_source": {
+      "product_root": "C:\\Users\\anlin\\Desktop\\work",
+      "report_root": "C:\\Users\\anlin\\Desktop\\work\\outputs\\core-simplification-review-20261127",
+      "count": 510,
+      "listed": 510,
+      "differences": 0,
+      "inventory_sha256": "07523fb422da8fddc817616b74559e36434cc319c0ca951642c83e077e2e6410",
+      "documents": [],
+      "real_programdata_present": false
+    },
+    "original_ip_and_signing_probe": {
+      "cases": 498,
+      "digest": "c3afe9f81f993a7a08e2e89f659e935a5f220c624988b4895111c9ac8c916b4e"
+    },
+    "installer_wsl": {
+      "original": {
+        "pass": 257,
+        "failure": 12,
+        "skip": 52
+      },
+      "final": {
+        "pass": 259,
+        "failure": 12,
+        "skip": 69
+      },
+      "new": {
+        "pass": 2,
+        "skip": 17
+      },
+      "original_cases_same_status": true
+    },
+    "installer_windows": {
+      "original": {
+        "pass": 223,
+        "skip": 74,
+        "failure": 24
+      },
+      "final": {
+        "pass": 242,
+        "skip": 74,
+        "failure": 24
+      },
+      "new": {
+        "pass": 19
+      },
+      "original_cases_same_status": true
+    },
+    "installer_pester": {
+      "original": {
+        "pass": 1294,
+        "skip": 9,
+        "failure": 27
+      },
+      "final": {
+        "pass": 1301,
+        "skip": 9,
+        "failure": 27
+      },
+      "new": {
+        "pass": 7
+      },
+      "original_cases_same_status": true
+    },
+    "iscc": {
+      "status": 0,
+      "exists": true,
+      "seconds": 4,
+      "actual_root_exists": false,
+      "size": 2219118,
+      "sha256": "776eca7509176222c22cd5ba16bcd55da200e6ed65ab29cae0174b651b7893ba"
+    },
+    "entry_compatibility": {
+      "status": 0,
+      "seconds": 10.1,
+      "total": 55,
+      "passed": 55,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "failure_classes": {}
+    },
+    "package": {
+      "source": {
+        "agent": 14,
+        "win": 64,
+        "delivery": 18,
+        "edge": 51
+      },
+      "wheel": "qtrade_agent-0.1.0-py3-none-any.whl",
+      "wheel_sha256": "c72ea6a70c23cf1c282a17914c9df49313686fb3baf3e43315302f5fbc7a195c",
+      "wheel_api_files": 25,
+      "wheel_behavior": {
+        "agent": 14,
+        "win": 64,
+        "delivery": 18,
+        "edge": 51
+      }
+    },
+    "ui": {
+      "claim": "控制台等价精简与正常前端测试入口；既有故障单列。",
+      "comment_comparison": {
+        "canonicalization": "保留文本及次数，仅规范注释界定符和空白。",
+        "sources": {
+          "actual": {
+            "count": 840,
+            "distinct_missing_sha256": [],
+            "missing_from_actual": 0
+          },
+          "handoff": {
+            "count": 840,
+            "distinct_missing_sha256": [],
+            "missing_from_actual": 0
+          },
+          "initial": {
+            "count": 837,
+            "distinct_missing_sha256": [],
+            "missing_from_actual": 0
+          },
+          "prior": {
+            "count": 839,
+            "distinct_missing_sha256": [],
+            "missing_from_actual": 0
+          }
+        }
+      },
+      "first_setup_failure": {
+        "bounded_unverified": "对照验证了行为；未测真实机器上的触发概率或窗口时长。",
+        "case_id": "c7f1efe321390c4f1da2650ade9243b75594a4178d77aaff148383315e276f64",
+        "cause": "从设置页启动，在首次异步路由完成之前点击已经显示的首页入口，首次导航的 replaceState 会将 #/dash 覆写回 #/set。页面就绪后点击正常。",
+        "expected_route": "/dash",
+        "initial_and_final_three_trial_each": {
+          "navigation-timing-pristine-finalized": {
+            "artifact": {
+              "path": "overall-proof/overall-final/console-work/navigation-timing-pristine-finalized.json",
+              "sha256": "7cad0aef52ffcada512c7a273d1b5202af2c7687fcc2f733abcabc8e144c2c4c"
+            },
+            "observations": {
+              "initial-pristine": {
+                "afterReady": {
+                  "path": "/dash",
+                  "trials": 3
+                },
+                "beforeReady": {
+                  "path": "/set",
+                  "trials": 3
+                }
+              },
+              "verified-overall-finalized": {
+                "afterReady": {
+                  "path": "/dash",
+                  "trials": 3
+                },
+                "beforeReady": {
+                  "path": "/set",
+                  "trials": 3
+                }
+              }
+            }
+          },
+          "navigation-user-click-pristine-finalized": {
+            "artifact": {
+              "path": "overall-proof/overall-final/console-work/navigation-user-click-pristine-finalized.json",
+              "sha256": "6422365388256e5389e297a52f0ef8727d8e5c058f16383118710abbd97678b5"
+            },
+            "observations": {
+              "initial-pristine": {
+                "earlyVisibleClick": {
+                  "path": "/set",
+                  "trials": 3
+                },
+                "ordinaryVisibleClick": {
+                  "path": "/dash",
+                  "trials": 3
+                },
+                "readyVisibleClick": {
+                  "path": "/dash",
+                  "trials": 3
+                }
+              },
+              "verified-overall-finalized": {
+                "earlyVisibleClick": {
+                  "path": "/set",
+                  "trials": 3
+                },
+                "ordinaryVisibleClick": {
+                  "path": "/dash",
+                  "trials": 3
+                },
+                "readyVisibleClick": {
+                  "path": "/dash",
+                  "trials": 3
+                }
+              }
+            }
+          }
+        },
+        "initial_snapshot_path": "/tmp/qtrade-simplify-approved-ygj4bdhr/base",
+        "initial_source_and_qa": {
+          "path": "overall-proof/overall-final/console-work/pristine-files.json",
+          "sha256": "81689c227f1ca2c45e723e7f54e34ce46f101f68b7303fce36e322ecfa9a84fc"
+        },
+        "original_build_status": 0,
+        "received_route": "/set"
+      },
+      "frozen": {
+        "account_native_source_only_manifest": {
+          "path": "ui-cap-independent/native-final-account-source.json",
+          "sha256": "9044af3a075cdc57faf778eddf667fa93b0704253336b3faff42bed8838a0e60"
+        },
+        "account_six_product_sha256": {
+          "console/src/pages/acct/AcctNewPage.css": "78554c43bcc3e525aff98fc87f32b2f6d6dbb44c0e0321d334eacb37b6330200",
+          "console/src/pages/acct/AcctNewPage.vue": "f9a18cafe0c5043c84dbcafff2776392575ff1f5910cc0951d5c94f6f91f1801",
+          "console/src/pages/acct/WechatWizardSteps.vue": "9e672ba2022ab39a4903fce1f14e245e732e3af3cf68ed9b66e4a5be96eb0812",
+          "console/src/pages/acct/accountCreation.ts": "29d3f27bbb5be17f714c9662be924d81e731a5ca4bf57aae62ca2efb4f380543",
+          "console/src/pages/acct/wechatSetup.ts": "39d3ac89d6da5cd37d491d0fe4c54094d4ba3018f1c90d22687ba523827e9546",
+          "console/src/pages/acct/wizardState.ts": "fb83d73f118910c061ff4979cc5895a0d69f9c661284495b979274dcf243783e"
+        },
+        "actual_measured_product_source_files": 116,
+        "actual_renderer_source_files": 92,
+        "all_77_qa_hashes_preserved": true,
+        "all_inputs": {
+          "path": "overall-proof/overall-final/console-work/finalized-console-all-inputs.json",
+          "sha256": "1603a36cbce2890aab07f6f15031d12b90645ecb4ddfaa0c1380a999832a77c9"
+        },
+        "candidate": "verified-overall-finalized",
+        "console_files_source_config_mock_and_qa_identical": 197,
+        "four_qa_sha256": {
+          "console/tests/support/exported-type-source.ts": "b8537f303f18e23dca7288061ca023ad1296bf7d1dc150e1239948d9492d1809",
+          "console/tests/support/render-page-sections.ts": "37e64a71a91bc94bad52c3ac985f2dca3d9e54cc3beab5ad9bf13f731c5c73ac",
+          "console/tests/unit/mock-shape.spec.ts": "44a7cc3752c415257b62a5bf08f80bbc3e9488cda9cf206e959e320ed1b6ad45",
+          "console/vitest.config.ts": "1900ca26832ff6af5bcb750ac31e7979d829feb7266b0d3d7a308d25aa87f151"
+        },
+        "installed_package_or_real_account_tested": false,
+        "qa_delta_manifest": {
+          "path": "ui-cap-independent/full-qa-manifest.json",
+          "sha256": "5b1d9395e812c929a602b4b605a823e5169fd9dbc254d9c9e8448eeca1e4de45"
+        },
+        "tested_before_rename": "verified-overall-final"
+      },
+      "history": {
+        "blind_evidence_handling": "一次枚举产物时意外出现含用例标题的目录名；未读取用例正文，随后改为仅输出允许的运行枚举、数量和哈希。",
+        "setup_trace_distinct_failure_kept": [
+          "eeaa30e56db6a339302e0eff9df44b79b6aa8d26b906abdd764a161b4d9087fc"
+        ]
+      },
+      "initial_paging_failure": {
+        "assertion": "expect 期待字符串，实际为 null。最早源码及最终源码同一套件、同一哈希失败。",
+        "candidate_suite_sha256": "a17049bb01a955b326bfbd3dcb62f72f18ebc4f34a1a42363d4e31ce8f92429c",
+        "case_id": "9000cf5c50ffc5fe151e6d96437bad1efc19ac05f976ae3693f9b211073982de",
+        "initial_suite_sha256": "a17049bb01a955b326bfbd3dcb62f72f18ebc4f34a1a42363d4e31ce8f92429c",
+        "specific_runtime_cause_verified": false,
+        "suite": "paging.pw.mjs"
+      },
+      "negative_controls": {
+        "failed_ids": {
+          "path": "ui-cap-independent/overall-final-controls/negative-controls.json",
+          "sha256": "b3446e4ab04ddf509c4bceae54660d04f921b6447e56df4eeb56d1e000f7059d"
+        },
+        "groups": [
+          {
+            "final_failed": 3,
+            "kind": "field",
+            "old_failed": 3,
+            "same_failed_ids": true,
+            "selected": 25
+          },
+          {
+            "final_failed": 4,
+            "kind": "button",
+            "old_failed": 4,
+            "same_failed_ids": true,
+            "selected": 25
+          },
+          {
+            "final_failed": 33,
+            "kind": "event",
+            "old_failed": 33,
+            "same_failed_ids": true,
+            "selected": 58
+          },
+          {
+            "final_failed": 1,
+            "kind": "readonly",
+            "old_failed": 1,
+            "same_failed_ids": true,
+            "selected": 16
+          },
+          {
+            "final_failed": 4,
+            "kind": "remount",
+            "old_failed": 4,
+            "same_failed_ids": true,
+            "selected": 58
+          },
+          {
+            "final_failed": 7,
+            "kind": "first-password",
+            "old_failed": 7,
+            "same_failed_ids": true,
+            "selected": 14
+          },
+          {
+            "final_failed": 2,
+            "kind": "wechat-event",
+            "old_failed": 2,
+            "same_failed_ids": true,
+            "selected": 25
+          }
+        ]
+      },
+      "no_main_source_changes_by_verifier": true,
+      "normal_and_diagnostic_gates": {
+        "build": {
+          "path": "results/verified-overall-final-build.summary.json",
+          "seconds": 34.5,
+          "sha256": "1b08701e24e9ee1f969ecf4a9fefb66d9c15075fe75c5ee1413bb2195b8cda57",
+          "status": 0
+        },
+        "candidate_setup_suite": {
+          "errors": 0,
+          "failed": 1,
+          "failed_case_ids": [
+            "c7f1efe321390c4f1da2650ade9243b75594a4178d77aaff148383315e276f64"
+          ],
+          "failure_classes": {
+            "other": 1
+          },
+          "passed": 16,
+          "path": "results/verified-overall-final-pw-subset-independent.summary.json",
+          "seconds": 45.1,
+          "sha256": "80acb600f8c0b777ae3628b873ab4a24380100fc38eb3083c9c3dd4c3167a845",
+          "skipped": 0,
+          "status": 1,
+          "total": 17
+        },
+        "lint": {
+          "path": "results/verified-overall-final-lint.summary.json",
+          "seconds": 20.2,
+          "sha256": "0ac59624a3f812eaed4b2d6e20def1ea36f04c15a5ad1687417da55e50600ba0",
+          "status": 0
+        },
+        "old_verified_setup_suite": {
+          "errors": 0,
+          "failed": 1,
+          "failed_case_ids": [
+            "c7f1efe321390c4f1da2650ade9243b75594a4178d77aaff148383315e276f64"
+          ],
+          "failure_classes": {
+            "other": 1
+          },
+          "passed": 16,
+          "path": "results/verified-product-final-pw-subset-overall-final-original.summary.json",
+          "seconds": 49.0,
+          "sha256": "dc70f69534df1152becd282dd45e6ffba9926cd372bbd5380388bf9f8d537543",
+          "skipped": 0,
+          "status": 1,
+          "total": 17
+        },
+        "paging_candidate": {
+          "errors": 0,
+          "failed": 1,
+          "failed_case_ids": [
+            "9000cf5c50ffc5fe151e6d96437bad1efc19ac05f976ae3693f9b211073982de"
+          ],
+          "failure_classes": {
+            "other": 1
+          },
+          "passed": 3,
+          "path": "results/verified-overall-finalized-pw-subset-pager.summary.json",
+          "seconds": 21.7,
+          "sha256": "524fa877d45e7753dae52bd159f4380e1725981ba41ba5771db667e347ef6913",
+          "skipped": 0,
+          "status": 1,
+          "total": 4
+        },
+        "paging_initial": {
+          "errors": 0,
+          "failed": 1,
+          "failed_case_ids": [
+            "9000cf5c50ffc5fe151e6d96437bad1efc19ac05f976ae3693f9b211073982de"
+          ],
+          "failure_classes": {
+            "other": 1
+          },
+          "passed": 3,
+          "path": "results/verified-overall-pristine-console-pw-subset-pager.summary.json",
+          "seconds": 26.2,
+          "sha256": "6715a70ddd538a5f691296590c8347a920a37382455e876146aac6fddd47cd95",
+          "skipped": 0,
+          "status": 1,
+          "total": 4
+        },
+        "pw_final_same_configuration": {
+          "errors": 0,
+          "failed": 1,
+          "failed_case_ids": [
+            "c7f1efe321390c4f1da2650ade9243b75594a4178d77aaff148383315e276f64"
+          ],
+          "failure_classes": {
+            "other": 1
+          },
+          "passed": 43,
+          "path": "results/verified-overall-finalized-pw-final-serial.summary.json",
+          "seconds": 161.0,
+          "sha256": "121632633fd434bec9eae50e2aac6c59f82b99427982ef224a3380b082934543",
+          "skipped": 0,
+          "status": 1,
+          "total": 44
+        },
+        "pw_first": {
+          "errors": 0,
+          "failed": 1,
+          "failed_case_ids": [
+            "c7f1efe321390c4f1da2650ade9243b75594a4178d77aaff148383315e276f64"
+          ],
+          "failure_classes": {
+            "other": 1
+          },
+          "passed": 43,
+          "path": "results/verified-overall-final-pw.summary.json",
+          "seconds": 179.9,
+          "sha256": "c238b2e279f16744d887f307a709aabfc0ef4afae742b25a42ad588b30aa1341",
+          "skipped": 0,
+          "status": 1,
+          "total": 44
+        },
+        "pw_first_after_rename": {
+          "errors": 0,
+          "failed": 1,
+          "failed_case_ids": [
+            "9000cf5c50ffc5fe151e6d96437bad1efc19ac05f976ae3693f9b211073982de"
+          ],
+          "failure_classes": {
+            "other": 1
+          },
+          "passed": 43,
+          "path": "results/verified-overall-finalized-pw.summary.json",
+          "seconds": 156.4,
+          "sha256": "e67917818c154eb6a11723a516eaa23150e5c416b08ed3b6547223fd085af8d3",
+          "skipped": 0,
+          "status": 1,
+          "total": 44
+        },
+        "pw_first_repeat": {
+          "errors": 0,
+          "failed": 1,
+          "failed_case_ids": [
+            "c7f1efe321390c4f1da2650ade9243b75594a4178d77aaff148383315e276f64"
+          ],
+          "failure_classes": {
+            "other": 1
+          },
+          "passed": 43,
+          "path": "results/verified-overall-final-pw-independent-repeat.summary.json",
+          "seconds": 116.8,
+          "sha256": "726c4915d2e16ceba5b5e1bfd807664e73f524143da67a175d5a7f375b9f99fe",
+          "skipped": 0,
+          "status": 1,
+          "total": 44
+        },
+        "rebuild_after_rename": {
+          "path": "results/verified-overall-finalized-build.summary.json",
+          "seconds": 40.5,
+          "sha256": "a1d2902c8fdf1ff9a1db2be98664cb081ff39b8787a3c1df5838f94217502574",
+          "status": 0
+        },
+        "setup_single": {
+          "errors": 0,
+          "failed": 1,
+          "failed_case_ids": [
+            "c7f1efe321390c4f1da2650ade9243b75594a4178d77aaff148383315e276f64"
+          ],
+          "failure_classes": {
+            "other": 1
+          },
+          "passed": 0,
+          "path": "results/verified-overall-final-pw-subset-single-control.summary.json",
+          "seconds": 21.2,
+          "sha256": "075b2c74dcbbb39203ff79d52a775a0adde16ecd40e5d3455b93467c0526b1df",
+          "skipped": 0,
+          "status": 1,
+          "total": 1
+        },
+        "setup_single_diagnostic_trace": {
+          "errors": 0,
+          "failed": 0,
+          "failed_case_ids": [],
+          "failure_classes": {},
+          "passed": 1,
+          "path": "results/verified-overall-final-pw-subset-route-trace.summary.json",
+          "seconds": 5.2,
+          "sha256": "9a506d890604b47e282fbfbc8597e35a8785146c8ea818e82ffdefb277d52ed1",
+          "skipped": 0,
+          "status": 0,
+          "total": 1
+        },
+        "setup_suite_trace": {
+          "errors": 0,
+          "failed": 1,
+          "failed_case_ids": [
+            "eeaa30e56db6a339302e0eff9df44b79b6aa8d26b906abdd764a161b4d9087fc"
+          ],
+          "failure_classes": {
+            "other": 1
+          },
+          "passed": 16,
+          "path": "results/verified-overall-final-pw-subset-order-trace.summary.json",
+          "seconds": 71.5,
+          "sha256": "404bbca2b44b2b5e52c29bebdd94b01e68589af82542efbc2ff20efd91090eff",
+          "skipped": 0,
+          "status": 1,
+          "total": 17
+        },
+        "types": {
+          "path": "results/verified-overall-final-types.summary.json",
+          "seconds": 35.8,
+          "sha256": "7aa4914d4c999b02e422f96562a5845fb4f484961c9f307f9a3f44727f687e52",
+          "status": 0
+        },
+        "unit": {
+          "errors": 0,
+          "failed": 0,
+          "failed_case_ids": [],
+          "failure_classes": {},
+          "passed": 740,
+          "path": "results/verified-overall-final-unit.summary.json",
+          "seconds": 73.4,
+          "sha256": "d4561eb2bd58492d60d5e51332f3050846a041872e2ef51eff0fc0c7dfb81ebc",
+          "skipped": 0,
+          "status": 0,
+          "total": 740
+        }
+      },
+      "privacy_and_render": {
+        "checkbox_after_each_click_disabled": [
+          true,
+          true,
+          false
+        ],
+        "five_stable_dom_and_style_digests": {
+          "checked": {
+            "count": 7,
+            "sha256": "7695b7af436340f0a59a0eef2d7d81b5d26e3b6ab79a408f45d3d0548f503724"
+          },
+          "confirm": {
+            "count": 5,
+            "sha256": "69456b1d5e57f0fb724ad0826fa87581a89ef0ec820b475f69ab569863556a79"
+          },
+          "module": {
+            "count": 6,
+            "sha256": "8e9f9536655e0464fc8e93a2d871e9e7d53855adb432304eaafcf50ec85db56b"
+          },
+          "review": {
+            "count": 7,
+            "sha256": "1d990a70a403aa610d20621a1b92f49bd5d3c938b3476213cd8068a06368e8bf"
+          },
+          "version": {
+            "count": 7,
+            "sha256": "15ed0489bc4289a2d7ef108feebc43c7964fb50e215399b592cd5f405af2dba5"
+          }
+        },
+        "production_chunk_sha256": "ac998e7637c3143539d031ff6f48db17a6e73ec4376c55f1873320e0b75d0e6f",
+        "runtime": {
+          "development": {
+            "artifact": {
+              "path": "ui-cap-independent/overall-final-independent-development-surface.json",
+              "sha256": "6d81abfaf16449d6ae6162f0b4d97dd6242db0f2ecb6e97a3241887feb4742c8"
+            },
+            "old_equals_final": true,
+            "properties": {
+              "child": [],
+              "enumerable": [
+                "stallTimer",
+                "flowActive",
+                "pageMounted",
+                "createPending",
+                "cancelRequested",
+                "startAccepted",
+                "firstSecret",
+                "secretDeadline",
+                "secretVersion",
+                "passwordAttempts",
+                "secretTimer",
+                "passwordRetryTimer"
+              ],
+              "parent": [],
+              "proxy": [],
+              "setup": [
+                "stallTimer",
+                "flowActive",
+                "pageMounted",
+                "createPending",
+                "cancelRequested",
+                "startAccepted",
+                "firstSecret",
+                "secretDeadline",
+                "secretVersion",
+                "passwordAttempts",
+                "secretTimer",
+                "passwordRetryTimer"
+              ]
+            }
+          },
+          "production": {
+            "artifact": {
+              "path": "ui-cap-independent/overall-final-independent-production-render.json",
+              "sha256": "4a906a7998ab4e4581ac3860e4b11d6382d9ba2c9fdb95f925a3a0685c42023f"
+            },
+            "old_equals_final": true,
+            "properties": {
+              "child": [],
+              "enumerable": [],
+              "parent": [],
+              "proxy": [],
+              "setup": []
+            }
+          }
+        }
+      },
+      "programdata_qtrade_exists_postcheck": false,
+      "public_contracts": {
+        "original": {
+          "nine_modules": {
+            "api/client.ts": {
+              "count": 14,
+              "equal": true
+            },
+            "api/http.ts": {
+              "count": 20,
+              "equal": true
+            },
+            "api/types.ts": {
+              "count": 74,
+              "definitionMismatch": [
+                "AccountStatePayload",
+                "Message",
+                "OssboxSettingsInput",
+                "SampleRow",
+                "SystemEnv"
+              ],
+              "equal": true,
+              "modelShape": [
+                "c4065db532e320e7bef9cd22ceb8442641615252c52cb29f1a77c1bad08b6ed0",
+                "8c9132115957bcdfbb0385b6c8a080e3eb615dddc545ce56569b84e0eeb38fee"
+              ]
+            },
+            "codec/stream.ts": {
+              "count": 23,
+              "equal": true
+            },
+            "i18n/zh-CN/codes.ts": {
+              "count": 55,
+              "equal": true,
+              "orderedDataAndIds": true,
+              "sha256": [
+                "e8dd5650c2045eb8699740d5869d4969dd89a03df04afdd5ae381f02f267ad05",
+                "e8dd5650c2045eb8699740d5869d4969dd89a03df04afdd5ae381f02f267ad05"
+              ]
+            },
+            "pages/screen/pointer.ts": {
+              "count": 11,
+              "equal": true
+            },
+            "stores/accounts.ts": {
+              "count": 1,
+              "equal": true
+            },
+            "stores/settings.ts": {
+              "count": 9,
+              "equal": true
+            },
+            "testids.ts": {
+              "count": 33,
+              "equal": true,
+              "orderedDataAndIds": true,
+              "sha256": [
+                "0ab6439c883ae4c362a32e48a0fe633e6947d382e7fd1ae7bcc3054eab0b10bf",
+                "0ab6439c883ae4c362a32e48a0fe633e6947d382e7fd1ae7bcc3054eab0b10bf"
+              ]
+            }
+          },
+          "source": {
+            "path": "overall-proof/overall-final/console-work/public-original.json",
+            "sha256": "ccaf536795c84e0dd4880605c96c4a94c30c8b558d6d4aefaeae980a16c56ca8"
+          },
+          "structural_type_check": {
+            "checks": 244,
+            "errors": 0,
+            "failures": [],
+            "programSha": "c8a2b778fbe20055afdf7d038c068acbf809b528fef0aa64ab168e4e8ea520d8",
+            "types": 61
+          }
+        },
+        "previous": {
+          "nine_modules": {
+            "api/client.ts": {
+              "count": 14,
+              "equal": true
+            },
+            "api/http.ts": {
+              "count": 20,
+              "equal": true
+            },
+            "api/types.ts": {
+              "count": 74,
+              "definitionMismatch": [
+                "Message",
+                "OssboxSettingsResponse",
+                "SystemEnv"
+              ],
+              "equal": true,
+              "modelShape": [
+                "5b2a7402624bcdfd6343b3c0e4b402c13c205e0f1d4bd356a649eb7121dfb5df",
+                "8c9132115957bcdfbb0385b6c8a080e3eb615dddc545ce56569b84e0eeb38fee"
+              ]
+            },
+            "codec/stream.ts": {
+              "count": 23,
+              "equal": true
+            },
+            "i18n/zh-CN/codes.ts": {
+              "count": 55,
+              "equal": true,
+              "orderedDataAndIds": true,
+              "sha256": [
+                "e8dd5650c2045eb8699740d5869d4969dd89a03df04afdd5ae381f02f267ad05",
+                "e8dd5650c2045eb8699740d5869d4969dd89a03df04afdd5ae381f02f267ad05"
+              ]
+            },
+            "pages/screen/pointer.ts": {
+              "count": 11,
+              "equal": true
+            },
+            "stores/accounts.ts": {
+              "count": 1,
+              "equal": true
+            },
+            "stores/settings.ts": {
+              "count": 9,
+              "equal": true
+            },
+            "testids.ts": {
+              "count": 33,
+              "equal": true,
+              "orderedDataAndIds": true,
+              "sha256": [
+                "0ab6439c883ae4c362a32e48a0fe633e6947d382e7fd1ae7bcc3054eab0b10bf",
+                "0ab6439c883ae4c362a32e48a0fe633e6947d382e7fd1ae7bcc3054eab0b10bf"
+              ]
+            }
+          },
+          "source": {
+            "path": "overall-proof/overall-final/console-work/public-previous.json",
+            "sha256": "13ca99c0b4b4a2f46200307fc110bb5c492b9a3c068c77c8418a04055ca2e086"
+          },
+          "structural_type_check": {
+            "checks": 244,
+            "errors": 0,
+            "failures": [],
+            "programSha": "14b95b559adb522daef92e302dc859f9099bba9e35102b94136332996ee69467",
+            "types": 61
+          }
+        }
+      },
+      "scope_count": {
+        "actual": {
+          "effective": 12043,
+          "files": 116,
+          "over300": 0,
+          "physical": 14718
+        },
+        "all_original_product_paths_retained": true,
+        "effective_change": -207,
+        "initial": {
+          "effective": 12250,
+          "files": 86,
+          "over300": 12,
+          "physical": 14889
+        },
+        "per_file_sha_and_counts": {
+          "path": "overall-proof/overall-final/console-work/inventory.json",
+          "sha256": "f2f24fa7811cc0915cddab30ca6b7dafb12acd7c5036a5a4f29d94b841bb8182"
+        },
+        "physical_change": -171,
+        "removed_intermediate_product_paths": [
+          "console/src/api/clients/accounts.ts",
+          "console/src/api/clients/messages.ts",
+          "console/src/api/http/binary.ts",
+          "console/src/api/http/json.ts",
+          "console/src/api/models/audit.ts",
+          "console/src/api/models/messages.ts",
+          "console/src/api/models/settings.ts",
+          "console/src/i18n/zh-CN/codes/mail.ts",
+          "console/src/i18n/zh-CN/codes/result.ts",
+          "console/src/pages/mail/reporting-error.ts",
+          "console/src/pages/screen/pointer/geometry.ts",
+          "console/src/pages/screen/pointer/relay.ts",
+          "console/src/testids/account-detail.ts",
+          "console/src/testids/audit.ts",
+          "console/src/testids/mail-environment.ts",
+          "console/src/testids/shell.ts"
+        ]
+      },
+      "verdict": "PARTIAL",
+      "whole_playwright_44_single_run": false
+    },
+    "installer_independent": {
+      "verdict": "PASS",
+      "scope": "frozen source, installer test regressions, W1 and fixed state helper, compiler and negative-path stub controls; no SFX packaging or installation",
+      "relative_to_previous": [
+        "installer/build/build.ps1",
+        "installer/engine/run-step.ps1",
+        "installer/tests/QTrade.Kernel.Resume.Tests.ps1",
+        "installer/tests/QTrade.Portability.BootstrapOrder.Tests.ps1",
+        "installer/tests/QTrade.Remediation20261102.Kernel.Tests.ps1",
+        "installer/tests/QTrade.StepTransition.Tests.ps1"
+      ],
+      "wave_manifest_sha256": "e517168cde23f1e40fee2d8e4852c9c3b00851e26bae200c3c8a489bd5481ff4",
+      "inventory_sha256": "7c437092896dc58861bfee64e40d7b6a8259f1dbe74a18b1008b5cabc63dc913",
+      "frozen_files_including_tests": 168,
+      "qualified_source_paths_matching_native": 168,
+      "build_sha256": "996507820f9c06f5092b4132ede3b6f9da834bc9a845318704e4c4a5f36493f4",
+      "run_step_sha256": "748a5231a7174ae487be0ae55ff716edffbac3ea71150d8f441cd3522b32612f",
+      "new_qa_manifest_sha256": "73af6a4ba5ccdbb9de7e756f37738e9b7ca47790b232923557725af220ef2a5c",
+      "preserved_tests_except_three_loader_additions": true,
+      "raw_exits": {
+        "linux_python": 1,
+        "windows_python": 1,
+        "windows_pester": 1
+      },
+      "gates": {
+        "wsl": {
+          "base_n": 321,
+          "base": {
+            "passed": 257,
+            "failed": 12,
+            "skipped": 52,
+            "errors": 0
+          },
+          "current_n": 340,
+          "current": {
+            "passed": 259,
+            "failed": 12,
+            "skipped": 69,
+            "errors": 0
+          },
+          "baseline_state_changes": [],
+          "added": {
+            "passed": 2,
+            "failed": 0,
+            "skipped": 17,
+            "errors": 0
+          },
+          "new_ids": [
+            "01af2425b70d57605f6afd24100624b4a423365ee825d207fb0a10bc6ffba348",
+            "0966a9e2a303355ddb5d07a5174513b4d76a3bd1f5c411017c08dcab70fb7a22",
+            "217476bb67e262b0698c3c8f03e8411593ccae94ddcd6bab8240896db7febc42",
+            "2898c03092546bd7d0e0d5df1619f15a4abcc48d1974b94f80a2d4ac91050e3e",
+            "2d93803182bcd1d6aaa53338ea6e21644f5db77efa396423f9e2484442fe5394",
+            "3308e08eaba28c3c7453fceaa208de1a9e4252cf734a6d911cf58a0bf1373fe6",
+            "367aa3b7ba96652cb0afa893608e646bb77f43c91205b16a60a1a996c960d427",
+            "38a67046505df77fa22985011da88fdbe90f4fbf57e858652dda7b57a1b3493a",
+            "6a06a1f1e8faa75406da3bcf40aa4691c726b3c595fdb56dfb41a22f9f59518d",
+            "6f213861a856b9e800c25db788d06961c942e205f94901ea8592c672c5f83f07",
+            "8685f3a185ef7050437fc8c1af8b3101cac1d2fd8343bb5dee9130b5fa78c130",
+            "8fb382e64f197fa70447b63b48c605d4896abb14d9574007428360127230c1d2",
+            "9e7d9d6c24e264ba207c56abb8be425ec6844b9c15249bba8e35c2f31de948f5",
+            "d965c94a9e764c56569b15e556a0f742c4a56ebec4f94cf34e64dd25fe2d083d",
+            "ddba30c9b5e42ecce145ed276eaffa6ffcd95aa43b7b9207bdc42eb77d8e36cd",
+            "debc7e5059c4ed464d4f28a2e1e239f84e723cc1fcc293ac2eb7666ec2fd6377",
+            "f2a5babf711de3870bedb81447b364d46cb04115ff2ffbf8ca093db853621c7b",
+            "f8dcaed72d3ec6fafa0589b5b475a757ed19b30d47c31a2b5f727037d65e30ae",
+            "f9608848bffa6427230f9bb68de6c166d8b74331af5d18a4f8201413bd502661"
+          ],
+          "xml_sha256": "8477b82cfabca192fa9acf36b957685d0c48da40ec63b4ed5dffa77b72549ccc",
+          "report": "/tmp/qtrade-remaining-tGzdMgkf/results/verified-overall-finalized-installer.xml"
+        },
+        "win": {
+          "base_n": 321,
+          "base": {
+            "passed": 223,
+            "failed": 24,
+            "skipped": 74,
+            "errors": 0
+          },
+          "current_n": 340,
+          "current": {
+            "passed": 242,
+            "failed": 24,
+            "skipped": 74,
+            "errors": 0
+          },
+          "baseline_state_changes": [],
+          "added": {
+            "passed": 19,
+            "failed": 0,
+            "skipped": 0,
+            "errors": 0
+          },
+          "new_ids": [
+            "01af2425b70d57605f6afd24100624b4a423365ee825d207fb0a10bc6ffba348",
+            "0966a9e2a303355ddb5d07a5174513b4d76a3bd1f5c411017c08dcab70fb7a22",
+            "217476bb67e262b0698c3c8f03e8411593ccae94ddcd6bab8240896db7febc42",
+            "2898c03092546bd7d0e0d5df1619f15a4abcc48d1974b94f80a2d4ac91050e3e",
+            "2d93803182bcd1d6aaa53338ea6e21644f5db77efa396423f9e2484442fe5394",
+            "3308e08eaba28c3c7453fceaa208de1a9e4252cf734a6d911cf58a0bf1373fe6",
+            "367aa3b7ba96652cb0afa893608e646bb77f43c91205b16a60a1a996c960d427",
+            "38a67046505df77fa22985011da88fdbe90f4fbf57e858652dda7b57a1b3493a",
+            "6a06a1f1e8faa75406da3bcf40aa4691c726b3c595fdb56dfb41a22f9f59518d",
+            "6f213861a856b9e800c25db788d06961c942e205f94901ea8592c672c5f83f07",
+            "8685f3a185ef7050437fc8c1af8b3101cac1d2fd8343bb5dee9130b5fa78c130",
+            "8fb382e64f197fa70447b63b48c605d4896abb14d9574007428360127230c1d2",
+            "9e7d9d6c24e264ba207c56abb8be425ec6844b9c15249bba8e35c2f31de948f5",
+            "d965c94a9e764c56569b15e556a0f742c4a56ebec4f94cf34e64dd25fe2d083d",
+            "ddba30c9b5e42ecce145ed276eaffa6ffcd95aa43b7b9207bdc42eb77d8e36cd",
+            "debc7e5059c4ed464d4f28a2e1e239f84e723cc1fcc293ac2eb7666ec2fd6377",
+            "f2a5babf711de3870bedb81447b364d46cb04115ff2ffbf8ca093db853621c7b",
+            "f8dcaed72d3ec6fafa0589b5b475a757ed19b30d47c31a2b5f727037d65e30ae",
+            "f9608848bffa6427230f9bb68de6c166d8b74331af5d18a4f8201413bd502661"
+          ],
+          "xml_sha256": "7e76dcc56326212ebdeae1b938fbec767240923658bf1b508ae3b3a3fe248511",
+          "report": "/mnt/d/qtrade-rem-tGzd/verified-overall-finalized-installer-all.xml"
+        },
+        "pester": {
+          "base_n": 1330,
+          "base": {
+            "passed": 1294,
+            "failed": 27,
+            "skipped": 9,
+            "errors": 0
+          },
+          "current_n": 1337,
+          "current": {
+            "passed": 1301,
+            "failed": 27,
+            "skipped": 9,
+            "errors": 0
+          },
+          "baseline_state_changes": [],
+          "added": {
+            "passed": 7,
+            "failed": 0,
+            "skipped": 0,
+            "errors": 0
+          },
+          "new_ids": [
+            "2ea9b2e087174a90797418d6328a8f61da257aea0aa3924afb472dab289b18f0",
+            "5c4eb382b20eed5949ee09351ee50a8b5041ac6ca7e7ef8117a72ea58af37000",
+            "692c3a5161bdaa364470d4f1e0efa63ae5c5f41bda6d7be1138d18edb8c77d2e",
+            "868b2462666da0d920dd9c96d4549ff67b62b116c7966621e4db2e5f09bf8c82",
+            "9f3f43e996a26434031bcf433bcc228adb4f6253d0dc452de6e6d75f3ea726ed",
+            "b1fcae036c9c0d68e44a3884ba2ab58e80e265880ce20fabb9546fc5ac42c8dd",
+            "f9734ba32b0e63ed1082e7d27a67bc131dee75e4f6f3e5d3c17ddd529eda5f81"
+          ],
+          "xml_sha256": "6b125e6a973fd69068421872650e6dcd3c07cf23bacde7e2b7b42be7d1a6641e",
+          "report": "/mnt/d/qtrade-rem-tGzd/overall-finalized-pester.xml"
+        }
+      },
+      "parse": {
+        "total": 101,
+        "production": 46,
+        "errors": 0
+      },
+      "signing_distribution": {
+        "engine_plan": 32,
+        "part_scripts_in_actual_plan_and_both_masks": 9
+      },
+      "state_regression": {
+        "clean": {
+          "Success": 7
+        },
+        "mutants": {
+          "reverse": [
+            "5c4eb382b20eed5949ee09351ee50a8b5041ac6ca7e7ef8117a72ea58af37000",
+            "692c3a5161bdaa364470d4f1e0efa63ae5c5f41bda6d7be1138d18edb8c77d2e",
+            "9f3f43e996a26434031bcf433bcc228adb4f6253d0dc452de6e6d75f3ea726ed",
+            "f9734ba32b0e63ed1082e7d27a67bc131dee75e4f6f3e5d3c17ddd529eda5f81"
+          ],
+          "note": [
+            "2ea9b2e087174a90797418d6328a8f61da257aea0aa3924afb472dab289b18f0",
+            "b1fcae036c9c0d68e44a3884ba2ab58e80e265880ce20fabb9546fc5ac42c8dd"
+          ],
+          "write-fail": [
+            "f9734ba32b0e63ed1082e7d27a67bc131dee75e4f6f3e5d3c17ddd529eda5f81"
+          ],
+          "early": [
+            "9f3f43e996a26434031bcf433bcc228adb4f6253d0dc452de6e6d75f3ea726ed"
+          ]
+        }
+      },
+      "encoding": {
+        "w1_scripts": 96,
+        "native_synthetic": 17,
+        "real_exit_pairs": {
+          "base-old-bom": {
+            "exit": 1,
+            "encoding_accepted": true,
+            "next_gate_interlock": true,
+            "ok": true
+          },
+          "base-old-ascii": {
+            "exit": 1,
+            "encoding_accepted": false,
+            "next_gate_interlock": false,
+            "ok": true
+          },
+          "base-new-ascii": {
+            "exit": 1,
+            "encoding_accepted": false,
+            "next_gate_interlock": false,
+            "ok": true
+          },
+          "base-new-bom": {
+            "exit": 1,
+            "encoding_accepted": true,
+            "next_gate_interlock": true,
+            "ok": true
+          },
+          "base-new-utf8": {
+            "exit": 1,
+            "encoding_accepted": false,
+            "next_gate_interlock": false,
+            "ok": true
+          },
+          "final-old-bom": {
+            "exit": 1,
+            "encoding_accepted": true,
+            "next_gate_interlock": true,
+            "ok": true
+          },
+          "final-old-ascii": {
+            "exit": 1,
+            "encoding_accepted": false,
+            "next_gate_interlock": false,
+            "ok": true
+          },
+          "final-new-ascii": {
+            "exit": 1,
+            "encoding_accepted": true,
+            "next_gate_interlock": true,
+            "ok": true
+          },
+          "final-new-bom": {
+            "exit": 1,
+            "encoding_accepted": false,
+            "next_gate_interlock": false,
+            "ok": true
+          },
+          "final-new-utf8": {
+            "exit": 1,
+            "encoding_accepted": false,
+            "next_gate_interlock": false,
+            "ok": true
+          }
+        }
+      },
+      "stub_modes": {
+        "default": {
+          "exit": 1,
+          "g1": true,
+          "g1b": true,
+          "g2": true,
+          "g5": true,
+          "official_disabled": false,
+          "unsafe_stub": true,
+          "stage_token_rejected": false,
+          "argument_rejected": false,
+          "real_absent": true
+        },
+        "auto": {
+          "exit": 1,
+          "g1": true,
+          "g1b": true,
+          "g2": true,
+          "g5": true,
+          "official_disabled": false,
+          "unsafe_stub": true,
+          "stage_token_rejected": false,
+          "argument_rejected": false,
+          "real_absent": true
+        },
+        "qtrade": {
+          "exit": 1,
+          "g1": true,
+          "g1b": true,
+          "g2": true,
+          "g5": true,
+          "official_disabled": false,
+          "unsafe_stub": true,
+          "stage_token_rejected": false,
+          "argument_rejected": false,
+          "real_absent": true
+        },
+        "official": {
+          "exit": 1,
+          "g1": false,
+          "g1b": false,
+          "g2": false,
+          "g5": false,
+          "official_disabled": true,
+          "unsafe_stub": false,
+          "stage_token_rejected": false,
+          "argument_rejected": false,
+          "real_absent": true
+        },
+        "outside-set": {
+          "exit": 1,
+          "g1": false,
+          "g1b": false,
+          "g2": false,
+          "g5": false,
+          "official_disabled": false,
+          "unsafe_stub": false,
+          "stage_token_rejected": false,
+          "argument_rejected": true,
+          "real_absent": true
+        },
+        "stock-under-qtrade": {
+          "exit": 1,
+          "g1": true,
+          "g1b": true,
+          "g2": true,
+          "g5": true,
+          "official_disabled": false,
+          "unsafe_stub": true,
+          "stage_token_rejected": false,
+          "argument_rejected": false,
+          "real_absent": true
+        },
+        "previous-valid": {
+          "exit": 1,
+          "g1": true,
+          "g1b": true,
+          "g2": true,
+          "g5": true,
+          "official_disabled": false,
+          "unsafe_stub": true,
+          "stage_token_rejected": false,
+          "argument_rejected": false,
+          "real_absent": true
+        },
+        "previous-official": {
+          "exit": 1,
+          "g1": false,
+          "g1b": false,
+          "g2": false,
+          "g5": false,
+          "official_disabled": true,
+          "unsafe_stub": false,
+          "stage_token_rejected": false,
+          "argument_rejected": false,
+          "real_absent": true
+        },
+        "bad-staging-token": {
+          "exit": 1,
+          "g1": true,
+          "g1b": true,
+          "g2": true,
+          "g5": true,
+          "official_disabled": false,
+          "unsafe_stub": false,
+          "stage_token_rejected": true,
+          "argument_rejected": false,
+          "real_absent": true
+        },
+        "unknown-config-key": {
+          "exit": 1,
+          "g1": true,
+          "g1b": true,
+          "g2": true,
+          "g5": true,
+          "official_disabled": false,
+          "unsafe_stub": false,
+          "stage_token_rejected": false,
+          "argument_rejected": false,
+          "real_absent": true
+        }
+      },
+      "assembly_guard_executed_without_concatenation": [
+        {
+          "accepted": false,
+          "stage4_call_and_failure_branch_extracted": true,
+          "asset": "qtrade",
+          "version": "previous",
+          "native_parser_errors": 0
+        },
+        {
+          "accepted": false,
+          "stage4_call_and_failure_branch_extracted": true,
+          "asset": "stock",
+          "version": "previous",
+          "native_parser_errors": 0
+        },
+        {
+          "accepted": false,
+          "stage4_call_and_failure_branch_extracted": true,
+          "asset": "qtrade",
+          "version": "final",
+          "native_parser_errors": 0
+        },
+        {
+          "accepted": false,
+          "stage4_call_and_failure_branch_extracted": true,
+          "asset": "stock",
+          "version": "final",
+          "native_parser_errors": 0
+        }
+      ],
+      "sfx_assets": {
+        "QTradeSD.sfx": {
+          "source_sha256": "f2695bf019f4a480bf3840649e1e9ae42be13916cf77bec200bf27361dd42461",
+          "size": 207872
+        },
+        "7zSD.sfx": {
+          "source_sha256": "436be3c4bada675a682802929384b548100f710b3ceaa87c9b2c7150963346b8",
+          "size": 126976
+        }
+      },
+      "stub_positive_witness": "UNVERIFIED",
+      "sfx_reason": "Current staged binary lacks the secure staging marker and was rejected by both snapshots. No positive production-package or install acceptance.",
+      "iscc": {
+        "status": 0,
+        "exists": true,
+        "seconds": 4,
+        "actual_root_exists": false,
+        "size": 2219118,
+        "sha256": "776eca7509176222c22cd5ba16bcd55da200e6ed65ab29cae0174b651b7893ba"
+      },
+      "programdata_absent": true,
+      "previous_failing_case_now_passes": "50f6fab108f2cca194c2f6b153adc934516869536d9a5f54668973494700bd0d",
+      "official_error_exact": true,
+      "old_comment_and_source_line_audit": {
+        "installer/build/build.ps1": {
+          "old_bom": true,
+          "new_bom": true,
+          "matched_line_eol_flips": 0
+        },
+        "installer/engine/run-step.ps1": {
+          "old_bom": true,
+          "new_bom": true,
+          "matched_line_eol_flips": 0
+        },
+        "all_old_product_comment_tokens_lost_vs_w": 0,
+        "compared_production_files": 46,
+        "old_token_count": 1029,
+        "new_token_count": 1029
+      },
+      "two_cross_domain_compatibility_cases": {
+        "c9dd11a3d25f": "passed",
+        "3a5f3e92c3e0": "passed"
+      },
+      "real_stub_asset_failures": [
+        {
+          "file": "QTradeSD.sfx",
+          "ok": false,
+          "problems": 1,
+          "secure_marker_missing": 1,
+          "hash": "F2695BF019F4A480BF3840649E1E9AE42BE13916CF77BEC200BF27361DD42461"
+        },
+        {
+          "file": "7zSD.sfx",
+          "ok": false,
+          "problems": 4,
+          "secure_marker_missing": 1,
+          "hash": "436BE3C4BADA675A682802929384B548100F710B3CEAA87C9B2C7150963346B8"
+        }
+      ],
+      "initial_failed_report": "/tmp/qtrade-remaining-tGzdMgkf/overall-proof/overall-final/installer-independent.json",
+      "initial_failed_report_sha256": "2a94603d2ebf4303ff088eccfe3fea55ecb8112a472483ef58f08a33512be9eb"
+    },
+    "recover": {
+      "cases": 31,
+      "code": 0,
+      "drift": 0,
+      "errors": 0,
+      "failed": 0,
+      "import_report_exit": 0,
+      "imports": 60,
+      "passed": 31,
+      "seconds": 35.8,
+      "skipped": 0
+    },
+    "backlog": {
+      "status": 0,
+      "seconds": 55.7,
+      "total": 48,
+      "passed": 48,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "failure_classes": {}
+    },
+    "actual_programdata_absent": true
+  },
+  "source_evidence": {
+    "REVIEW.md": "6e970191451416da94be3800e309d79af7c279069d211fe9ae8f092f010347b1",
+    "actual-workspace-entrypoints.json": "8f30803eec2bf6e30797cfea4946b89c452fd21a456223b215caf90295838285",
+    "api-verification.json": "13ead9d1d7feec9ea7f24ebedaddf50de057b94a7dedb3785f42f6903c167c90",
+    "apply-preflight.json": "c7efbe8bc31cd0c18bf4318010dbbb54dd007a866d4a7ae8720246ee36406725",
+    "channel-differential.json": "36cf4f983e396a019039b45353ad47bbe9b118e3c6031eb0661328aceb77514a",
+    "collector-services.json": "234780445e35e431e319c42e465bf046503963876f18b2bc871012675d57b58d",
+    "comments.json": "a7b4f668d57eb53feff18b52d76ed0b1d5f7a7e78d9735ecb97e243a2399723e",
+    "console-developer.json": "f8de8404efa60d46bf62600088d17520ea90394f98b28e75b715d8bbd2727717",
+    "console-independent.json": "07911d39ab07e2fc0758391876c0b54a3134997499d0ba9a2497f72b098f5bab",
+    "data-comments.json": "796b5fa77b198bd289194c6a4a6fe351a226f2acca177b91a178afc1576dd897",
+    "data-handoff.json": "5331f703047f9ae103c5174c54d1ad55610e6293c987be46d5fd6e76122abb52",
+    "data-source.json": "1e41194f12c9fbe2b1ece2b08729fb6d767e12e5c0fcf7f8ec29c8a3b3e61fa2",
+    "installer-independent.json": "bb278e84a7dcf21e37f4a1d3442b2b554dc6f4d7d2aa18d465d9d4cfe8850676",
+    "installer-merge.json": "1b16195a1b04a5af32d466a323bf5c7d64ac337272c834967f648b634aa2ec53",
+    "inventory.json": "ee05c6ff82990e195fbb85b46e01a2a48891301c0ec6d8b62d7b9f5b0872b5f1",
+    "metrics.json": "cbc2364424a50edd1a2da00b29a2bee95c3b95871f993b3385806bdcf7fa4ab7",
+    "network-policy-and-provider.json": "9efbfeb229ac5d7185154e0e0b47e84da9ae61da17202b71c23e5903b61facfa",
+    "notes_quality.json": "a07ea37c53bba73888d7de44f96cb4ee60f946c50e4d992c2a0df24d415a8e87",
+    "package.json": "f60c583f9085da45e33db5cb859d9781ed01e4d4275e976c8f4c3a1ff54d9bc2",
+    "product-files.json": "e517168cde23f1e40fee2d8e4852c9c3b00851e26bae200c3c8a489bd5481ff4",
+    "readback.json": "eea9d70854c8687433714e9815a2877af664d70e229ecef57b0a6dd49595a5f3",
+    "refinements.json": "248341d97fd83136a5a262742d76a9f314fa3c4c3e6b4997d09b1e9d56e913e6",
+    "test-input-parity.json": "4a2a1098c7f7d2a6596c7f7ed13bb7af9d5ad6b0099d2367f6a12c5d6461842d",
+    "transition-independent.json": "68ab10d76048d70b30efc2aacce24d83afbf2d62b1940f7c5433ebedc0c2ad87",
+    "transition-qa-files.json": "73af6a4ba5ccdbb9de7e756f37738e9b7ca47790b232923557725af220ef2a5c",
+    "windows-injection-corrected.json": "2d6131818743d6e9cd5647ad4b1e79554ddde1537209345e4185572553a98607",
+    "windows-injection-history.json": "0166b60fe57e35b0cec9b6832ba7f4a04a61cf5e65e04643db413fd8203d6f3e",
+    "windows-operations.json": "196ee667701da3e18889459f7c68462782d9357ae9757f62dffa1f7a18223985",
+    "windows-source-readback.json": "e0a3b821cb19da784e7790423796583c3c29dd5f1293c5d98769301f7cd57deb"
+  }
+}

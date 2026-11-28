@@ -1,0 +1,68 @@
+{
+  "candidates": {
+    "cap-v": {
+      "paths": 5,
+      "sha256": "ec98c4c4609d043e564e10b8fcda71bb6b1f7f3dfb42d3b26ab9d8ed2f5b1295",
+      "net": -10
+    },
+    "cap-vn": {
+      "paths": 7,
+      "sha256": "eb06856939e4992040548fa5d9ef60d3faebe8362d1119b19b4b94fd8531a29a",
+      "net": -9
+    }
+  },
+  "verification": {
+    "check-v.out": [
+      "OK Preflight same exported names, signatures and comments count 32",
+      "OK WinAgent same exported names, signatures and comments count 21",
+      "OK Sfx same exported names, signatures and comments count 44",
+      "SFX patch synthetic cases=60 ok=16 error=44"
+    ],
+    "check-vn.out": [
+      "Native identical functions=55 comments=52 export declaration unchanged"
+    ],
+    "preflight-v.out": [
+      "Preflight synthetic 48 cases success=24 expected errors=24",
+      "SFX manifest match 5 cases same"
+    ],
+    "portable-vn.out": [
+      "QtPart-Preflight-Facts.ps1 present=0 empty=1 missing=1",
+      "QtPart-WinAgent-Bootstrap.ps1 present=0 empty=1 missing=1",
+      "QtPart-Native-IO.ps1 present=0 empty=1 missing=1"
+    ]
+  },
+  "run_step": {
+    "unchanged_vs_base": true,
+    "unicode_dispatch_arms": 16,
+    "effective": 859,
+    "ascii_dispatch_arms": 5,
+    "ascii_effective": 90,
+    "old_broken_command_resolutions": 41
+  },
+  "inno": {
+    "unicode_functions": 20,
+    "effective": 793,
+    "current_cur_step_changed_effective": 215,
+    "direct_stage_negative_checks": 11
+  },
+  "native": {
+    "unicode_functions": 20,
+    "unicode_lines": 251,
+    "fixed_os_functions": 16,
+    "fixed_os_lines": 109,
+    "disjoint_current_function_lines": 360
+  },
+  "build": {
+    "effective": 602,
+    "ascii_function_lines": 38,
+    "non_ascii_function_lines": 54,
+    "presign_source_body_matches_base": true
+  },
+  "excluded": [
+    "real installation",
+    "engine or WinAgent EXE",
+    "live services",
+    "QA edits",
+    "repository test source"
+  ]
+}

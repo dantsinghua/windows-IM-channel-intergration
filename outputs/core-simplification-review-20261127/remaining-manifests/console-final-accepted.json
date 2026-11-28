@@ -1,0 +1,488 @@
+{
+  "baseline": "verified-ui-mail-cap",
+  "candidate": "verified-ui-native-private",
+  "initial_vitest_failure_retained": {
+    "case_id": "e1b4bf9e230973de4cfa737a9c2c35ce5ac73e65c12ec1bfa259eb0640201f71",
+    "cause": "未确定；原参数重跑全量通过，新旧定向均通过，保留首轮失败。",
+    "identical_baseline_and_candidate_files": {
+      "console/electron/main/local-metrics.ts": "33b57114dea1e51e341c81dfc5e1a1c654a0eafb94d56ac19397bda579a640af",
+      "console/src/composables/useLocalMetrics.ts": "704624700fd6b53f8beeb00eabc634eb1183c0251db45597c1302bd52799c719",
+      "console/src/types/local-metrics.ts": "277fb0379f2301936a8473fc907e150b0b6ca6ad3a5d7e941ac9a053d1dcebba",
+      "console/tests/unit/local-metrics.spec.ts": "15d3fcf9262da0dc380ccfd4f7e193bdba863f9046bdbe9ebf7a554f3aff5be5"
+    },
+    "suite": "local-metrics.spec.ts"
+  },
+  "normal_entry_gates": {
+    "build": {
+      "path": "results/verified-ui-native-private-build.summary.json",
+      "result": {
+        "seconds": 34.1,
+        "status": 0
+      },
+      "sha256": "1d3b390685ee2c3ea2ac7f9bbd019bf62dca024e281b1bf501506b62342f62aa"
+    },
+    "lint": {
+      "path": "results/verified-ui-native-private-lint.summary.json",
+      "result": {
+        "seconds": 26.1,
+        "status": 0
+      },
+      "sha256": "c259a7a011173bf440223e0a753b98ab87ea9ef7e6681468c979b6382742bc92"
+    },
+    "playwright": {
+      "path": "results/verified-ui-native-private-pw.summary.json",
+      "result": {
+        "errors": 0,
+        "failed": 0,
+        "failure_classes": {},
+        "passed": 44,
+        "seconds": 176.0,
+        "skipped": 0,
+        "status": 0,
+        "total": 44
+      },
+      "sha256": "99e685693218fe6261db1939216611a654916d5489aebe9ef32932d57a8c4b90"
+    },
+    "typecheck": {
+      "path": "results/verified-ui-native-private-types.summary.json",
+      "result": {
+        "seconds": 34.9,
+        "status": 0
+      },
+      "sha256": "eeb165749d3d94b218d40b8152de0a79a000cd21c1e6e6fd8fb66ba61945e8c9"
+    },
+    "vitest_failed_suite_baseline": {
+      "path": "results/verified-ui-mail-cap-unit-subset-local-metrics-control.summary.json",
+      "result": {
+        "errors": 0,
+        "failed": 0,
+        "failure_classes": {},
+        "passed": 18,
+        "seconds": 1.5,
+        "skipped": 0,
+        "status": 0,
+        "total": 18
+      },
+      "sha256": "6a99437ab399612fcf6e3ef234031f4b4fdb29825f88721c8e02f1845043f4f2"
+    },
+    "vitest_failed_suite_repeat": {
+      "path": "results/verified-ui-native-private-unit-subset-local-metrics-repeat.summary.json",
+      "result": {
+        "errors": 0,
+        "failed": 0,
+        "failure_classes": {},
+        "passed": 18,
+        "seconds": 1.4,
+        "skipped": 0,
+        "status": 0,
+        "total": 18
+      },
+      "sha256": "5f54bba7d843134df65d54a0ef32818d979dbea1acdf98e175dc61d5d097a10a"
+    },
+    "vitest_first": {
+      "path": "results/verified-ui-native-private-unit.summary.json",
+      "result": {
+        "errors": 0,
+        "failed": 1,
+        "failure_classes": {
+          "AssertionError": 1
+        },
+        "passed": 739,
+        "seconds": 81.2,
+        "skipped": 0,
+        "status": 1,
+        "total": 740
+      },
+      "sha256": "84ca975445016be499a89eb8f34650181bd1c7d617fe3ab5399c8520a424cd75"
+    },
+    "vitest_repeat": {
+      "path": "results/verified-ui-native-private-unit-independent-repeat.summary.json",
+      "result": {
+        "errors": 0,
+        "failed": 0,
+        "failure_classes": {},
+        "passed": 740,
+        "seconds": 49.1,
+        "skipped": 0,
+        "status": 0,
+        "total": 740
+      },
+      "sha256": "0991f75eb8fa17a11564831e363fa66ea19f2662e059002ee26a1f84c1f99723"
+    }
+  },
+  "normal_script_entrypoints": {
+    "playwright": [
+      "npm run test:pw",
+      "playwright test -c tests/e2e-pw",
+      "--reporter=junit"
+    ],
+    "unit": [
+      "npm test",
+      "vitest run",
+      "--minWorkers=1",
+      "--maxWorkers=3",
+      "--reporter=junit"
+    ]
+  },
+  "original_assertions_mutant_controls": {
+    "file": {
+      "path": "ui-cap-independent/native-final-controls/negative-controls.json",
+      "sha256": "b3446e4ab04ddf509c4bceae54660d04f921b6447e56df4eeb56d1e000f7059d"
+    },
+    "result": {
+      "button": {
+        "failed_ids_sha256": "677284effb6fcc58ef76a596ca121d295f1e2817a6e03addf8bca8622a4e8fd6",
+        "failed_new": 4,
+        "failed_old": 4,
+        "identical_failed_case_ids": true,
+        "selected": 25
+      },
+      "event": {
+        "failed_ids_sha256": "2e0428bf9811d12136a4505ae8bae51b236cca0e78ff49f657671651af5e1c58",
+        "failed_new": 33,
+        "failed_old": 33,
+        "identical_failed_case_ids": true,
+        "selected": 58
+      },
+      "field": {
+        "failed_ids_sha256": "25a0b276a5a0fd8860f57e29d9ed72e18fe970b1b10c4d87a3ec028b9bcb6464",
+        "failed_new": 3,
+        "failed_old": 3,
+        "identical_failed_case_ids": true,
+        "selected": 25
+      },
+      "first-password": {
+        "failed_ids_sha256": "37db9c63ae2b18ccf1f49b340167e2d48699e6eb0ea905bd8dff254300e3a748",
+        "failed_new": 7,
+        "failed_old": 7,
+        "identical_failed_case_ids": true,
+        "selected": 14
+      },
+      "readonly": {
+        "failed_ids_sha256": "8c932bbffecf4ec641566807d263023f045cefa951204e6e983508dd993f7674",
+        "failed_new": 1,
+        "failed_old": 1,
+        "identical_failed_case_ids": true,
+        "selected": 16
+      },
+      "remount": {
+        "failed_ids_sha256": "9e6c82c1f008f942dd76561709e3986665327b5f12ff7d5921e32a4b81207988",
+        "failed_new": 4,
+        "failed_old": 4,
+        "identical_failed_case_ids": true,
+        "selected": 58
+      },
+      "wechat-event": {
+        "failed_ids_sha256": "5793c796978f2ac52b51ce385c2fc2ae23972722ed2067c8759187ae19920c52",
+        "failed_new": 2,
+        "failed_old": 2,
+        "identical_failed_case_ids": true,
+        "selected": 25
+      }
+    }
+  },
+  "out_of_scope": [
+    "现场服务、真实账号和安装包"
+  ],
+  "privacy": {
+    "development": {
+      "verified-ui-mail-cap": {
+        "chunk_sha256": null,
+        "initial_dom_sha256": "b261f235d1e492dafb2be04980e5d8d90ef1910ac848243402c0ac794178319d",
+        "keysets": {
+          "child": [],
+          "enumerable": [
+            "stallTimer",
+            "flowActive",
+            "pageMounted",
+            "createPending",
+            "cancelRequested",
+            "startAccepted",
+            "firstSecret",
+            "secretDeadline",
+            "secretVersion",
+            "passwordAttempts",
+            "secretTimer",
+            "passwordRetryTimer"
+          ],
+          "parent": [],
+          "proxy": [],
+          "setup": [
+            "stallTimer",
+            "flowActive",
+            "pageMounted",
+            "createPending",
+            "cancelRequested",
+            "startAccepted",
+            "firstSecret",
+            "secretDeadline",
+            "secretVersion",
+            "passwordAttempts",
+            "secretTimer",
+            "passwordRetryTimer"
+          ]
+        },
+        "status_rendered": true
+      },
+      "verified-ui-native-private": {
+        "chunk_sha256": null,
+        "initial_dom_sha256": "b261f235d1e492dafb2be04980e5d8d90ef1910ac848243402c0ac794178319d",
+        "keysets": {
+          "child": [],
+          "enumerable": [
+            "stallTimer",
+            "flowActive",
+            "pageMounted",
+            "createPending",
+            "cancelRequested",
+            "startAccepted",
+            "firstSecret",
+            "secretDeadline",
+            "secretVersion",
+            "passwordAttempts",
+            "secretTimer",
+            "passwordRetryTimer"
+          ],
+          "parent": [],
+          "proxy": [],
+          "setup": [
+            "stallTimer",
+            "flowActive",
+            "pageMounted",
+            "createPending",
+            "cancelRequested",
+            "startAccepted",
+            "firstSecret",
+            "secretDeadline",
+            "secretVersion",
+            "passwordAttempts",
+            "secretTimer",
+            "passwordRetryTimer"
+          ]
+        },
+        "status_rendered": true
+      }
+    },
+    "development_evidence": {
+      "path": "ui-cap-independent/independent-final-development-surface.json",
+      "sha256": "0f8e7b0d1b4720ca0b764d553a6fa3efe1f6c7dd10836d9e4d49495dd4129237"
+    },
+    "field_values_read": false,
+    "production": {
+      "verified-ui-mail-cap": {
+        "chunk_sha256": "9083af4c59554c17dcedf0783201c46e14db85b0a86b116ebd2fcbdbcd8fbe82",
+        "initial_dom_sha256": "b261f235d1e492dafb2be04980e5d8d90ef1910ac848243402c0ac794178319d",
+        "keysets": {
+          "child": [],
+          "enumerable": [],
+          "parent": [],
+          "proxy": [],
+          "setup": []
+        },
+        "status_rendered": true
+      },
+      "verified-ui-native-private": {
+        "chunk_sha256": "f6728f86169e765dfe7d351d12b4169e635aaaf0a9b2b8865377ce2e3beb3402",
+        "initial_dom_sha256": "b261f235d1e492dafb2be04980e5d8d90ef1910ac848243402c0ac794178319d",
+        "keysets": {
+          "child": [],
+          "enumerable": [],
+          "parent": [],
+          "proxy": [],
+          "setup": []
+        },
+        "status_rendered": true
+      }
+    },
+    "production_evidence": {
+      "path": "ui-cap-independent/final-private-production-surface.json",
+      "sha256": "45a6a7148ba31d77ce0b3f45a367219e850620a0e7df51858e92594a05ababa3"
+    },
+    "runtime_keys": [
+      "cancelRequested",
+      "createPending",
+      "firstSecret",
+      "flowActive",
+      "pageMounted",
+      "passwordAttempts",
+      "passwordRetryTimer",
+      "secretDeadline",
+      "secretTimer",
+      "secretVersion",
+      "stallTimer",
+      "startAccepted"
+    ]
+  },
+  "product": {
+    "account_source_freeze": {
+      "path": "console-cap-work/frozen/native-private-final/manifest.json",
+      "sha256": "8fb9b378ec901227a0d76998e33f23aebd40dc1798bf64c96457305924c56ba2"
+    },
+    "account_source_only": {
+      "path": "ui-cap-independent/native-final-account-source.json",
+      "sha256": "9044af3a075cdc57faf778eddf667fa93b0704253336b3faff42bed8838a0e60"
+    },
+    "all_console_src": {
+      "path": "ui-cap-independent/native-final-all-source.json",
+      "sha256": "d288c71bace5db3b563a2a0c896a30b62598d423ba0e243c9339555a3aff1a28"
+    },
+    "all_console_src_file_count": 108,
+    "changed_paths_from_base": 65,
+    "production_account_chunk": {
+      "path": "verified-ui-native-private/console/dist/renderer/assets/AcctNewPage-DEe16R4q.js",
+      "sha256": "f6728f86169e765dfe7d351d12b4169e635aaaf0a9b2b8865377ce2e3beb3402"
+    },
+    "six_files": {
+      "console/src/pages/acct/AcctNewPage.css": {
+        "effective": 26,
+        "sha256": "78554c43bcc3e525aff98fc87f32b2f6d6dbb44c0e0321d334eacb37b6330200"
+      },
+      "console/src/pages/acct/AcctNewPage.vue": {
+        "effective": 299,
+        "sha256": "f9a18cafe0c5043c84dbcafff2776392575ff1f5910cc0951d5c94f6f91f1801"
+      },
+      "console/src/pages/acct/WechatWizardSteps.vue": {
+        "effective": 142,
+        "sha256": "9e672ba2022ab39a4903fce1f14e245e732e3af3cf68ed9b66e4a5be96eb0812"
+      },
+      "console/src/pages/acct/accountCreation.ts": {
+        "effective": 256,
+        "sha256": "29d3f27bbb5be17f714c9662be924d81e731a5ca4bf57aae62ca2efb4f380543"
+      },
+      "console/src/pages/acct/wechatSetup.ts": {
+        "effective": 140,
+        "sha256": "39d3ac89d6da5cd37d491d0fe4c54094d4ba3018f1c90d22687ba523827e9546"
+      },
+      "console/src/pages/acct/wizardState.ts": {
+        "effective": 195,
+        "sha256": "fb83d73f118910c061ff4979cc5895a0d69f9c661284495b979274dcf243783e"
+      }
+    },
+    "wave": {
+      "path": "waves/ui-native-private.json",
+      "sha256": "c9d00ebd88a4240baa3e3c8254932426f5f417fb6a7a77c69360ca898451546b"
+    }
+  },
+  "production_render": {
+    "both_variants_steady_summaries_match": true,
+    "checkbox_run_disabled_after_each_click": [
+      true,
+      true,
+      false
+    ],
+    "consecutive_intervals": 4,
+    "initial_mismatch": [
+      "checked"
+    ],
+    "interval_ms": 120,
+    "original_immediate_snapshot": {
+      "path": "ui-cap-independent/independent-final-production-render.json",
+      "sha256": "026746176053a74fd4326012fc73be7d711ab21d635ed8240760dbd7207f14cc"
+    },
+    "sample_log": {
+      "path": "ui-cap-independent/independent-final-settled-production-render.json",
+      "sha256": "320960e520a16383d909a2276cabd1fd2de9c421ca762a2a2e348df009863931"
+    },
+    "stable_per_step": {
+      "checked": {
+        "count": 7,
+        "sha256": "7695b7af436340f0a59a0eef2d7d81b5d26e3b6ab79a408f45d3d0548f503724"
+      },
+      "confirm": {
+        "count": 5,
+        "sha256": "69456b1d5e57f0fb724ad0826fa87581a89ef0ec820b475f69ab569863556a79"
+      },
+      "module": {
+        "count": 6,
+        "sha256": "8e9f9536655e0464fc8e93a2d871e9e7d53855adb432304eaafcf50ec85db56b"
+      },
+      "review": {
+        "count": 7,
+        "sha256": "1d990a70a403aa610d20621a1b92f49bd5d3c938b3476213cd8068a06368e8bf"
+      },
+      "version": {
+        "count": 7,
+        "sha256": "15ed0489bc4289a2d7ef108feebc43c7964fb50e215399b592cd5f405af2dba5"
+      }
+    },
+    "style_properties_changed_during_settle": {
+      "verified-ui-mail-cap": [
+        [
+          "background-color",
+          "color"
+        ],
+        [],
+        [],
+        [],
+        [
+          "background-color",
+          "color"
+        ]
+      ],
+      "verified-ui-native-private": [
+        [
+          "background-color",
+          "color"
+        ],
+        [],
+        [],
+        [],
+        [
+          "background-color",
+          "color"
+        ]
+      ]
+    }
+  },
+  "programdata_qtrade_exists_after": false,
+  "qa": {
+    "all_file_count": 77,
+    "all_files_manifest": {
+      "path": "ui-cap-independent/all-qa-files.json",
+      "sha256": "d699889889cb8093f90134b68b8691289d380944802529166c7d2eaf9cc7cdbf"
+    },
+    "baseline_delta": {
+      "console/tests/support/exported-type-source.ts": {
+        "after": "b8537f303f18e23dca7288061ca023ad1296bf7d1dc150e1239948d9492d1809",
+        "before": null,
+        "owner": "ui-contract-qa"
+      },
+      "console/tests/support/render-page-sections.ts": {
+        "after": "37e64a71a91bc94bad52c3ac985f2dca3d9e54cc3beab5ad9bf13f731c5c73ac",
+        "before": null,
+        "owner": "ui-cap-independent"
+      },
+      "console/tests/unit/mock-shape.spec.ts": {
+        "after": "44a7cc3752c415257b62a5bf08f80bbc3e9488cda9cf206e959e320ed1b6ad45",
+        "before": "8ebd746a62fb5ed8d7ae19b6786aa4695f7ee31f55823f936d2d54b7dbc486ce",
+        "owner": "ui-contract-qa"
+      },
+      "console/vitest.config.ts": {
+        "after": "1900ca26832ff6af5bcb750ac31e7979d829feb7266b0d3d7a308d25aa87f151",
+        "before": "e4de5310442e3b2a28d191eebb6d4ff3bc512dae602a9c3eb3f5b16868ee8369",
+        "owner": "ui-cap-independent"
+      }
+    },
+    "baseline_delta_count": 4,
+    "new_testing_support_path_count": 2,
+    "older_suite_sources_sha256_unchanged_from_first_independent_freeze": true,
+    "qa_delta_manifest": {
+      "path": "ui-cap-independent/full-qa-manifest.json",
+      "sha256": "5b1d9395e812c929a602b4b605a823e5169fd9dbc254d9c9e8448eeca1e4de45"
+    },
+    "stub_priority_control": {
+      "exit": 0,
+      "failed": 0,
+      "failed_ids": [],
+      "path": "ui-cap-independent/stub-scope.json",
+      "sha256": "86cda8a3a161caa88feaad5b8f8d7d9c07566967010cf804ba351c054dd1353d",
+      "total": 3
+    }
+  },
+  "scope": "冻结的控制台生产源码、测试入口和本地假后端 Chromium。",
+  "superseded_first_candidate": {
+    "path": "ui-cap-independent/proof-rejected.json",
+    "sha256": "97faa9b92b29c486845778402bca5347d09671a47d6c417fb26815aa4fc4c55d"
+  },
+  "verdict": "PASS"
+}

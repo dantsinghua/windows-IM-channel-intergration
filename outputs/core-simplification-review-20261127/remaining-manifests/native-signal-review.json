@@ -1,0 +1,146 @@
+{
+  "baseline_note": "Base agent source matches all 183 Python files in earlier certified module. Its full run completed 4717/4718 with one ordinary assertion. The current data failure ID occurs in the earlier base-agent-pinned; it is distinct from that earlier certified failure ID.",
+  "conclusion": "Two uninstrumented combination failures remain recorded. Current observations do not establish a root cause or support a change to the Store, retention function, API registration, or observer implementation.",
+  "confirmed": {
+    "base-agent-subset-paired-api-register-n1": {
+      "errors": 0,
+      "failed": 0,
+      "failure_classes": {},
+      "passed": 12,
+      "seconds": 3.7,
+      "status": 0,
+      "total": 12
+    },
+    "base-agent-subset-paired-assert-r1": {
+      "errors": 0,
+      "failed": 0,
+      "failure_classes": {},
+      "passed": 1,
+      "seconds": 3.4,
+      "status": 0,
+      "total": 1
+    },
+    "retained-order-fixed-base-prefix": {
+      "outcomes": {
+        "passed": 367
+      },
+      "rc": 0
+    },
+    "retained-order-fixed-verified-core2-prefix": {
+      "outcomes": {
+        "passed": 367
+      },
+      "rc": 0
+    },
+    "verified-core2-agent-core2": {
+      "seconds": 136.6,
+      "status": -11
+    },
+    "verified-core2-agent-paired-core2-debug-n1": {
+      "errors": 0,
+      "failed": 0,
+      "failure_classes": {},
+      "passed": 4718,
+      "seconds": 828.9,
+      "status": 0,
+      "total": 4718
+    },
+    "verified-core2-agent-paired-core2-kernel-n1": {
+      "errors": 0,
+      "failed": 0,
+      "failure_classes": {},
+      "passed": 4718,
+      "seconds": 662.6,
+      "status": 0,
+      "total": 4718
+    },
+    "verified-core2-agent-post-triage": {
+      "seconds": 445.8,
+      "status": -11
+    },
+    "verified-core2-agent-subset-paired-api-register-n1": {
+      "errors": 0,
+      "failed": 0,
+      "failure_classes": {},
+      "passed": 12,
+      "seconds": 3.6,
+      "status": 0,
+      "total": 12
+    },
+    "verified-data-accepted-agent-paired-data-normal-n1": {
+      "errors": 0,
+      "failed": 1,
+      "failure_classes": {
+        "AssertionError": 1
+      },
+      "passed": 4717,
+      "seconds": 817.0,
+      "status": 1,
+      "total": 4718
+    },
+    "verified-data-accepted-agent-subset-compat": {
+      "errors": 0,
+      "failed": 0,
+      "passed": 324,
+      "seconds": 11.9,
+      "status": 0
+    },
+    "verified-data-accepted-agent-subset-paired-assert-r1": {
+      "errors": 0,
+      "failed": 0,
+      "failure_classes": {},
+      "passed": 1,
+      "seconds": 3.5,
+      "status": 0,
+      "total": 1
+    },
+    "verified-mailflow-accepted-agent-release": {
+      "errors": 0,
+      "failed": 0,
+      "passed": 4718,
+      "seconds": 856.1,
+      "status": 0
+    },
+    "verified-observers-final-agent-paired-observer-normal-n1": {
+      "errors": 0,
+      "failed": 0,
+      "failure_classes": {},
+      "passed": 4718,
+      "seconds": 672.4,
+      "status": 0,
+      "total": 4718
+    }
+  },
+  "crashes": [
+    {
+      "last_percent": 7,
+      "python_context": "retained path lstat",
+      "safe_source": "server/transports.py:33",
+      "source": "verified-core2"
+    },
+    {
+      "last_percent": 42,
+      "python_context": "Pydantic schema registration",
+      "safe_source": "qtrade_agent/api/app.py:162",
+      "source": "verified-core2"
+    }
+  ],
+  "kernel_diagnostic": "Full existing test set, default allocator, pytest fatal signal traceback plugin disabled for this diagnostic only. /proc status confirmed SIGSEGV was uncaught. Completed with status 0, so no original fault site was captured.",
+  "kernel_evidence": "For both incidents there is an unexpected fatal signal 11 for Python; kernel final system call is tgkill. Native source of initial SIGSEGV not established.",
+  "observer_pair": "verified-observers-final differs from base by exactly the 7 production Python files that differ between data and core2; the resulting content matches in each case.",
+  "observer_test": "verified-observers-final-agent-paired-observer-normal-n1",
+  "paired_runs": [
+    "verified-data-accepted-agent-paired-data-normal-n1",
+    "verified-core2-agent-paired-core2-debug-n1"
+  ],
+  "runtime": {
+    "kernel": "6.6.123.2-microsoft-standard-WSL2-binder",
+    "python": "3.12.3",
+    "sqlite": "3.45.1"
+  },
+  "source_differences": {
+    "data_to_core2_production_python": 7,
+    "mailflow_to_data_store_python": 14
+  },
+  "status": "unresolved"
+}

@@ -1,0 +1,48 @@
+{
+  "counts": {
+    "base": [
+      61,
+      16974,
+      13326
+    ],
+    "resume_compat": [
+      78,
+      17001,
+      13299
+    ],
+    "overall": [
+      75,
+      16966,
+      13273
+    ]
+  },
+  "fields": [
+    "files",
+    "physical",
+    "effective"
+  ],
+  "import_helper": {
+    "QTrade.WeChat.psm1": 4,
+    "QTrade.Kernel.psm1": 5,
+    "QTrade.Selftest.psm1": 6,
+    "QTrade.Diag.psm1": 5,
+    "QTrade.Payload.psm1": 4,
+    "QTrade.WinAgent.psm1": 4,
+    "QTrade.Upgrade.psm1": 8,
+    "QTrade.Wsl.psm1": 4,
+    "QTrade.Distro.psm1": 5,
+    "QTrade.Firewall.psm1": 3,
+    "QTrade.Uninstall.psm1": 10,
+    "QTrade.Preflight.psm1": 5
+  },
+  "checks": {
+    "wheel_cli": 12,
+    "shell_assembly": 7,
+    "shell_generator": 1,
+    "shell_backend": "mock",
+    "pascal_tokens_and_comments": "identical",
+    "resume_tail": "identical",
+    "verify_kernel_direct_calls": 2
+  },
+  "manifest_sha256": "829b3cfd377bb14f68a05b2307b1539d493d373f7621f3ec00304ed20e46d18c"
+}

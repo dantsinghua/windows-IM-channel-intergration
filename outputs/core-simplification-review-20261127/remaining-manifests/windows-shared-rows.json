@@ -1,0 +1,33 @@
+{
+  "changes": [
+    {
+      "path": "winagent/src/qtrade_winagent/audit.py",
+      "before": {
+        "sha256": "635b18ca9f5e9be7f18a675ac340adf82c29f1557cc89a961a3b631bab41eac9",
+        "effective": 59,
+        "physical": 72
+      },
+      "after": {
+        "sha256": "284ecb600f27563f4e7e2fd64e278cafb828bd5d29f57b2a124ad540f05a10af",
+        "effective": 54,
+        "physical": 67
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/probe_records.py",
+      "before": {
+        "sha256": "394c0f5a79f418fcace72613afd577649cefc6e7e218ad131ce656ffb4319862",
+        "effective": 177,
+        "physical": 202
+      },
+      "after": {
+        "sha256": "bf7a282d2e9dfd1deb7f64f644b0a82061f57ed0725385a0656b38ab0ab7bc3b",
+        "effective": 171,
+        "physical": 197
+      }
+    }
+  ],
+  "helper_sha256": "bc90b4a025d92160aa0aafee7fd47ba0799377f83196816dcf2989a78bfecc1a",
+  "savings": 11,
+  "comments_unchanged": true
+}

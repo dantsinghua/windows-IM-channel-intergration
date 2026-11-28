@@ -1,0 +1,319 @@
+{
+  "version": "installer-r",
+  "scope": {
+    "before": {
+      "files": 61,
+      "effective": 13326,
+      "over": 28
+    },
+    "after": {
+      "files": 68,
+      "effective": 13265,
+      "over": 26
+    },
+    "paths": 16,
+    "removed": []
+  },
+  "manifest": {
+    "path": "/tmp/qtrade-remaining-tGzdMgkf/installer-compact-work/stage-r/manifest.json",
+    "sha256": "1c5833dfc680d25ba6e757243294e19630e392c70a2deb677c0d5be6f683d414"
+  },
+  "wave": {
+    "path": "/tmp/qtrade-remaining-tGzdMgkf/waves/installer-r.json",
+    "sha256": "90973296885133d7614de014a998d1456b6a32d8c613d372b0c4867ee373c5bf"
+  },
+  "production_paths_verified": 16,
+  "qa_sources": {
+    "installer/tests/engine_sources.py": {
+      "source": "/tmp/qtrade-remaining-tGzdMgkf/installer-contract-qa/input-patch/installer/tests/engine_sources.py",
+      "after": "980e6d827ae749ec34668b0f765aed4f9e0d38778ad9e6b90f74a3170df2cc5f",
+      "before": null
+    },
+    "installer/tests/test_engine_temp_assets.py": {
+      "source": "/tmp/qtrade-remaining-tGzdMgkf/installer-contract-qa/additional-coverage/installer/tests/test_engine_temp_assets.py",
+      "after": "0e0bd693c567a645b5fd70ed70d5fbadc73cfe4376a9e96fb48a3e06c50f68f7",
+      "before": null
+    },
+    "installer/tests/test_remediation_b3_inno_20261102.py": {
+      "source": "/tmp/qtrade-remaining-tGzdMgkf/installer-contract-qa/input-patch/installer/tests/test_remediation_b3_inno_20261102.py",
+      "after": "607645a6df617bbc41df26f8aacd6e2ed17a74531c1cc4e9bcab99a43afa8f66",
+      "before": "b55a3e4d4bb6496ee022d237bfc0b2553a12d3c4642eb9305dda602f317ca15c"
+    }
+  },
+  "qa_manifest_sha256": "83f7b4546710e53b1c90f7239f80ea2a80129dc2ab63d064f0409aaf23a12d58",
+  "new_bytes_ascii": [
+    "installer/engine/code/qt-command-line.inc",
+    "installer/engine/code/qt-json-fields.inc",
+    "installer/engine/code/qt-process-api.inc",
+    "installer/engine/code/qt-process-structures.inc",
+    "installer/engine/code/qt-resume.inc",
+    "installer/rootfs/rootfs-build-steps.sh",
+    "installer/rootfs/wheel_inputs.py"
+  ],
+  "old_bom_line_endings_final_newline_preserved": [
+    "installer/engine/modules/QTrade.WeChat.psm1",
+    "installer/engine/modules/QTrade.Wsl.psm1",
+    "installer/engine/qtrade-setup-engine.iss",
+    "installer/rootfs/Dockerfile",
+    "installer/rootfs/build-rootfs.sh",
+    "installer/rootfs/gen-wheel-manifest.sh",
+    "installer/rootfs/verify-wheels.py",
+    "installer/sfx-stub/QTrade.SfxStub.psm1",
+    "installer/signing/QTrade.Signing.psm1"
+  ],
+  "w1_gate": {
+    "same_build_script_sha256": "cab68c9735aef9cd388831e445e4b3c3b13eb22adee12842dae2d96e60c60216",
+    "baseline_encoding_rule": true,
+    "covered_powershell_files_including_tests": 86,
+    "all_utf8_bom": true
+  },
+  "comment_audit": {
+    "bash": {
+      "base": 78,
+      "r": 79,
+      "lost": 0,
+      "added": 1
+    },
+    "delphi": {
+      "base": 162,
+      "r": 162,
+      "lost": 0,
+      "added": 0
+    },
+    "docker": {
+      "base": 114,
+      "r": 114,
+      "lost": 0,
+      "added": 0
+    },
+    "python": {
+      "base": 5,
+      "r": 5,
+      "lost": 0,
+      "added": 0
+    },
+    "powershell": {
+      "base": 1028,
+      "r": 1028,
+      "lost": 0,
+      "added": 0,
+      "base_files": 37,
+      "r_files": 37,
+      "errors": 0,
+      "baseline_errors": 0
+    }
+  },
+  "gates": {
+    "wsl": {
+      "base_xml": "/tmp/qtrade-remaining-tGzdMgkf/results/base-installer-resources.xml",
+      "p_xml": "/tmp/qtrade-remaining-tGzdMgkf/results/verified-installer-r-installer.xml",
+      "base": {
+        "passed": 257,
+        "failed": 12,
+        "skipped": 52,
+        "errors": 0
+      },
+      "p": {
+        "passed": 259,
+        "failed": 12,
+        "skipped": 52,
+        "errors": 0
+      },
+      "added_passed": [
+        "0966a9e2a303355ddb5d07a5174513b4d76a3bd1f5c411017c08dcab70fb7a22",
+        "8685f3a185ef7050437fc8c1af8b3101cac1d2fd8343bb5dee9130b5fa78c130"
+      ],
+      "extra": 2,
+      "removed": 0,
+      "same_failure_ids_and_counts": true,
+      "failure_set_sha256": "12a9f6c30e49fb5e29f3fb9671ea38ab456fc7673ddda10a1f7790b48b7063ff"
+    },
+    "windows_python": {
+      "base_xml": "/mnt/d/qtrade-rem-tGzd/base-installer-all.xml",
+      "p_xml": "/mnt/d/qtrade-rem-tGzd/verified-installer-r-installer-all.xml",
+      "base": {
+        "passed": 223,
+        "failed": 24,
+        "skipped": 74,
+        "errors": 0
+      },
+      "p": {
+        "passed": 225,
+        "failed": 24,
+        "skipped": 74,
+        "errors": 0
+      },
+      "added_passed": [
+        "0966a9e2a303355ddb5d07a5174513b4d76a3bd1f5c411017c08dcab70fb7a22",
+        "8685f3a185ef7050437fc8c1af8b3101cac1d2fd8343bb5dee9130b5fa78c130"
+      ],
+      "extra": 2,
+      "removed": 0,
+      "same_failure_ids_and_counts": true,
+      "failure_set_sha256": "79a87f131dd782a7e86a1a7f0ee76797c2b9b7f5d574fe6257e53b68769c703b"
+    },
+    "windows_pester": {
+      "base_xml": "/mnt/d/qtrade-rem-tGzd/base-structured-pester.xml",
+      "p_xml": "/mnt/d/qtrade-rem-tGzd/installer-r-pester.xml",
+      "base": {
+        "passed": 1294,
+        "failed": 27,
+        "skipped": 9,
+        "errors": 0
+      },
+      "p": {
+        "passed": 1294,
+        "failed": 27,
+        "skipped": 9,
+        "errors": 0
+      },
+      "added_passed": [],
+      "extra": 0,
+      "removed": 0,
+      "same_failure_ids_and_counts": true,
+      "failure_set_sha256": "297bc739c94264d5fb228217fb8e532ac50ddbf19730d447d367b3caf8206b48"
+    }
+  },
+  "raw_gate_status": {
+    "windows_python": {
+      "code": 1,
+      "seconds": 30,
+      "actual_root_exists": false,
+      "total": 323,
+      "passed": 225,
+      "failed": 24,
+      "errors": 0,
+      "skipped": 74
+    },
+    "windows_pester": {
+      "code": 1,
+      "seconds": 180,
+      "actual_root_exists": false,
+      "statuses": {
+        "Success": 1294,
+        "Ignored": 9,
+        "Failure": 27
+      }
+    },
+    "wsl": {
+      "status": 1,
+      "seconds": 28.0,
+      "total": 323,
+      "passed": 259,
+      "failed": 12,
+      "errors": 0,
+      "skipped": 52,
+      "failure_classes": {
+        "AssertionError": 12
+      }
+    }
+  },
+  "selected_old_tests": {
+    "statuses": {
+      "failed": 1,
+      "passed": 139
+    },
+    "all_cases_equal_to_base": true
+  },
+  "new_tests": {
+    "statuses": {
+      "passed": 2
+    },
+    "confirmed_added_on_both_platforms": true
+  },
+  "negative_controls": {
+    "integrated-negative-condition": {
+      "changed": 1,
+      "match": true,
+      "fail_ids": [
+        "c89f9b3538e99fe54cf7a1a271d487f2999f7d238091e65c12590c569143b4ab"
+      ]
+    },
+    "integrated-negative-dead": {
+      "changed": 19,
+      "match": true,
+      "fail_ids": [
+        "1718f80b9de3c3e97ee97ec76e008ae9eb76c8763acc9d7fa04c34866343d103",
+        "274f9673f257c782532f1c8b995e73a0bf2283f62479ea2327dffe217dfa7f0a",
+        "37a33e19715336ef095b794bfaa57e5445c2aa011ff320fb7fb1b8d7f7224936",
+        "4078704b4c58f7ece2889fed593393d7f962e4ef9cef9494a6ed9f8c2b15b3a8",
+        "49196a30e6c09aed42559c435137973302cfe2786b15efffeedbec6c0773c743",
+        "4aedb936a34767d9d79dae9157173afc01f38dda0436d718483c0d8c5369a730",
+        "59b2b77646cccddb72b8dfef301a3d48d0aed9a8ae94c061c0d73ae4fdbf9e48",
+        "5e0126c4ee0311817e1eb079d89ddbeb1c166ae545167065e1da0707bb7cc799",
+        "81fbf7331ee28c5a0733ad2e91fa30124ae443d4008c76ae3c7e621ef045dec1",
+        "8b008225030feb64df2211571aaf815b53383644e25bc2ceeb56355354b6c75a",
+        "98e4056166f290a71ea52e3272ecdc5d1c3e651d862407a1d65e8a3b06584202",
+        "a54c117f036f3e96fa819e42139d4b2efb19b30458cb82e58e0b4715d4e4a9cf",
+        "ba49ef4bcef1b8874a05a002417a03f02d87fd6c149f8f6cceb8adc5a8b3f056",
+        "be65fda562789458730f3af0921e9eeaf44a90734bcbf550268683307d8b54d2",
+        "c89f9b3538e99fe54cf7a1a271d487f2999f7d238091e65c12590c569143b4ab",
+        "cd26423218d57be2f341da56090c4d5c7768c504cbe1dd40fb001aef64ec8496",
+        "d29bddbbac22fd2a60ef3aaf3bcc3add9860813e76dff67f512e59ebc3f6ab98",
+        "eff3b2b202efa852f59fd3ebe77016d0a6092e6fb8199facf5afa790fb12cfe8",
+        "f99bd045ca5a5bd5940db484619ee6214aac322ac6296b3abb644d8e2e6b1c63"
+      ]
+    },
+    "integrated-negative-precheck": {
+      "changed": 2,
+      "match": true,
+      "fail_ids": [
+        "8b008225030feb64df2211571aaf815b53383644e25bc2ceeb56355354b6c75a",
+        "c89f9b3538e99fe54cf7a1a271d487f2999f7d238091e65c12590c569143b4ab"
+      ]
+    },
+    "extra-integrated-negative-temp": {
+      "changed": 1,
+      "match": true,
+      "fail_ids": [
+        "0966a9e2a303355ddb5d07a5174513b4d76a3bd1f5c411017c08dcab70fb7a22"
+      ]
+    },
+    "legacy-missing-asset": {
+      "expected": 1,
+      "changed": 1,
+      "match": true,
+      "fail_ids": [
+        "8685f3a185ef7050437fc8c1af8b3101cac1d2fd8343bb5dee9130b5fa78c130"
+      ],
+      "base": {
+        "passed": 1,
+        "failed": 1
+      },
+      "r": {
+        "passed": 1,
+        "failed": 1
+      }
+    },
+    "legacy-skip-mask": {
+      "expected": 1,
+      "changed": 1,
+      "match": true,
+      "fail_ids": [
+        "8685f3a185ef7050437fc8c1af8b3101cac1d2fd8343bb5dee9130b5fa78c130"
+      ],
+      "base": {
+        "passed": 1,
+        "failed": 1
+      },
+      "r": {
+        "passed": 1,
+        "failed": 1
+      }
+    }
+  },
+  "iscc": {
+    "status": 0,
+    "exists": true,
+    "seconds": 2,
+    "actual_root_exists": false,
+    "size": 2218297,
+    "sha256": "0d732d1712f49a3410b4ac4f7113dbd01e5761aca8d1098e6e2753453a617d70"
+  },
+  "main_preflight": {
+    "ready": 19,
+    "already_applied": 0,
+    "conflicts": 0
+  },
+  "programdata_absent_after": true
+}

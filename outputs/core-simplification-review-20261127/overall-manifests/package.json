@@ -1,0 +1,29 @@
+{
+  "wheels": {
+    "qtrade_agent-0.1.0-py3-none-any.whl": {
+      "sha256": "edaafd1e901a3deb0cfdf6903057e57590559b1027defcd1e67f553e599468c5",
+      "python": 210,
+      "data": 21
+    },
+    "qtrade_winagent-0.1.0-py3-none-any.whl": {
+      "sha256": "3c3ebfb938a04d9f106d77b65acf3f127f8a432bb5c105a0adfe6fbf0bf6ada8",
+      "python": 57,
+      "data": 1
+    }
+  },
+  "prod_python_files_verified": 267,
+  "missing_or_different": [],
+  "deleted_py_modules": 84,
+  "stale_imports": [],
+  "unresolved_internal_refs": [],
+  "hiddenimports_checked": 17,
+  "missing_hiddenimports": [],
+  "entrypoint_imports": {
+    "qtrade_agent.main": true,
+    "qtrade_winagent.main_svc": true,
+    "qtrade_winagent.main_user": true,
+    "qtrade_agent.mail.fake_backends": true,
+    "qtrade_agent.winagent_endpoints": true,
+    "qtrade_winagent.monitor_samples": true
+  }
+}

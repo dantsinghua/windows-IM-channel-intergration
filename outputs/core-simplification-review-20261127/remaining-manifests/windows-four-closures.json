@@ -1,0 +1,281 @@
+{
+  "baseline": "verified-win-workstation",
+  "source_groups": {
+    "entry": {
+      "source": "second/entry",
+      "stats": {
+        "before": {
+          "effective": 666,
+          "files": 3,
+          "over300": 1
+        },
+        "after": {
+          "effective": 695,
+          "files": 4,
+          "over300": 0
+        }
+      },
+      "synthetic_per_python": 37,
+      "comments": 35,
+      "docstrings": 16,
+      "unchanged_ast": {
+        "methods": 4,
+        "digest": "4f821c52804582ea96c4f922bd9896a6d1b5f5843db6f962d1b053701af9c3ff"
+      },
+      "manifest_sha": "d64ba48fb06222726c722ba607b58cfe94e2287c830f42f092bd2aff9221f40a",
+      "verification_sha": "e755ef4c75e47348e55e34d6429b09dc37b58311018a1084ec18b14eded5ec7a"
+    },
+    "pipe": {
+      "source": "second/pipe",
+      "stats": {
+        "before": {
+          "effective": 455,
+          "files": 1,
+          "over300": 1
+        },
+        "after": {
+          "effective": 461,
+          "files": 2,
+          "over300": 0
+        }
+      },
+      "synthetic_per_python": 34,
+      "comments": 23,
+      "docstrings": 13,
+      "unchanged_ast": {
+        "methods": 3,
+        "digest": "0f27b3dacda35147f8c525adf46625ebeedb48540a312981f5fe6174e420998a"
+      },
+      "manifest_sha": "1086014141ed335bf64841b6c7eca57278ad20e9d9697f56d9660bc5862df5ff",
+      "verification_sha": "bc8963002b3c30e6326d74aa8169307af4e5bb6f48e99d47f36c108585d0327b"
+    },
+    "user": {
+      "source": "user",
+      "stats": {
+        "before": {
+          "effective": 460,
+          "files": 1,
+          "over300": 1
+        },
+        "after": {
+          "effective": 468,
+          "files": 2,
+          "over300": 0
+        }
+      },
+      "synthetic_per_python": 34,
+      "comments": 25,
+      "docstrings": 9,
+      "unchanged_ast": {
+        "methods": 12,
+        "digest": "77a964ed6a3cda3bda1092b1e30f77626fd779b03543cc0b867dbd27aa8b2f0b"
+      },
+      "manifest_sha": "1298dd38237f40b64f918e1525ba798909460ac23440fa12452f17de121ef0c6",
+      "verification_sha": "1fc9a3a70b044aadb4a60502bf1be55e362f252a0a8bf76954e0a55f10d05f9a"
+    },
+    "cleanup": {
+      "source": "cleanup",
+      "stats": {
+        "before": {
+          "effective": 330,
+          "files": 1,
+          "over300": 1
+        },
+        "after": {
+          "effective": 335,
+          "files": 2,
+          "over300": 0
+        }
+      },
+      "synthetic_per_python": 27,
+      "comments": 10,
+      "docstrings": 1,
+      "unchanged_ast": {
+        "methods": 7,
+        "digest": "f54d53a9962ab74a2450c13eae329d8e4edb65dc54f8db5ade2fe61e26955125"
+      },
+      "manifest_sha": "c6bbc5aa890b7b4748a92413813d77d574598795bc2abf8958fa4dbc63d77773",
+      "verification_sha": "c98a49c3fa940e42008e195076f7679fd82f269b7d0f8b6350b848b10575210a"
+    }
+  },
+  "changes": [
+    {
+      "path": "winagent/src/qtrade_winagent/cleanup.py",
+      "before": {
+        "sha": "454175ab895693e055bf965937d8fe14f81ac1a7171ff148a25047e4f44387cf",
+        "effective": 330,
+        "physical": 366
+      },
+      "after": {
+        "sha": "6bf653ebb316d3c166f39bdeaae6fbb7c8b85122d2785e1bdf1dffa9cf225cc3",
+        "effective": 262,
+        "physical": 292
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/cleanup_worker.py",
+      "before": null,
+      "after": {
+        "sha": "f1b999237af51dab486edf5022f1bacd4aab1aacf544436725d4968944c6fa3d",
+        "effective": 73,
+        "physical": 78
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/main_svc.py",
+      "before": {
+        "sha": "10937f308d62fd48304b48726c162617de68d3dd67cd4541c097c5550f07e245",
+        "effective": 474,
+        "physical": 555
+      },
+      "after": {
+        "sha": "ee6f02c1b8516d042efce54f05c23b4fffa60965f71fbf5789ce005a3d08336c",
+        "effective": 296,
+        "physical": 346
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/main_user.py",
+      "before": {
+        "sha": "a18c8f4b93d0ad56d811a2b8e237e750c89b333e4b6eb362594e548f060fb004",
+        "effective": 145,
+        "physical": 168
+      },
+      "after": {
+        "sha": "dbdff7de1f5acdf22762502f02d9c92c28d8415e316fcaf8717515a340913401",
+        "effective": 145,
+        "physical": 168
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/pipe.py",
+      "before": {
+        "sha": "b6af5a7072802b2e9686414d614f0c997893a9e1cc09ef0b5492f81950f6d906",
+        "effective": 455,
+        "physical": 516
+      },
+      "after": {
+        "sha": "4dfe642b29840fe4e29bf93cc560f3b4d670f746fffefc2e165989292fadb0f7",
+        "effective": 290,
+        "physical": 329
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/service_listeners.py",
+      "before": null,
+      "after": {
+        "sha": "339955f6cc6d91739abe2df1f1579bba2b82e97553cd844831a0e7bcd3551cda",
+        "effective": 130,
+        "physical": 152
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/session_lifecycle.py",
+      "before": null,
+      "after": {
+        "sha": "f29e450b6dae7f8de4bca81fa54e6f741ee3d96a9bc2c74ef70e08e2ce88bb3c",
+        "effective": 176,
+        "physical": 195
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/startup.py",
+      "before": {
+        "sha": "9b465b7381492e858126e5a5f1a7cdda599843d5faee03dd2421c37df6d28be2",
+        "effective": 47,
+        "physical": 51
+      },
+      "after": {
+        "sha": "75b89e0fde3f646e0f1f519aa6e9b8c42730d219d56b2c985c46ba1e199460af",
+        "effective": 124,
+        "physical": 150
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/user.py",
+      "before": {
+        "sha": "ca135f843fe94962be56f7ebe275fbf3e4cfb73d8ca1489e449620f88bc83c6f",
+        "effective": 460,
+        "physical": 535
+      },
+      "after": {
+        "sha": "210fdff3e0274a2721a98efa0e89a93aad622c31e972742045f447317261548b",
+        "effective": 292,
+        "physical": 351
+      }
+    },
+    {
+      "path": "winagent/src/qtrade_winagent/user_pipe.py",
+      "before": null,
+      "after": {
+        "sha": "e0f9fd5bcbbd4e59b50f6cb3368efc1f9a0b3376cfa008e668b903b8847c88d1",
+        "effective": 171,
+        "physical": 198
+      }
+    }
+  ],
+  "files": 10,
+  "old_effective": 1911,
+  "new_effective": 1959,
+  "delta": 48,
+  "packaged_modules": 10,
+  "package_sha": "998fc07212c83a6edfc443245e9bdecfb2406c23ea9e535c8273796aff61a21a",
+  "historical_wechat_groups": [
+    {
+      "root": "winagent/src/qtrade_winagent/wechat.py",
+      "original": 1324,
+      "remaining": 476,
+      "support_count": 8,
+      "support_effective": 865,
+      "historical_group_total": 1341,
+      "net": 17,
+      "excess_over_300": 176,
+      "support": {
+        "winagent/src/qtrade_winagent/wechat_hosts_policy.py": 61,
+        "winagent/src/qtrade_winagent/wechat_maintenance.py": 125,
+        "winagent/src/qtrade_winagent/wechat_operation.py": 143,
+        "winagent/src/qtrade_winagent/wechat_profiles.py": 131,
+        "winagent/src/qtrade_winagent/wechat_recycle.py": 143,
+        "winagent/src/qtrade_winagent/wechat_resource_cleanup.py": 100,
+        "winagent/src/qtrade_winagent/wechat_session_state.py": 35,
+        "winagent/src/qtrade_winagent/wechat_session_status.py": 127
+      }
+    },
+    {
+      "root": "winagent/src/qtrade_winagent/win/wechat.py",
+      "original": 2284,
+      "remaining": 1652,
+      "support_count": 7,
+      "support_effective": 673,
+      "historical_group_total": 2325,
+      "net": 41,
+      "excess_over_300": 1352,
+      "support": {
+        "winagent/src/qtrade_winagent/win/wechat_confirmation.py": 95,
+        "winagent/src/qtrade_winagent/win/wechat_directory.py": 55,
+        "winagent/src/qtrade_winagent/win/wechat_instance_files.py": 89,
+        "winagent/src/qtrade_winagent/win/wechat_instance_state.py": 104,
+        "winagent/src/qtrade_winagent/win/wechat_log_files.py": 74,
+        "winagent/src/qtrade_winagent/win/wechat_log_sink.py": 129,
+        "winagent/src/qtrade_winagent/win/wechat_window_facts.py": 127
+      }
+    }
+  ],
+  "win_domain_arithmetic": {
+    "scope": [
+      "winagent/src/qtrade_winagent"
+    ],
+    "base": 11737,
+    "wide_actual": 11992,
+    "wide_delta": 255,
+    "workstation_delta": -9,
+    "selected_ordinary_delta": 48,
+    "selected_workstation_total": 11776,
+    "previous_wechat_groups_delta": 58,
+    "if_only_these_two_added": 11834
+  },
+  "metadata_sources": {
+    "win-workstation.json": "8a75f35506284ccdca1371d36511b9902fc7cc831dab3363084fc502137305d2",
+    "win-compact-2.json": "54b08aa7d5d432e93308ef5a592c94981adde217dc205284f71698f50f90b22b"
+  }
+}

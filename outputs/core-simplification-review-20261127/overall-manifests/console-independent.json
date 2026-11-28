@@ -1,0 +1,708 @@
+{
+  "claim": "控制台等价精简与正常前端测试入口；既有故障单列。",
+  "comment_comparison": {
+    "canonicalization": "保留文本及次数，仅规范注释界定符和空白。",
+    "sources": {
+      "actual": {
+        "count": 840,
+        "distinct_missing_sha256": [],
+        "missing_from_actual": 0
+      },
+      "handoff": {
+        "count": 840,
+        "distinct_missing_sha256": [],
+        "missing_from_actual": 0
+      },
+      "initial": {
+        "count": 837,
+        "distinct_missing_sha256": [],
+        "missing_from_actual": 0
+      },
+      "prior": {
+        "count": 839,
+        "distinct_missing_sha256": [],
+        "missing_from_actual": 0
+      }
+    }
+  },
+  "first_setup_failure": {
+    "bounded_unverified": "对照验证了行为；未测真实机器上的触发概率或窗口时长。",
+    "case_id": "c7f1efe321390c4f1da2650ade9243b75594a4178d77aaff148383315e276f64",
+    "cause": "从设置页启动，在首次异步路由完成之前点击已经显示的首页入口，首次导航的 replaceState 会将 #/dash 覆写回 #/set。页面就绪后点击正常。",
+    "expected_route": "/dash",
+    "initial_and_final_three_trial_each": {
+      "navigation-timing-pristine-finalized": {
+        "artifact": {
+          "path": "overall-proof/overall-final/console-work/navigation-timing-pristine-finalized.json",
+          "sha256": "7cad0aef52ffcada512c7a273d1b5202af2c7687fcc2f733abcabc8e144c2c4c"
+        },
+        "observations": {
+          "initial-pristine": {
+            "afterReady": {
+              "path": "/dash",
+              "trials": 3
+            },
+            "beforeReady": {
+              "path": "/set",
+              "trials": 3
+            }
+          },
+          "verified-overall-finalized": {
+            "afterReady": {
+              "path": "/dash",
+              "trials": 3
+            },
+            "beforeReady": {
+              "path": "/set",
+              "trials": 3
+            }
+          }
+        }
+      },
+      "navigation-user-click-pristine-finalized": {
+        "artifact": {
+          "path": "overall-proof/overall-final/console-work/navigation-user-click-pristine-finalized.json",
+          "sha256": "6422365388256e5389e297a52f0ef8727d8e5c058f16383118710abbd97678b5"
+        },
+        "observations": {
+          "initial-pristine": {
+            "earlyVisibleClick": {
+              "path": "/set",
+              "trials": 3
+            },
+            "ordinaryVisibleClick": {
+              "path": "/dash",
+              "trials": 3
+            },
+            "readyVisibleClick": {
+              "path": "/dash",
+              "trials": 3
+            }
+          },
+          "verified-overall-finalized": {
+            "earlyVisibleClick": {
+              "path": "/set",
+              "trials": 3
+            },
+            "ordinaryVisibleClick": {
+              "path": "/dash",
+              "trials": 3
+            },
+            "readyVisibleClick": {
+              "path": "/dash",
+              "trials": 3
+            }
+          }
+        }
+      }
+    },
+    "initial_snapshot_path": "/tmp/qtrade-simplify-approved-ygj4bdhr/base",
+    "initial_source_and_qa": {
+      "path": "overall-proof/overall-final/console-work/pristine-files.json",
+      "sha256": "81689c227f1ca2c45e723e7f54e34ce46f101f68b7303fce36e322ecfa9a84fc"
+    },
+    "original_build_status": 0,
+    "received_route": "/set"
+  },
+  "frozen": {
+    "account_native_source_only_manifest": {
+      "path": "ui-cap-independent/native-final-account-source.json",
+      "sha256": "9044af3a075cdc57faf778eddf667fa93b0704253336b3faff42bed8838a0e60"
+    },
+    "account_six_product_sha256": {
+      "console/src/pages/acct/AcctNewPage.css": "78554c43bcc3e525aff98fc87f32b2f6d6dbb44c0e0321d334eacb37b6330200",
+      "console/src/pages/acct/AcctNewPage.vue": "f9a18cafe0c5043c84dbcafff2776392575ff1f5910cc0951d5c94f6f91f1801",
+      "console/src/pages/acct/WechatWizardSteps.vue": "9e672ba2022ab39a4903fce1f14e245e732e3af3cf68ed9b66e4a5be96eb0812",
+      "console/src/pages/acct/accountCreation.ts": "29d3f27bbb5be17f714c9662be924d81e731a5ca4bf57aae62ca2efb4f380543",
+      "console/src/pages/acct/wechatSetup.ts": "39d3ac89d6da5cd37d491d0fe4c54094d4ba3018f1c90d22687ba523827e9546",
+      "console/src/pages/acct/wizardState.ts": "fb83d73f118910c061ff4979cc5895a0d69f9c661284495b979274dcf243783e"
+    },
+    "actual_measured_product_source_files": 116,
+    "actual_renderer_source_files": 92,
+    "all_77_qa_hashes_preserved": true,
+    "all_inputs": {
+      "path": "overall-proof/overall-final/console-work/finalized-console-all-inputs.json",
+      "sha256": "1603a36cbce2890aab07f6f15031d12b90645ecb4ddfaa0c1380a999832a77c9"
+    },
+    "candidate": "verified-overall-finalized",
+    "console_files_source_config_mock_and_qa_identical": 197,
+    "four_qa_sha256": {
+      "console/tests/support/exported-type-source.ts": "b8537f303f18e23dca7288061ca023ad1296bf7d1dc150e1239948d9492d1809",
+      "console/tests/support/render-page-sections.ts": "37e64a71a91bc94bad52c3ac985f2dca3d9e54cc3beab5ad9bf13f731c5c73ac",
+      "console/tests/unit/mock-shape.spec.ts": "44a7cc3752c415257b62a5bf08f80bbc3e9488cda9cf206e959e320ed1b6ad45",
+      "console/vitest.config.ts": "1900ca26832ff6af5bcb750ac31e7979d829feb7266b0d3d7a308d25aa87f151"
+    },
+    "installed_package_or_real_account_tested": false,
+    "qa_delta_manifest": {
+      "path": "ui-cap-independent/full-qa-manifest.json",
+      "sha256": "5b1d9395e812c929a602b4b605a823e5169fd9dbc254d9c9e8448eeca1e4de45"
+    },
+    "tested_before_rename": "verified-overall-final"
+  },
+  "history": {
+    "blind_evidence_handling": "一次枚举产物时意外出现含用例标题的目录名；未读取用例正文，随后改为仅输出允许的运行枚举、数量和哈希。",
+    "setup_trace_distinct_failure_kept": [
+      "eeaa30e56db6a339302e0eff9df44b79b6aa8d26b906abdd764a161b4d9087fc"
+    ]
+  },
+  "initial_paging_failure": {
+    "assertion": "expect 期待字符串，实际为 null。最早源码及最终源码同一套件、同一哈希失败。",
+    "candidate_suite_sha256": "a17049bb01a955b326bfbd3dcb62f72f18ebc4f34a1a42363d4e31ce8f92429c",
+    "case_id": "9000cf5c50ffc5fe151e6d96437bad1efc19ac05f976ae3693f9b211073982de",
+    "initial_suite_sha256": "a17049bb01a955b326bfbd3dcb62f72f18ebc4f34a1a42363d4e31ce8f92429c",
+    "specific_runtime_cause_verified": false,
+    "suite": "paging.pw.mjs"
+  },
+  "negative_controls": {
+    "failed_ids": {
+      "path": "ui-cap-independent/overall-final-controls/negative-controls.json",
+      "sha256": "b3446e4ab04ddf509c4bceae54660d04f921b6447e56df4eeb56d1e000f7059d"
+    },
+    "groups": [
+      {
+        "final_failed": 3,
+        "kind": "field",
+        "old_failed": 3,
+        "same_failed_ids": true,
+        "selected": 25
+      },
+      {
+        "final_failed": 4,
+        "kind": "button",
+        "old_failed": 4,
+        "same_failed_ids": true,
+        "selected": 25
+      },
+      {
+        "final_failed": 33,
+        "kind": "event",
+        "old_failed": 33,
+        "same_failed_ids": true,
+        "selected": 58
+      },
+      {
+        "final_failed": 1,
+        "kind": "readonly",
+        "old_failed": 1,
+        "same_failed_ids": true,
+        "selected": 16
+      },
+      {
+        "final_failed": 4,
+        "kind": "remount",
+        "old_failed": 4,
+        "same_failed_ids": true,
+        "selected": 58
+      },
+      {
+        "final_failed": 7,
+        "kind": "first-password",
+        "old_failed": 7,
+        "same_failed_ids": true,
+        "selected": 14
+      },
+      {
+        "final_failed": 2,
+        "kind": "wechat-event",
+        "old_failed": 2,
+        "same_failed_ids": true,
+        "selected": 25
+      }
+    ]
+  },
+  "no_main_source_changes_by_verifier": true,
+  "normal_and_diagnostic_gates": {
+    "build": {
+      "path": "results/verified-overall-final-build.summary.json",
+      "seconds": 34.5,
+      "sha256": "1b08701e24e9ee1f969ecf4a9fefb66d9c15075fe75c5ee1413bb2195b8cda57",
+      "status": 0
+    },
+    "candidate_setup_suite": {
+      "errors": 0,
+      "failed": 1,
+      "failed_case_ids": [
+        "c7f1efe321390c4f1da2650ade9243b75594a4178d77aaff148383315e276f64"
+      ],
+      "failure_classes": {
+        "other": 1
+      },
+      "passed": 16,
+      "path": "results/verified-overall-final-pw-subset-independent.summary.json",
+      "seconds": 45.1,
+      "sha256": "80acb600f8c0b777ae3628b873ab4a24380100fc38eb3083c9c3dd4c3167a845",
+      "skipped": 0,
+      "status": 1,
+      "total": 17
+    },
+    "lint": {
+      "path": "results/verified-overall-final-lint.summary.json",
+      "seconds": 20.2,
+      "sha256": "0ac59624a3f812eaed4b2d6e20def1ea36f04c15a5ad1687417da55e50600ba0",
+      "status": 0
+    },
+    "old_verified_setup_suite": {
+      "errors": 0,
+      "failed": 1,
+      "failed_case_ids": [
+        "c7f1efe321390c4f1da2650ade9243b75594a4178d77aaff148383315e276f64"
+      ],
+      "failure_classes": {
+        "other": 1
+      },
+      "passed": 16,
+      "path": "results/verified-product-final-pw-subset-overall-final-original.summary.json",
+      "seconds": 49.0,
+      "sha256": "dc70f69534df1152becd282dd45e6ffba9926cd372bbd5380388bf9f8d537543",
+      "skipped": 0,
+      "status": 1,
+      "total": 17
+    },
+    "paging_candidate": {
+      "errors": 0,
+      "failed": 1,
+      "failed_case_ids": [
+        "9000cf5c50ffc5fe151e6d96437bad1efc19ac05f976ae3693f9b211073982de"
+      ],
+      "failure_classes": {
+        "other": 1
+      },
+      "passed": 3,
+      "path": "results/verified-overall-finalized-pw-subset-pager.summary.json",
+      "seconds": 21.7,
+      "sha256": "524fa877d45e7753dae52bd159f4380e1725981ba41ba5771db667e347ef6913",
+      "skipped": 0,
+      "status": 1,
+      "total": 4
+    },
+    "paging_initial": {
+      "errors": 0,
+      "failed": 1,
+      "failed_case_ids": [
+        "9000cf5c50ffc5fe151e6d96437bad1efc19ac05f976ae3693f9b211073982de"
+      ],
+      "failure_classes": {
+        "other": 1
+      },
+      "passed": 3,
+      "path": "results/verified-overall-pristine-console-pw-subset-pager.summary.json",
+      "seconds": 26.2,
+      "sha256": "6715a70ddd538a5f691296590c8347a920a37382455e876146aac6fddd47cd95",
+      "skipped": 0,
+      "status": 1,
+      "total": 4
+    },
+    "pw_final_same_configuration": {
+      "errors": 0,
+      "failed": 1,
+      "failed_case_ids": [
+        "c7f1efe321390c4f1da2650ade9243b75594a4178d77aaff148383315e276f64"
+      ],
+      "failure_classes": {
+        "other": 1
+      },
+      "passed": 43,
+      "path": "results/verified-overall-finalized-pw-final-serial.summary.json",
+      "seconds": 161.0,
+      "sha256": "121632633fd434bec9eae50e2aac6c59f82b99427982ef224a3380b082934543",
+      "skipped": 0,
+      "status": 1,
+      "total": 44
+    },
+    "pw_first": {
+      "errors": 0,
+      "failed": 1,
+      "failed_case_ids": [
+        "c7f1efe321390c4f1da2650ade9243b75594a4178d77aaff148383315e276f64"
+      ],
+      "failure_classes": {
+        "other": 1
+      },
+      "passed": 43,
+      "path": "results/verified-overall-final-pw.summary.json",
+      "seconds": 179.9,
+      "sha256": "c238b2e279f16744d887f307a709aabfc0ef4afae742b25a42ad588b30aa1341",
+      "skipped": 0,
+      "status": 1,
+      "total": 44
+    },
+    "pw_first_after_rename": {
+      "errors": 0,
+      "failed": 1,
+      "failed_case_ids": [
+        "9000cf5c50ffc5fe151e6d96437bad1efc19ac05f976ae3693f9b211073982de"
+      ],
+      "failure_classes": {
+        "other": 1
+      },
+      "passed": 43,
+      "path": "results/verified-overall-finalized-pw.summary.json",
+      "seconds": 156.4,
+      "sha256": "e67917818c154eb6a11723a516eaa23150e5c416b08ed3b6547223fd085af8d3",
+      "skipped": 0,
+      "status": 1,
+      "total": 44
+    },
+    "pw_first_repeat": {
+      "errors": 0,
+      "failed": 1,
+      "failed_case_ids": [
+        "c7f1efe321390c4f1da2650ade9243b75594a4178d77aaff148383315e276f64"
+      ],
+      "failure_classes": {
+        "other": 1
+      },
+      "passed": 43,
+      "path": "results/verified-overall-final-pw-independent-repeat.summary.json",
+      "seconds": 116.8,
+      "sha256": "726c4915d2e16ceba5b5e1bfd807664e73f524143da67a175d5a7f375b9f99fe",
+      "skipped": 0,
+      "status": 1,
+      "total": 44
+    },
+    "rebuild_after_rename": {
+      "path": "results/verified-overall-finalized-build.summary.json",
+      "seconds": 40.5,
+      "sha256": "a1d2902c8fdf1ff9a1db2be98664cb081ff39b8787a3c1df5838f94217502574",
+      "status": 0
+    },
+    "setup_single": {
+      "errors": 0,
+      "failed": 1,
+      "failed_case_ids": [
+        "c7f1efe321390c4f1da2650ade9243b75594a4178d77aaff148383315e276f64"
+      ],
+      "failure_classes": {
+        "other": 1
+      },
+      "passed": 0,
+      "path": "results/verified-overall-final-pw-subset-single-control.summary.json",
+      "seconds": 21.2,
+      "sha256": "075b2c74dcbbb39203ff79d52a775a0adde16ecd40e5d3455b93467c0526b1df",
+      "skipped": 0,
+      "status": 1,
+      "total": 1
+    },
+    "setup_single_diagnostic_trace": {
+      "errors": 0,
+      "failed": 0,
+      "failed_case_ids": [],
+      "failure_classes": {},
+      "passed": 1,
+      "path": "results/verified-overall-final-pw-subset-route-trace.summary.json",
+      "seconds": 5.2,
+      "sha256": "9a506d890604b47e282fbfbc8597e35a8785146c8ea818e82ffdefb277d52ed1",
+      "skipped": 0,
+      "status": 0,
+      "total": 1
+    },
+    "setup_suite_trace": {
+      "errors": 0,
+      "failed": 1,
+      "failed_case_ids": [
+        "eeaa30e56db6a339302e0eff9df44b79b6aa8d26b906abdd764a161b4d9087fc"
+      ],
+      "failure_classes": {
+        "other": 1
+      },
+      "passed": 16,
+      "path": "results/verified-overall-final-pw-subset-order-trace.summary.json",
+      "seconds": 71.5,
+      "sha256": "404bbca2b44b2b5e52c29bebdd94b01e68589af82542efbc2ff20efd91090eff",
+      "skipped": 0,
+      "status": 1,
+      "total": 17
+    },
+    "types": {
+      "path": "results/verified-overall-final-types.summary.json",
+      "seconds": 35.8,
+      "sha256": "7aa4914d4c999b02e422f96562a5845fb4f484961c9f307f9a3f44727f687e52",
+      "status": 0
+    },
+    "unit": {
+      "errors": 0,
+      "failed": 0,
+      "failed_case_ids": [],
+      "failure_classes": {},
+      "passed": 740,
+      "path": "results/verified-overall-final-unit.summary.json",
+      "seconds": 73.4,
+      "sha256": "d4561eb2bd58492d60d5e51332f3050846a041872e2ef51eff0fc0c7dfb81ebc",
+      "skipped": 0,
+      "status": 0,
+      "total": 740
+    }
+  },
+  "privacy_and_render": {
+    "checkbox_after_each_click_disabled": [
+      true,
+      true,
+      false
+    ],
+    "five_stable_dom_and_style_digests": {
+      "checked": {
+        "count": 7,
+        "sha256": "7695b7af436340f0a59a0eef2d7d81b5d26e3b6ab79a408f45d3d0548f503724"
+      },
+      "confirm": {
+        "count": 5,
+        "sha256": "69456b1d5e57f0fb724ad0826fa87581a89ef0ec820b475f69ab569863556a79"
+      },
+      "module": {
+        "count": 6,
+        "sha256": "8e9f9536655e0464fc8e93a2d871e9e7d53855adb432304eaafcf50ec85db56b"
+      },
+      "review": {
+        "count": 7,
+        "sha256": "1d990a70a403aa610d20621a1b92f49bd5d3c938b3476213cd8068a06368e8bf"
+      },
+      "version": {
+        "count": 7,
+        "sha256": "15ed0489bc4289a2d7ef108feebc43c7964fb50e215399b592cd5f405af2dba5"
+      }
+    },
+    "production_chunk_sha256": "ac998e7637c3143539d031ff6f48db17a6e73ec4376c55f1873320e0b75d0e6f",
+    "runtime": {
+      "development": {
+        "artifact": {
+          "path": "ui-cap-independent/overall-final-independent-development-surface.json",
+          "sha256": "6d81abfaf16449d6ae6162f0b4d97dd6242db0f2ecb6e97a3241887feb4742c8"
+        },
+        "old_equals_final": true,
+        "properties": {
+          "child": [],
+          "enumerable": [
+            "stallTimer",
+            "flowActive",
+            "pageMounted",
+            "createPending",
+            "cancelRequested",
+            "startAccepted",
+            "firstSecret",
+            "secretDeadline",
+            "secretVersion",
+            "passwordAttempts",
+            "secretTimer",
+            "passwordRetryTimer"
+          ],
+          "parent": [],
+          "proxy": [],
+          "setup": [
+            "stallTimer",
+            "flowActive",
+            "pageMounted",
+            "createPending",
+            "cancelRequested",
+            "startAccepted",
+            "firstSecret",
+            "secretDeadline",
+            "secretVersion",
+            "passwordAttempts",
+            "secretTimer",
+            "passwordRetryTimer"
+          ]
+        }
+      },
+      "production": {
+        "artifact": {
+          "path": "ui-cap-independent/overall-final-independent-production-render.json",
+          "sha256": "4a906a7998ab4e4581ac3860e4b11d6382d9ba2c9fdb95f925a3a0685c42023f"
+        },
+        "old_equals_final": true,
+        "properties": {
+          "child": [],
+          "enumerable": [],
+          "parent": [],
+          "proxy": [],
+          "setup": []
+        }
+      }
+    }
+  },
+  "programdata_qtrade_exists_postcheck": false,
+  "public_contracts": {
+    "original": {
+      "nine_modules": {
+        "api/client.ts": {
+          "count": 14,
+          "equal": true
+        },
+        "api/http.ts": {
+          "count": 20,
+          "equal": true
+        },
+        "api/types.ts": {
+          "count": 74,
+          "definitionMismatch": [
+            "AccountStatePayload",
+            "Message",
+            "OssboxSettingsInput",
+            "SampleRow",
+            "SystemEnv"
+          ],
+          "equal": true,
+          "modelShape": [
+            "c4065db532e320e7bef9cd22ceb8442641615252c52cb29f1a77c1bad08b6ed0",
+            "8c9132115957bcdfbb0385b6c8a080e3eb615dddc545ce56569b84e0eeb38fee"
+          ]
+        },
+        "codec/stream.ts": {
+          "count": 23,
+          "equal": true
+        },
+        "i18n/zh-CN/codes.ts": {
+          "count": 55,
+          "equal": true,
+          "orderedDataAndIds": true,
+          "sha256": [
+            "e8dd5650c2045eb8699740d5869d4969dd89a03df04afdd5ae381f02f267ad05",
+            "e8dd5650c2045eb8699740d5869d4969dd89a03df04afdd5ae381f02f267ad05"
+          ]
+        },
+        "pages/screen/pointer.ts": {
+          "count": 11,
+          "equal": true
+        },
+        "stores/accounts.ts": {
+          "count": 1,
+          "equal": true
+        },
+        "stores/settings.ts": {
+          "count": 9,
+          "equal": true
+        },
+        "testids.ts": {
+          "count": 33,
+          "equal": true,
+          "orderedDataAndIds": true,
+          "sha256": [
+            "0ab6439c883ae4c362a32e48a0fe633e6947d382e7fd1ae7bcc3054eab0b10bf",
+            "0ab6439c883ae4c362a32e48a0fe633e6947d382e7fd1ae7bcc3054eab0b10bf"
+          ]
+        }
+      },
+      "source": {
+        "path": "overall-proof/overall-final/console-work/public-original.json",
+        "sha256": "ccaf536795c84e0dd4880605c96c4a94c30c8b558d6d4aefaeae980a16c56ca8"
+      },
+      "structural_type_check": {
+        "checks": 244,
+        "errors": 0,
+        "failures": [],
+        "programSha": "c8a2b778fbe20055afdf7d038c068acbf809b528fef0aa64ab168e4e8ea520d8",
+        "types": 61
+      }
+    },
+    "previous": {
+      "nine_modules": {
+        "api/client.ts": {
+          "count": 14,
+          "equal": true
+        },
+        "api/http.ts": {
+          "count": 20,
+          "equal": true
+        },
+        "api/types.ts": {
+          "count": 74,
+          "definitionMismatch": [
+            "Message",
+            "OssboxSettingsResponse",
+            "SystemEnv"
+          ],
+          "equal": true,
+          "modelShape": [
+            "5b2a7402624bcdfd6343b3c0e4b402c13c205e0f1d4bd356a649eb7121dfb5df",
+            "8c9132115957bcdfbb0385b6c8a080e3eb615dddc545ce56569b84e0eeb38fee"
+          ]
+        },
+        "codec/stream.ts": {
+          "count": 23,
+          "equal": true
+        },
+        "i18n/zh-CN/codes.ts": {
+          "count": 55,
+          "equal": true,
+          "orderedDataAndIds": true,
+          "sha256": [
+            "e8dd5650c2045eb8699740d5869d4969dd89a03df04afdd5ae381f02f267ad05",
+            "e8dd5650c2045eb8699740d5869d4969dd89a03df04afdd5ae381f02f267ad05"
+          ]
+        },
+        "pages/screen/pointer.ts": {
+          "count": 11,
+          "equal": true
+        },
+        "stores/accounts.ts": {
+          "count": 1,
+          "equal": true
+        },
+        "stores/settings.ts": {
+          "count": 9,
+          "equal": true
+        },
+        "testids.ts": {
+          "count": 33,
+          "equal": true,
+          "orderedDataAndIds": true,
+          "sha256": [
+            "0ab6439c883ae4c362a32e48a0fe633e6947d382e7fd1ae7bcc3054eab0b10bf",
+            "0ab6439c883ae4c362a32e48a0fe633e6947d382e7fd1ae7bcc3054eab0b10bf"
+          ]
+        }
+      },
+      "source": {
+        "path": "overall-proof/overall-final/console-work/public-previous.json",
+        "sha256": "13ca99c0b4b4a2f46200307fc110bb5c492b9a3c068c77c8418a04055ca2e086"
+      },
+      "structural_type_check": {
+        "checks": 244,
+        "errors": 0,
+        "failures": [],
+        "programSha": "14b95b559adb522daef92e302dc859f9099bba9e35102b94136332996ee69467",
+        "types": 61
+      }
+    }
+  },
+  "scope_count": {
+    "actual": {
+      "effective": 12043,
+      "files": 116,
+      "over300": 0,
+      "physical": 14718
+    },
+    "all_original_product_paths_retained": true,
+    "effective_change": -207,
+    "initial": {
+      "effective": 12250,
+      "files": 86,
+      "over300": 12,
+      "physical": 14889
+    },
+    "per_file_sha_and_counts": {
+      "path": "overall-proof/overall-final/console-work/inventory.json",
+      "sha256": "f2f24fa7811cc0915cddab30ca6b7dafb12acd7c5036a5a4f29d94b841bb8182"
+    },
+    "physical_change": -171,
+    "removed_intermediate_product_paths": [
+      "console/src/api/clients/accounts.ts",
+      "console/src/api/clients/messages.ts",
+      "console/src/api/http/binary.ts",
+      "console/src/api/http/json.ts",
+      "console/src/api/models/audit.ts",
+      "console/src/api/models/messages.ts",
+      "console/src/api/models/settings.ts",
+      "console/src/i18n/zh-CN/codes/mail.ts",
+      "console/src/i18n/zh-CN/codes/result.ts",
+      "console/src/pages/mail/reporting-error.ts",
+      "console/src/pages/screen/pointer/geometry.ts",
+      "console/src/pages/screen/pointer/relay.ts",
+      "console/src/testids/account-detail.ts",
+      "console/src/testids/audit.ts",
+      "console/src/testids/mail-environment.ts",
+      "console/src/testids/shell.ts"
+    ]
+  },
+  "verdict": "PARTIAL",
+  "whole_playwright_44_single_run": false
+}

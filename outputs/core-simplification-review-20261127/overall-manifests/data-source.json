@@ -1,0 +1,736 @@
+{
+  "original": {
+    "files": 31,
+    "physical": 9246,
+    "effective": 7770
+  },
+  "before": {
+    "files": 81,
+    "physical": 9408,
+    "effective": 7758
+  },
+  "after": {
+    "files": 53,
+    "physical": 9235,
+    "effective": 7568
+  },
+  "changes": [
+    {
+      "path": "src/qtrade_agent/mail/attachments.py",
+      "before": {
+        "sha256": "a91ec1445891274f8f6ec32a452a0f944df792b52a76ce6309468b366f7a3e88",
+        "physical": 68,
+        "effective": 55
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/backends.py",
+      "before": {
+        "sha256": "c6d702d2ebca7c19a76337f8e651fcfa1840a8519d195fb0036ed8d144560ebe",
+        "physical": 169,
+        "effective": 125
+      },
+      "after": {
+        "sha256": "de37a0594b3bbb1ef9ad99194053b8cbe597b3aaef004b2bc6e15ce48659ea71",
+        "physical": 342,
+        "effective": 267
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/catalog.py",
+      "before": {
+        "sha256": "25decc8d0ba21dd8b479c35e66eae850f2861fbb07563ad3c4bbdb6bb61b55a4",
+        "physical": 85,
+        "effective": 68
+      },
+      "after": {
+        "sha256": "780e27af1459b55b1ed522ddfc1cc7eb876049fa0e5654cb65174776cf989475",
+        "physical": 85,
+        "effective": 66
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/cleanup.py",
+      "before": {
+        "sha256": "d11d34589be1c1fb88f3d8a514d14778eb96cddef5f610d0e784eeaaa4123ba8",
+        "physical": 167,
+        "effective": 143
+      },
+      "after": {
+        "sha256": "765bd16a0bdfce5da3d027f883ee5aab850c505d30bfc779b56f7b0bb95507e7",
+        "physical": 276,
+        "effective": 242
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/cleanup_archive.py",
+      "before": {
+        "sha256": "98d448f333f0916935f5d51dd8b4de42a43d868ceaccf8267570e334e5888825",
+        "physical": 114,
+        "effective": 103
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/cleanup_policy.py",
+      "before": {
+        "sha256": "1cd0a8afb8fec68823be28fc8048abb2f83eb8069ae894d98ad3be05453a5021",
+        "physical": 91,
+        "effective": 76
+      },
+      "after": {
+        "sha256": "2168f0aa44c2bbaabeec11be0be3a16e0638b42bdcdcb4985ab32f19588a54e0",
+        "physical": 93,
+        "effective": 77
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/command_classification.py",
+      "before": {
+        "sha256": "ccec01878c7a2d866596b29be41b91d88ecb146326fe3e5da2d912fc0f613407",
+        "physical": 136,
+        "effective": 102
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/command_fields.py",
+      "before": {
+        "sha256": "eb7fdf0333a884d8c5feaad8d2f009c6000e44f448db87971bc8569a7ef39e14",
+        "physical": 127,
+        "effective": 94
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/command_validation.py",
+      "before": {
+        "sha256": "a1c9daf2925289c8481f6485c598d8d7e5bfa84ead4c3547004462e57357fc7c",
+        "physical": 138,
+        "effective": 117
+      },
+      "after": {
+        "sha256": "ba39e0544f532cae68a110452e1d150edd0d61631f50b9ba3f06aff94a096878",
+        "physical": 142,
+        "effective": 119
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/config.py",
+      "before": {
+        "sha256": "b1fb90fc58c879200239e79c245ccebdadcc74d6390e7395e6c2d77e69ad35cb",
+        "physical": 121,
+        "effective": 103
+      },
+      "after": {
+        "sha256": "4ec510fd1e1d22b6e1457d005f08e268c07f39f4c6d637a9666e25884598cc9f",
+        "physical": 237,
+        "effective": 202
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/confirm.py",
+      "before": {
+        "sha256": "6e5612193c08b71598ae212f2c31d13797f665543c6415a07c36b8acadeeb4d6",
+        "physical": 163,
+        "effective": 132
+      },
+      "after": {
+        "sha256": "0a47c0da62d21705c02755f8316c95c4f5995f37988c2c5a7f51c93db3f3ae6a",
+        "physical": 157,
+        "effective": 125
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/connection.py",
+      "before": {
+        "sha256": "48bce8e0b332a57715c679543359efe6e29882db6b60b7551cf981f5fe13b3b5",
+        "physical": 35,
+        "effective": 29
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/delivery.py",
+      "before": {
+        "sha256": "5931f9a18392a9583cd7289e17e7e86f00adbf2daf697aa3dcb6a23ccb92f67a",
+        "physical": 121,
+        "effective": 115
+      },
+      "after": {
+        "sha256": "d55478cd5e0031f9dc7e4984468c67060644b791dbf9bec919d1d0c76ddd1c3c",
+        "physical": 315,
+        "effective": 289
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/delivery_facts.py",
+      "before": {
+        "sha256": "fb52d6e16ff53b253b2c8635e64233a3658f8ddc59359ea9c2f38bae45270767",
+        "physical": 91,
+        "effective": 81
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/delivery_materialize.py",
+      "before": {
+        "sha256": "1c8c5629160ce542093508ef876b7c72450abdd1378b8a5923f9916a6219d2aa",
+        "physical": 93,
+        "effective": 87
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/delivery_plan.py",
+      "before": {
+        "sha256": "ca8c80aa5a739a16240cd3ef052518e3569150077e835a5fd3cb0ebce6dd203f",
+        "physical": 54,
+        "effective": 39
+      },
+      "after": {
+        "sha256": "1e0612a29c809cdb5605a304b9896c2e61932597d8090f977a8aee47fb413097",
+        "physical": 143,
+        "effective": 117
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/delivery_state.py",
+      "before": {
+        "sha256": "c5e5488c4a8332b98b9c75c69567f27f7819d76c28e15105765e98ea8c7aec1d",
+        "physical": 103,
+        "effective": 90
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/fake_backends.py",
+      "before": null,
+      "after": {
+        "sha256": "c6c5e045e4a9fd184ef3b5ee3e38359cc03322eed89101e042a196e277adacbb",
+        "physical": 253,
+        "effective": 192
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/fake_imap.py",
+      "before": {
+        "sha256": "4fd41d5f8ffa0cf422b5aa1ba3a08974ef837278867f03aec8f72292105e8dab",
+        "physical": 162,
+        "effective": 126
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/fetch_protocols.py",
+      "before": {
+        "sha256": "bed2c700daa41da5b6ad1780b943616c50e22d420df5c6b41e1d463bba72d3ba",
+        "physical": 135,
+        "effective": 121
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/fetcher.py",
+      "before": {
+        "sha256": "7475b194094d13393f76e924a6f35517d1fae7d01f05df672e1446aecd9af0b6",
+        "physical": 104,
+        "effective": 83
+      },
+      "after": {
+        "sha256": "27d96da5adc438630df2aaa692c9431a735f511d154d027cba8ec29266351c52",
+        "physical": 235,
+        "effective": 191
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/imap_client.py",
+      "before": {
+        "sha256": "5eda611623fa2b73ddc5431add1b0d6ebcf5a7deb1488e26e19eb4cb1cefa596",
+        "physical": 141,
+        "effective": 113
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/inbox_rows.py",
+      "before": {
+        "sha256": "bfbe4fbb01964b4f7e8e19086a43d6e10e2aadcbfe5293de2524a1209c9c03cd",
+        "physical": 80,
+        "effective": 64
+      },
+      "after": {
+        "sha256": "549c3ee898157d23b81d8daed0c6950bbb89019b7c44d8789ac5a2c542d17ca7",
+        "physical": 205,
+        "effective": 168
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/inbox_status.py",
+      "before": {
+        "sha256": "20efc852c33e0f7a4f522b10101e8b25a47e5282fa699118ee8101d6ba604bef",
+        "physical": 131,
+        "effective": 110
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/ingest.py",
+      "before": {
+        "sha256": "f9a3a281b1fda64b5cb4615a2321c40b103165e8be33b602be600a21eb9c6c0f",
+        "physical": 137,
+        "effective": 108
+      },
+      "after": {
+        "sha256": "f947eed3243814ba2244398e41254eb167bf9a69713b879fb96f791a44293ee2",
+        "physical": 263,
+        "effective": 200
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/mail_pages.py",
+      "before": {
+        "sha256": "de069e414f061a886da8d217d73af0f1b403f293e8f02338ec4c2ba1cad46455",
+        "physical": 61,
+        "effective": 47
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/mail_store.py",
+      "before": {
+        "sha256": "e02032a73e4c417f8743ef16f12b27abd1e39b5944222de7507fe74ce9e37ec7",
+        "physical": 144,
+        "effective": 118
+      },
+      "after": {
+        "sha256": "be45d160d1b4b1637d91937c3468bee393096646276c3c052e51b449e8c93605",
+        "physical": 281,
+        "effective": 228
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/mail_watermarks.py",
+      "before": {
+        "sha256": "4334fcff4d349e79ad9b5ec738c246e0cfd886980e56e356ea718b2dff0502d1",
+        "physical": 102,
+        "effective": 85
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/mime.py",
+      "before": {
+        "sha256": "b0943f77f8a51b17dde36dbb6e07623ffa103722b2af90229102175c05cd2d04",
+        "physical": 118,
+        "effective": 102
+      },
+      "after": {
+        "sha256": "d3d3b116f41b03dcb52cbbf0a1227b12052fd742a0dbda6363a83b6934720014",
+        "physical": 182,
+        "effective": 153
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/outbox_rows.py",
+      "before": {
+        "sha256": "3848a5945d6f71997caed157f368b2d041804fc392a2e9087addabc32adef8d0",
+        "physical": 95,
+        "effective": 82
+      },
+      "after": {
+        "sha256": "b6a0bec317d45c1c69540fc14489ce42171e4cf9c65264d529e60dd6ebded54a",
+        "physical": 96,
+        "effective": 82
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/parser.py",
+      "before": {
+        "sha256": "3c560f9dc627927399c64467064ac3c845c85fa443382676c2d88b2c44a446d9",
+        "physical": 169,
+        "effective": 138
+      },
+      "after": {
+        "sha256": "9c45ae19b63ba7c5c210c9fa7f5a46990999dfd807343f18ab6133ebaf51d0df",
+        "physical": 288,
+        "effective": 223
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/pop_smtp_clients.py",
+      "before": {
+        "sha256": "b47a2a40623a53bdcd3a823c34e5607ee3ce24c937f3a71b0ee51d81e594478e",
+        "physical": 94,
+        "effective": 78
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/route_secret_fields.py",
+      "before": {
+        "sha256": "702ec6d704b977ab318479954f1fea5ac828d006d9f2dc7970ded6da36d60b91",
+        "physical": 86,
+        "effective": 66
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/route_secrets.py",
+      "before": {
+        "sha256": "2e4f26a12d879bcffacdbfd05beb97e1e24bcead39337ffcd68f42fc95351cf3",
+        "physical": 110,
+        "effective": 95
+      },
+      "after": {
+        "sha256": "74efeed2e461503779e3ac2e2fe5c7624a1f704bc5596a09bb64a9ad60c5e688",
+        "physical": 191,
+        "effective": 155
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/routes.py",
+      "before": {
+        "sha256": "e2e27f1a593ef50173113367018c69a1fa78eb759eebf474ba2fb59b8fcb2985",
+        "physical": 181,
+        "effective": 143
+      },
+      "after": {
+        "sha256": "4fc204fae9d4a65521b4637352a58801d45b53501a8fdc2cb7837c8f9e435d8a",
+        "physical": 182,
+        "effective": 139
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/send_message.py",
+      "before": {
+        "sha256": "ed5f1270065519cc94792107d57f919769b32e400f98275a156d96f9d2e6a753",
+        "physical": 111,
+        "effective": 101
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/sender.py",
+      "before": {
+        "sha256": "d0f55f576ba32a47ed889f86c7e3acd47df14975e0351e453eb57ef715cd8cf0",
+        "physical": 150,
+        "effective": 137
+      },
+      "after": {
+        "sha256": "162f55b36fb3b54aa6a1e1e9c7563b921be71b42263ad1957c3f4461ecaf5bfe",
+        "physical": 255,
+        "effective": 233
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/service.py",
+      "before": {
+        "sha256": "ffb60ad6d3db73c9f20c2d572dec3b28e1f384f2a86a5f47309c3479f72dd5f8",
+        "physical": 155,
+        "effective": 132
+      },
+      "after": {
+        "sha256": "6600f107de30571dd8b941aee8f0500936ed20d5c9670140b4f26fada1b4772e",
+        "physical": 259,
+        "effective": 217
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/service_status.py",
+      "before": {
+        "sha256": "b037e3087200e45c94ee3f09658dfeda076d74dfe067c727ae5a0b5ecf77aaf2",
+        "physical": 110,
+        "effective": 90
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/store_rows.py",
+      "before": {
+        "sha256": "5c026391401107f3a899d5a5276a6c0067cdd0e29c37a2f217995951a0d615d9",
+        "physical": 15,
+        "effective": 10
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/template_defaults.py",
+      "before": {
+        "sha256": "c26318b1ec20a927386211646f2806db5fc1852a9fe0dd1ec96ee22ef1a8a3fa",
+        "physical": 99,
+        "effective": 80
+      },
+      "after": {
+        "sha256": "0603c8cdfb424e3ee1e4defb000e13cb3cf85af65ccbd91907aa9504ec59f899",
+        "physical": 90,
+        "effective": 75
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/template_rules.py",
+      "before": {
+        "sha256": "c3f2a2d0f41c04a5677dab92fd588796b8acdd0669892e2b7d0b05ebc7868f9a",
+        "physical": 118,
+        "effective": 85
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/mail/templates.py",
+      "before": {
+        "sha256": "665e1f6ee812b569d173d9a93f2d650e2b9d99ca788b9c87efc42f0fa63fcfb9",
+        "physical": 135,
+        "effective": 105
+      },
+      "after": {
+        "sha256": "85380a4c65dac268111b3a0baeeb9d47e45ec913da10dba58c998210474a18fa",
+        "physical": 258,
+        "effective": 187
+      }
+    },
+    {
+      "path": "src/qtrade_agent/mail/transport_config.py",
+      "before": {
+        "sha256": "c1fde47c2b6397ad360794fc8231a19061049397255d5e3f0e47e886ed23ef4f",
+        "physical": 121,
+        "effective": 104
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/store/account_lifecycle.py",
+      "before": {
+        "sha256": "61e678e768f81ecc85fbef18241bb1cec7ff9628a8fe0a31135187d8f57d845c",
+        "physical": 155,
+        "effective": 136
+      },
+      "after": {
+        "sha256": "09f84a54d177eff6d2f0966a8ded2c900a567dc72577a785b90f793c3381f867",
+        "physical": 260,
+        "effective": 224
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/capture_sources.py",
+      "before": {
+        "sha256": "604e6d4f62dcd77230529db6203774fd496e15ffcd78b9c94b75d81192898fd0",
+        "physical": 105,
+        "effective": 93
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/store/commands.py",
+      "before": {
+        "sha256": "1581fd9cdcd6c9eb717c1b8d5b52d7091a8b2889502ea7e699ad424aa22c077e",
+        "physical": 166,
+        "effective": 144
+      },
+      "after": {
+        "sha256": "eed49e31893873b6e3731a84c186dc31fcf41f262d75c3d700a747f92d0ae44b",
+        "physical": 166,
+        "effective": 144
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/database_health.py",
+      "before": {
+        "sha256": "88cd108b4e33fca0dd56cee6bc10612784090dee1e5ba0d80828541a13dc6ee8",
+        "physical": 145,
+        "effective": 124
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/store/message_batches.py",
+      "before": {
+        "sha256": "9feb85806f9f435f8ec2ef924f2382bfd3ff3ed927f77490fd932eeccbca71a4",
+        "physical": 142,
+        "effective": 118
+      },
+      "after": {
+        "sha256": "dcf19839b2b498b89463a7abad8645c6b98777b272313f7e18bc4b8d0f9b610b",
+        "physical": 239,
+        "effective": 205
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/message_merging.py",
+      "before": {
+        "sha256": "0043d9578bb9b0763f2fb7f45af3065ccf5d3063b85ddcebe45a8cc6c0b11035",
+        "physical": 158,
+        "effective": 136
+      },
+      "after": {
+        "sha256": "760b8f052dcddd684f0745e223915a7a6b9edf162b304809202f420fe183cb2b",
+        "physical": 278,
+        "effective": 238
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/message_rows.py",
+      "before": {
+        "sha256": "a5e6c3be2e9f21a6d2c07968438cf5ee11625284ef85e79059906f063f3165a9",
+        "physical": 132,
+        "effective": 112
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/store/queries.py",
+      "before": {
+        "sha256": "f64824519f681215466f9365a6cf4066498bdbd8df7020e119ad75b9e1a46142",
+        "physical": 166,
+        "effective": 140
+      },
+      "after": {
+        "sha256": "6a3931972ebd658a8373b66bd33c0325c962588f648c7ea937e752c3b0b04ed7",
+        "physical": 171,
+        "effective": 143
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/resource_pools.py",
+      "before": {
+        "sha256": "6c2dbc7ea2e830e84d51c3691e7d67a503e12e8ff5c9c3151c095cc1e09f5b0c",
+        "physical": 112,
+        "effective": 93
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/store/store.py",
+      "before": {
+        "sha256": "9362419be5d6ff606a96776b71768914fa7aee7c75c6ad786c477fc8ef255689",
+        "physical": 191,
+        "effective": 140
+      },
+      "after": {
+        "sha256": "c3fcfc8a1cf1a34fb3c63ea28ecbd50a53b5412cd72ba0aa0480fd4704baf590",
+        "physical": 326,
+        "effective": 257
+      }
+    },
+    {
+      "path": "src/qtrade_agent/store/transactions.py",
+      "before": {
+        "sha256": "fefc3840283296a1d235b153ec34d817107fbc2a3e23098a11bf8cdeade4c66f",
+        "physical": 15,
+        "effective": 12
+      },
+      "after": {
+        "sha256": "8a921d7cc55aa7c5473a5bfe25818ea222d29a1afd9c1c81eab21003a5c7927e",
+        "physical": 21,
+        "effective": 16
+      }
+    },
+    {
+      "path": "src/qtrade_agent/workflow/definition.py",
+      "before": {
+        "sha256": "637b54ce36374fb14367bff58facccf2796b9f753bce98cff25dada14d6f969c",
+        "physical": 58,
+        "effective": 41
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/workflow/engine.py",
+      "before": {
+        "sha256": "a4d351db4c06f6306db6f1ac959dbdd86bbe9b24d4bc5f661cc236798b0fa5ee",
+        "physical": 112,
+        "effective": 96
+      },
+      "after": {
+        "sha256": "04ef1f783c6a97d755738ea0b752cfea4ef6d5767ae248315cf39e5e83ab9844",
+        "physical": 340,
+        "effective": 288
+      }
+    },
+    {
+      "path": "src/qtrade_agent/workflow/model.py",
+      "before": {
+        "sha256": "6e4e94d2258990889f2f8e461cf39270199d375824690398e53c2b00ba495441",
+        "physical": 147,
+        "effective": 125
+      },
+      "after": {
+        "sha256": "156d70a64ae9a0538f591ab88e6881833d7c49d84d0771adeae1a6b202ea1a1c",
+        "physical": 203,
+        "effective": 163
+      }
+    },
+    {
+      "path": "src/qtrade_agent/workflow/run_control.py",
+      "before": {
+        "sha256": "e564f9e0944ed08a52e0ee6002f4a6bf6bbd4ef97c1d59ec763ef46b00c72db2",
+        "physical": 128,
+        "effective": 104
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/workflow/run_steps.py",
+      "before": {
+        "sha256": "59a8be93cb209871fe5047379c95d8057cc0f900c788279e757c09153cc85fab",
+        "physical": 130,
+        "effective": 116
+      },
+      "after": null
+    },
+    {
+      "path": "src/qtrade_agent/workflow/yaml_min.py",
+      "before": {
+        "sha256": "afe4bff55ca3a11ba4aa04d2a686b6716375a23ff3260e9045bf8ac19cc272c7",
+        "physical": 111,
+        "effective": 92
+      },
+      "after": {
+        "sha256": "4937446ea2309e2ed2f1b406a2b606867b41eb5d140bfc892f9526776ec1fac8",
+        "physical": 200,
+        "effective": 167
+      }
+    },
+    {
+      "path": "src/qtrade_agent/workflow/yaml_values.py",
+      "before": {
+        "sha256": "4e2a4abcae01168f1b5d96e7927f5caec088603bea5171be47e18cc935f1e048",
+        "physical": 92,
+        "effective": 78
+      },
+      "after": null
+    }
+  ],
+  "removed": [
+    "src/qtrade_agent/mail/attachments.py",
+    "src/qtrade_agent/mail/cleanup_archive.py",
+    "src/qtrade_agent/mail/command_classification.py",
+    "src/qtrade_agent/mail/command_fields.py",
+    "src/qtrade_agent/mail/connection.py",
+    "src/qtrade_agent/mail/delivery_facts.py",
+    "src/qtrade_agent/mail/delivery_materialize.py",
+    "src/qtrade_agent/mail/delivery_state.py",
+    "src/qtrade_agent/mail/fake_imap.py",
+    "src/qtrade_agent/mail/fetch_protocols.py",
+    "src/qtrade_agent/mail/imap_client.py",
+    "src/qtrade_agent/mail/inbox_status.py",
+    "src/qtrade_agent/mail/mail_pages.py",
+    "src/qtrade_agent/mail/mail_watermarks.py",
+    "src/qtrade_agent/mail/pop_smtp_clients.py",
+    "src/qtrade_agent/mail/route_secret_fields.py",
+    "src/qtrade_agent/mail/send_message.py",
+    "src/qtrade_agent/mail/service_status.py",
+    "src/qtrade_agent/mail/store_rows.py",
+    "src/qtrade_agent/mail/template_rules.py",
+    "src/qtrade_agent/mail/transport_config.py",
+    "src/qtrade_agent/store/capture_sources.py",
+    "src/qtrade_agent/store/database_health.py",
+    "src/qtrade_agent/store/message_rows.py",
+    "src/qtrade_agent/store/resource_pools.py",
+    "src/qtrade_agent/workflow/definition.py",
+    "src/qtrade_agent/workflow/run_control.py",
+    "src/qtrade_agent/workflow/run_steps.py",
+    "src/qtrade_agent/workflow/yaml_values.py"
+  ]
+}

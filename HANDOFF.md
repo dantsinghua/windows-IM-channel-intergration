@@ -1,5 +1,11 @@
 # 交接入口 / HANDOFF
 
+## 2026-11-28 至 29 日 Windows IM 采集端五文件上游交付
+
+安琳，五个入口按原导入路径完成拆分。QTrade 本地基线 `8c31e92392b0fbf5c2676ab8844da96284658ab5` 的直接子提交 `375f4abb27698dd4ddb3443a3d21de72adc881f3` 包含 18 份生产源码，9 份新增。含新增模块共净减 34 个严格有效行、1 个物理行。采集端 4,718/4,718，积压 48/48，恢复 31/31，Windows 原生 WinAgent 1,697/1,697。Windows 回读 519 个核心路径及 234 项依赖与资源，哈希吻合；主树应用入口 49/49。工作从 11 月 28 日开始，源码跨零点提交。询价侧前端、参考清单和现场运行版本均保留原状。下游维护方可按[上游交付说明](outputs/core-simplification-review-20261127/collector-upstream-five-20261128/REPORT.md)所列基线、补丁和清单复核。
+
+清理 17 个旧 pytest 临时目录后，WSL 客体可用空间实增 11.42 GiB。Windows 将 11 月 19 日老构建的 `stage` 和 `payload` 归档至 `C:\Users\anlin\AppData\Local\BuildArchives\20261128\icbc-deposit-win-20261119`，原 D 盘路径保留目录联接。D 盘净增 4.63 GiB、实测 63.24 GiB，原空间门重新通过。
+
 ## 2026-11-28 控制台目录包与现场验收进度
 
 安琳，Windows x64 控制台目录包已生成，归档内 37 个编译文件与本次冻结一致。Windows Edge 使用本地合成后端运行包内首页、邮件和设置，3/3 通过。正式整包构建要求同一卷 92 GiB 可用空间，07:51 的 C、D 盘均未达到。专用中文 Windows 10 验收机也待确认。现场三个只读入口可达，现役服务仍使用原部署。目录包的 Windows 路径和后续验收条件见[本轮交付报告](outputs/core-simplification-review-20261127/field-readiness-20261128/REPORT.md)。

@@ -1,0 +1,141 @@
+﻿范围	路径	有效行	SHA256	拟处理	首要等价检查
+控制台	console/electron/main/index.ts	278	27cac06a2f99ea9c4dbc160199a2b6eee46721ae46677a9f05de776be0c1692a	保留主进程装配入口，分窗口生命周期、IPC 域注册	恢复 IPC 限可信发送方、开机启动项回滚、托盘、IPC 与预加载暴露名
+控制台	console/src/App.vue	363	222fd8ebbce18141f610e5892e6f4a76bcfbdc3a1aacb880874063e2d7d55a9b	分别保留启动/订阅编排与导航托盘 UI，提取提示动作去向	先绑定事件再建连接、截断恢复、推送通知与路由安装顺序
+控制台	console/src/api/client.ts	436	54ae8dc2ae3a4d383b0554330f1bf4dca10284dfc1a963cfcdaf4cc325c56f59	按现有 API 对象切领域，复用已存在 HTTP 封装，保留聚合导出	请求方法、body、幂等键位置、顶层或包裹信封、分页与二进制响应
+控制台	console/src/api/http.ts	296	61037ba5482fca4ef79da29a2a668e5a1be199009f9bf7d49bb9f2db81654559	分信封读取及失败映射、追踪、请求策略，各返回形式仍有专属处理	401 与 429 时序、排空路径、顶层/内层字段、待完成二进制
+控制台	console/src/api/types.ts	869	d0b6bb64a9618116384e581bc1e08c395e873e4463dcd237e57b326039d77abf	按消息、账号、任务、邮件、系统、审计等域拆类型和已有归一化函数，保留原导出	别名、导出名称及每一处缺字段与空值映射
+控制台	console/src/api/ws.ts	214	d8651c102973e740929bbfbbc7774b6b642f758f1ac0658a07cfef147e118b7f	分出协议帧解析/订阅资料，时钟、退避和断连只由 EventsClient 管理	心跳与重放、鉴权失败、重新订阅和主动关闭
+控制台	console/src/codec/stream.ts	455	8bfa4d4b9cfa72a07b312401a3a8a221142f097d9dfe7d86901d40ba91550f28	先分出无副作用的帧格式与关闭码映射，再按解码器和连接生命周期分	封装前后帧顺序、流切换、硬软解及静态降级、停止后回调
+控制台	console/src/i18n/zh-CN/codes.ts	532	d6e5efbce423458e6cc01ac238323154b54a0c3d4193b6c6926ab3023a09f2f8	分结果码、账号状态、告警、探测和各域翻译，保留原导出	所有键文案、回退值、派生数组和顺序
+控制台	console/src/pages/acct/AcctDetailPage.vue	289	22fae0344ee0f5cf69a627a7145ed5e088f26e841384fe451b5d779e2c5f3b4f	拆详情卡片和动作，复用已有内存格式的精确同义逻辑	切换账号清理和软删除、权限、展示及导航
+控制台	console/src/pages/acct/AcctNewPage.vue	942	5818a08db94823ad1bcea052f5dfc19b9317fd360ee5b6fc03300463a9574a0b	保留向导唯一状态源，分出恢复、步骤显示及通道表单	账号建立后刷新与取消、会话标识与待提交内容的生命周期、原步骤和 data-testid
+控制台	console/src/pages/env/EnvPage.vue	271	e74d4e11a3b6d5bf46a74b2eb6e09b8867d8c9e3364e980f1af62b7b66b38e4d	把展示区与需确认操作、探测流程分开	触发条件、原生确认、运行结果和不可用状态
+控制台	console/src/pages/mail/MailPage.vue	379	5fcaeb157df7813598901097a5d9f12b016554619bd590fedf1bf3fb1271cf59	拆邮件连接表单及各表页，复用日期回填，保留危险动作的独立状态	筛选、游标、确认超时、错误文字、保存后认证顺序
+控制台	console/src/pages/mail/OssboxConfig.vue	308	8d97f65159bcf4cef2bfc46f548c1721f0a93d4cc39e552cc0ccfc106a59a088	分草稿校验、操作生命周期、只读进度区	草稿改变时旧响应、保存超时待核实、空值保留、拒绝原始错误外显
+控制台	console/src/pages/msg/MsgPage.vue	180	333603a923f7bd646e0d03cae88915e17207ccce683e52f5a3da48879f2698e5	分媒体预览生命周期、筛选与详情，渠道标签复用	详情切换/卸载取消、对象 URL 回收、消息组装、空/未知表现
+控制台	console/src/pages/res/ResPage.vue	175	0d79129af060ebdbd9ca5418298fb5c582c870b0c6008fde0121b795a96a615e	拆内存/存储/清理展示块，保留清理唯一状态	空/错误与单位、定位/焦点、清理锁与作业进度
+控制台	console/src/pages/screen/ScreenPage.vue	627	800e46745cf79894a9015a5011084a7452c8f5947a7284e44b9cfe9ce3f7c039	分画面连接生命周期、输入、显示，保持 focus 状态唯一	快速换账号、页面隐藏恢复、首帧超时、卸载、输入权限
+控制台	console/src/pages/screen/pointer.ts	168	1e8f60ea60a194b88136145c277fbf87fb3aa0a2e3d2f07bfe59612ac54f9a5d	分纯几何坐标及 REST 手势，与逐指针序列独立	移动节流、滚轮延迟、松开/取消事件顺序
+控制台	console/src/pages/setup/SetupPage.vue	189	e64a8e8555e2467dc4e4576ec9f54e07d317d5147952f48db216e54d06b17460	拆步骤展示、自检运行与完成设置，由 store 保持步骤	恢复原步骤、导航例外、保存成功后跳转
+控制台	console/src/stores/accounts.ts	162	0d18f2edf024fbe3ae528762e6b24e2e663aa2dbb53f5998fd44c4ccb52eed31	分账号事件合并与分页，保留账户状态单一写入口	追加/首屏读取并发、事件早晚及提示缓存
+控制台	console/src/stores/events.ts	152	10fd318159e13999173acbc9f4bffe746ddd758becab0bc0c0fe2c4dc86b0bc3	告警去重/路由独立，订阅/环形缓冲仍单一所有者	重放截断、脱敏、事件分发顺序及已解除告警
+控制台	console/src/stores/messages.ts	468	009bbc8683f0059541d9d828c51f77bdc3abcfce4d766d2a3e5c8d4d3d73a2f5	结果查询队列、会话分页、消息合并分别拥有相关状态与清理，store 保持组合	同账号与跨账号结果关联、乱序、取消、满队列、空结果缓存、旧筛选迟到
+控制台	console/src/stores/session.ts	166	6a3b658400a61ddcb5d2ac538ef256b4f300a6d29dc81b2df26008a3b6b099ef	分本机服务状态与网络 hooks 安装，统一对外 store	重复请求合并、启动后状态、门禁切换和解绑
+控制台	console/src/stores/settings.ts	301	4171dcaa35a49de72abd72fbe3defeef9170353940673ca9932ef066b2d372a3	抽邮件 DTO 与转换；分本地设置和 Agent 配置操作	保存值与运行值、空口令、后台默认及分组替换
+控制台	console/src/testids.ts	538	7ed9b95bea3de12174a8d1660fdc27ff27a8abffe0e28afb36d8747f77d6b139	按页面域分表，从原路径导出，声明位置被文档校验读取时一并核读取路径	逐项比对公共键、字符串/构造函数结果、数组顺序及文档检查
+控制台	console/src/theme/tokens.css	201	0125617330ddc463e6b569cd31f89a09448036bc30f5d2057182d804bf4d6293	按基础令牌、品牌/主题覆盖、公共布局拆 CSS 并固定载入顺序	计算样式、选择器优先级、媒体查询与主题
+安装与交付	installer/build/build.ps1	592	cab68c9735aef9cd388831e445e4b3c3b13eb22adee12842dae2d96e60c60216	分构建前置、物料归集、签名、归档与成品检查；保留原 CLI	离线物料、空间门槛、签名顺序及退出码
+安装与交付	installer/build/collect-payload.ps1	272	81b7d8751cb546073fe5a081280719d8e0773902a6e2c1770ed2e701231b1e73	分资源定位、复制与生成 manifest，重用现有验货函数	路径、逐文件 SHA、缺件拒绝行为
+安装与交付	installer/engine/modules/QTrade.Acl.psm1	197	67cfebb300684d232f7d0ca9647836493ff5ef3838ee6c2cc925217a20c4012a	拆 ACL 规范值、检查与设置；权限实现保留专用入口	相同目标、原权限及失败结果
+安装与交付	installer/engine/modules/QTrade.Console.psm1	159	707ef5f6e878c65a423091c869727c721e48e5feb95161697be33832f36f6260	分安装快捷方式、运行收尾及摘要格式	名称、目标路径、显示顺序
+安装与交付	installer/engine/modules/QTrade.Diag.psm1	219	377d63e1c59c0241e426d2411aaf9a5733a666d0a759b38d8e6e6230c52e62a9	拆收集清单、脱敏筛选与归档	路径白名单、敏感数据排除、归档结构
+安装与交付	installer/engine/modules/QTrade.Directory.psm1	234	700f0f157e361fdcdac3a77a90cfa5e7c4bfaf284042f1ac9f647742d79067a9	分原生类型声明与 PowerShell 编排；保持持有句柄的生命周期	目录身份、并发替换拒绝、权限与释放时机
+安装与交付	installer/engine/modules/QTrade.Distro.psm1	533	4e31480d2ca077496f63effff2abed792ab4ad31cf10beaebe407e31ce1d9f67	按备份、导入、首启、镜像和就绪探测拆	安装标记与真实成功条件、部分成功续跑
+安装与交付	installer/engine/modules/QTrade.Kernel.psm1	554	6d8868b42be6dbc583f38da7eb583ffc1e6201689b13920b5a6f9c9071ad1813	分前置检查、切换、验证与回滚，保留条件写的排他句柄及比较	并发修改、切换中断、恢复原内容与错误码
+安装与交付	installer/engine/modules/QTrade.Launch.psm1	175	b9a5dc57281c555de926b0916fbd342f73d7dfdd7340248507a95e454162c306	分结果建模、身份核对与受管组件启动，保持旧导出	服务已在运行、启动不成功、无主资源
+安装与交付	installer/engine/modules/QTrade.Native.psm1	541	a13d035e839156043fe6f174087580faa1d7f609e2c1dac126129f09a8b3e8db	按进程、文件、系统查询与网络拆原生封装，持有模块状态的接口留在一起	原模块限定调用、空参数、退出码、编码、错误类型
+安装与交付	installer/engine/modules/QTrade.Payload.psm1	172	779dd57151199e0a05a4e4d8b670755309f407ff17edffe2be94f8e211740c04	分 manifest 读取、条目验证和已暂存物料判定	哈希、通配条目、缺件与不同失败码
+安装与交付	installer/engine/modules/QTrade.Preflight.psm1	367	fcec8e764444fb8c790cf58afe8ccc6ac6c575501f33e0fcfa4c4a859ca5bfb9	分 Windows 环境事实、阈值和预检结果，保留决策表	阈值边界、缺失事实、优先级及人工暂停语义
+安装与交付	installer/engine/modules/QTrade.Selftest.psm1	204	652983896fdc539609dd3dc98c295916380243c31aa62b961266490a064b8843	分目标清单、各侧探针与结果聚合	目标顺序、成功/失败/跳过及清理归属
+安装与交付	installer/engine/modules/QTrade.Stage.psm1	765	ce8b3c3d22df1bcab2ca08ad64f0dbe8a022d6e7be7b3ffea560256dad31d4b4	分暂存身份、初始根发布与清装编排；保留所有者校验和日志顺序	旧根、原子发布、在途变更与断电后重入
+安装与交付	installer/engine/modules/QTrade.State.psm1	677	7771265a9247a211f37412db81b65db4b5d034903418abdc77ee67887dd37172	分状态读写、恢复事实采集、纯动作选择；保持状态判据原有先后	DONE、重启未观察、回滚失败及旧状态字段
+安装与交付	installer/engine/modules/QTrade.Uninstall.psm1	205	a28a84aebcf79da169c7ca6c17d73cdca0c90df02b77db21e0f841d9e6e944d7	区分计划和数据、系统配置、安装文件的受控清理	保留清单、非归属路径、部分失败与结果
+安装与交付	installer/engine/modules/QTrade.Upgrade.psm1	225	b9f76f090f6bef701dc86ce1e29e51754b1c9ebeda7cc227990566c7fffd743a	按版本决策、备份恢复、停启顺序与升级入口拆	降级拒绝、保留目录、失败恢复与原停启顺序
+安装与交付	installer/engine/modules/QTrade.WeChat.psm1	505	d4ee73ad98e7a18083e04129623e9f034a6b2fa4cd310a301ee8d2604037d7da	按版本匹配、既有备份/恢复及安装编排拆	原版本结果、交互确认、失败后还原及取消
+安装与交付	installer/engine/modules/QTrade.WinAgent.psm1	373	bdb75e9daf65c0451031abafa20dea403e69fc8dafa93bc2d66aa87a1bdbbfee	分服务注册、用户任务、健康等待、引导与卸载	服务与会话身份分离、超时和旧配置
+安装与交付	installer/engine/modules/QTrade.Wsl.psm1	559	2e2d92650efc304f6004a0ae57d822f6bb9a760206d3e4445826782b4286c5a2	按配置解析合并、发行版状态操作和网络值演算拆	旧未知键、换行、原注释、备份及失败恢复
+安装与交付	installer/engine/qtrade-setup-engine.iss	1141	55b0020590ff3e73d9892733789842c91d12df24543026e9f0970dad89444ff4	将既有 Pascal 代码按 UI、进程等待、续跑选择、步骤编排拆入编译期 include	相同向导事件、取消时机、退出码，实时与暂存路径都能运行
+安装与交付	installer/engine/run-step.ps1	1098	20934405b2537518eadb32b3abf3ddd22c45c04c102ee9628ed1913abe6843ec	保持唯一 CLI，按步骤委托预检、内核、发行版、客户端、终验处理；公共收尾统一	标准输出最后一行 JSON、进程退出码、状态及回滚顺序
+安装与交付	installer/rootfs/build-rootfs.sh	215	fb45cd8df84407ac4264b1b48df181678e07efcb645d44809f4dccdb7d91752f	分备料、构建、导出与 contents 清单，保持主脚本参数和原调用目录	两次可重入构建、归档内路径与清单内容
+安装与交付	installer/rootfs/profiles/device_profiles.json	521	6537475bc5d2395d32a1782b4c2bf70b8c89686c28ab83abd69f31bccac8ff93	按模板分源；通过构建输入逐字节组回原档案，若无法等价保留原合同并挂起	模板顺序、版本、目标路径和 contents 中的原始 SHA
+安装与交付	installer/rootfs/verify-wheels.py	184	9340e453096c570f69160f3d81a210918bf8899dbeee03b80ac1aa0217438663	分 lock/manifest/tag 解析与 check/emit 子命令，保留 CLI	缺件、重复项、不兼容标签、输出顺序与退出码
+安装与交付	installer/sfx-stub/QTrade.SfxStub.psm1	330	2dda7c4f99f74b2ea62dbf35304aa77f4045c7bbeeb4d7607fe5c277b9a7d54c	分补丁解析与应用、工具发现、PE 验货，保留精确上下文匹配	源码版本、编码、补丁失败点和验货结论
+安装与交付	installer/sfx-stub/qtrade-sfx.patch	324	ceee85630fd6b506d4368da6df00a3b98561c66bcb1074f2e150384e5b99a1c7	将自有增量按目标文件/职责维护，超长新增头文件再按类型分；按既有构建合同组装补丁	补丁基底固定，比较应用后源码与构建清单；保留原补丁入口与哈希合同
+安装与交付	installer/signing/QTrade.Signing.psm1	545	012ea30bfa5debc54dca826e98cbbaf277f0f9432369fd87d136f8e72d3a6d6c	分文件分类策略、签名计划、执行和证书生命周期；保持公开命令与拒绝列表	过滤顺序、离线及签名验货结果
+工具与内核构建	scripts/local_e2e/guest.py	181	466c420377a24d6e7b301c7e6c6bfa1c1894fb84ccb82afcf8f34eed1af08566	按 guest 构建、进程归属与就绪检查拆，保留启动入口	原工作目录、超时、失败输出与归属判断
+工具与内核构建	scripts/local_e2e/launch.py	260	50a9f1c888f8ac89d31f1342a255817ea8f8a4d410494b9bf27f0cbb1fbe5d92	分桌面进程生命周期与只读就绪观测，main 保留编排	已有进程、超时、参数、激活和退出顺序
+工具与内核构建	scripts/local_e2e/prepare.py	171	b420c1e6685f72fe2a3a1fe5059f0a402cab65df6a31b5e5d73cae54d7cbd9e2	分物料合并、Electron 归档准备及主流程	固定摘要、部分解压拒绝、重复准备行为
+采集端	src/qtrade_agent/accounts.py	1323	4450a831bd2dbb4ab81ef673008598ad49d445b1bcfcc6c3bc6e69774ce75f5e	分开账号创建、登录、状态转换及删除，由 AccountService 保留每账号作业和锁	两个账号交错启停、取消、换槽及恢复旧账号
+采集端	src/qtrade_agent/adapters/qidian/history_media.py	205	7fed32f4eb782e210e43a55f9dbc10a5d29621ecfc218a930401be2b1438d06b	隔离媒体引用值对象与解析入口，设备接口整体验证	原返回字段、缺失引用、既有拒绝分支
+采集端	src/qtrade_agent/adapters/qidian/maindb.py	179	9cd5089e57df7991294f326ae56a1fc2f43147bee201039168953881d1e29954	拆公共只读协议与现有后端实现，保留只读边界	相同输入的空值、表缺失、读失败和水位
+采集端	src/qtrade_agent/adapters/qidian/msgdata.py	196	4a6d749ab1a177ac36dba434ec7ed3bece34e61fdf130e5d109f4100d41de5b8	分现有值类型、解码结果和消息模型映射	原字段、缺失内容、占位符及失败降级
+采集端	src/qtrade_agent/adapters/qidian/org.py	320	b623640e305f9bd9d524212d59c1102c23b6a87e3a22543d624396a818722dc4	分通讯录展示模型和已授权数据的映射，敏感依赖保留原接口	树顺序、可选边和缺表错误
+采集端	src/qtrade_agent/adapters/qidian/org_native.py	227	2b74ae8f0d0aeb9eebdac6b968eced36607ddbb46eebe729b137fc3e37f89fb8	按原接口隔离原生边界和返回类型，敏感实现仅保留等价迁移	身份变化、拒绝路径及错误合同
+采集端	src/qtrade_agent/adapters/qidian/poll.py	274	988b9f872547fb8e5769400ed2bf1b390eb6d5c95f90cae61fe103264d19c656	分单表读取、映射与提交；水位由同一轮询器持有	每张表各自的水位与写入一致
+采集端	src/qtrade_agent/adapters/qidian/reply.py	272	8b62302e11d49bbea274161dedd33f9715b7539834f820da9e4ea958e16051a9	分回复值类型、解析和引用映射	无引用、旧格式、解析失败与降级标志
+采集端	src/qtrade_agent/adapters/qidian/ui.py	1386	6de5dbd5d992bc263e3da4fa1eabd6030492ac114ed74c94caa8947c71a1526b	分配置解析、界面观察及动作编排；一处保有会话状态和原核验次序	错窗口、返回原窗口、超时及取消时副作用一致
+采集端	src/qtrade_agent/adapters/qq/adapter.py	465	f2d4d33f1ad0a4ef16559582e31a02a797fda09b1eefb939e17aed922d28a2de	分通道生命周期、事件入库和历史补齐，保留 QQAdapter 导出	多账号隔离、撤回、读回与补历史消息次序
+采集端	src/qtrade_agent/adapters/qq/health.py	216	8b5b493524de509546c02ca3c85666ce1b8857a36d4d2808010fd4b4dde1b6d0	拆健康判断及观测结果，保留 H08State 的唯一写入处	连续失败阈值、恢复一次、等待和超时
+采集端	src/qtrade_agent/adapters/qq/onebot.py	336	66eba1ade7ea59f26bf0453409cdfa1c73457a3a6c2be467327c40d71b74a199	分传输协议、现有实现和 OneBotClient	连接关闭、请求关联、超时及假后端入口
+采集端	src/qtrade_agent/adapters/wechat/adapter.py	563	65404cea1408ba958251f502e3793c66ca5d00c1fbad7bf66110b83cf26355f5	分状态、命令入口和结果读回，保持原动作授权和会话归属	失效身份、并发切换与原始错误
+采集端	src/qtrade_agent/adapters/wechat/client.py	309	2df86af2bcea0dad44eaf43471750f8006ac6048415dc6532548ed75ea629f5b	分协议封装、错误归一和开发后端；保留方法导出	请求参数、失败返回体及客户端调用约定
+采集端	src/qtrade_agent/adapters/wechat/login.py	326	b806bcf4e940c215547f06ae52bdbe61a028c26156b0121330d3eb0632b7c2fd	分提示和状态展示，登录流保有重试及取消机制	原提示、重试间隔、停用和绑定冲突
+采集端	src/qtrade_agent/adapters/wechat/poll.py	209	66c5beaca85e6356b630e44cba899d59291d3ca33dff2cd262a8b44038848737	分会话分页与同事务水位提交	空页、重页、崩溃重入与多会话水位
+采集端	src/qtrade_agent/app.py	1238	83013dd6f99cdc7ea1092f9e5423f6e9b0b6ed55993ea25455bfa5881a538c66	分基础设施、适配器、邮件、机构网关和调度的装配函数；AgentApp 协调生命周期	保留依赖实际创建顺序、恢复开关、停止及失败收尾
+采集端	src/qtrade_agent/bus/bus.py	526	1c019c1e8f17fe29fb07ab6ddcd7a12e8a73f83d8249a9f8b383ef8b7d05d31a	先收拢参数哈希；分纯结果构造、作业调度及执行	幂等、确认、超时与结果顺序
+采集端	src/qtrade_agent/config.py	285	1fde833564772595711ac54e53ebfc11af4209dc6740e35412d0b9eac2ea3db5	按现有配置节拆数据类，装载入口持有默认值和校验	旧 TOML 缺字段、别名及默认值
+采集端	src/qtrade_agent/deployment_disks.py	196	84f25889e5d1b6fd82c3a125ff347a873559b55c15a76c063c36018e5176016a	将纯容量换算与跨系统探测分开	盘符映射、探测失败与缺值
+采集端	src/qtrade_agent/events.py	182	947ec37eb7474afe8bf038b6445958bc5f7d0defec38d06af28bdf0d00e3ef81	分 payload 映射和 Events，保持提交后发布	事件顺序、重复、队列满和隐私字段
+采集端	src/qtrade_agent/healthloop.py	330	3b4649f5e7700d3b48bc221853451a3fe67135cd98b46ee040704ada5602d389	按观测源拆检查函数，单独保留共享重启状态及退避	连续失败、恢复、多个账号共用资源
+采集端	src/qtrade_agent/hmac_inbound.py	298	3e7f269dbbaaf7150449580dcb72d24bac4a14a611bfa084d11addcd9fc90422	分协议值类型、纯格式和已有认证入口；保留认证实现	相同规范化、时钟、拒绝、重放缓存与 HTTP 结果
+采集端	src/qtrade_agent/mail/backends.py	494	2d7afc58a0f0d2544fbe47a52d1cc994794df1dff4cad999a23e52407fec84e6	按 IMAP、POP3、SMTP 协议与现有后端分文件	超时、临时与永久错误、开发模式与协议差异
+采集端	src/qtrade_agent/mail/cleanup.py	453	2d9b46d869442a22cf6308975c6687d8cebeaccee16fa33c190814fc9446aa64	分归档、远端终态与本地留存；对同一消息的副作用顺序在一处维护	服务器已删、归档失败、重试与保留标志
+采集端	src/qtrade_agent/mail/config.py	198	ca5de841c3ff3f15b9b9dc06b662e30d19c5ff32dfc93015190ad87df30e2892	按入站、出站、保留与模板配置组织现有数据类	所有原导出、层级和默认值
+采集端	src/qtrade_agent/mail/delivery.py	392	e1dd8e251fa9adf0519f82e10bdb5ffff74945be316c040038774523b2554bfe	抽计划快照读取，分消息事实、投递义务、媒体准备及到期；保持原事务	事务内复读、隐私设置、回滚、原图补件和版本一致
+采集端	src/qtrade_agent/mail/fetcher.py	344	20e5a1a1e4c9769173e4cf9eb95974ecf4ce19fb9e6ad406d205001205458bfc	按 IMAP 与 POP3 拆单轮策略，共享已有调度状态	UID/UIDL、转换协议、重试时间与回退
+采集端	src/qtrade_agent/mail/ingest.py	412	cfa37eb90574badfd652ec13617d0b9da31a3fc820f46a71b61ffaa382ac9ea4	复用总线参数哈希，分解析后的命令、去重和待确认写入	旧邮件、幂等键、待确认状态与回执
+采集端	src/qtrade_agent/mail/mail_store.py	552	1616c096c49bca8b331bb4ddae3d39ad4ef9bf8aba1e8b56f056a1deda5d9b18	分收件、发件、确认、清理查询；保留 MailStore 入口	排序、事务、分页游标和历史存量
+采集端	src/qtrade_agent/mail/parser.py	388	0c08571e5bf9d041fbffaefb8ceb25665b3fa858a240ad85e87f21bb59079936	分 MIME 解读、主题范围与命令语法	老格式、续行、字符集和附件限制
+采集端	src/qtrade_agent/mail/route_secrets.py	159	a39218d88f3a68d256bd4db0688fe93fca6137ba6f474fdd44a02600fcf48c43	仅分配置形状与现有持久化边界，保留受保护实现	缺省、清空和空字符串、旧引用与脱敏
+采集端	src/qtrade_agent/mail/routes.py	169	18b03863aa73d0f1f862d0a7069d286e43290fb89601569d768952547948145d	分路由行映射与 RouteTable 选择	账号专属、通道和默认路由优先级
+采集端	src/qtrade_agent/mail/sender.py	357	4855094494a1248024c7c8ae65e979c67cebd9368660c7b9384f7f54ce992a7a	分渲染输入、提交及结果转移；MailSender 保有单次发送状态	临时失败、永久失败和重复防护
+采集端	src/qtrade_agent/mail/service.py	219	e04d4138344fccde2dc6cfcf1a16b4be6f5c1c4ee2a5fac1965cc80fb41cecbb	分状态投影与各邮件组件装配	入站、出站、启停与配额缺省
+采集端	src/qtrade_agent/mail/templates.py	270	0d825c1aed4b521b0df606ded955734a07e10fd18cefabc4505c14ec9a037a48	分默认模板、占位符验证和结果渲染	逐字比对正文、标题、换行和未解析占位符
+采集端	src/qtrade_agent/main.py	231	736ce66302dc6575da8c4fa0e4a1592eed2bb7eb47a2b2983000b9dbf362a870	分配置与日志初始化、构建和服务启动；保留 main 及命令行	初始化数据库模式、掩码以及正常退出
+采集端	src/qtrade_agent/maintenance.py	571	bd5ff27cd34af420bc21bd86c40ecc2a3c45b9c4901ed087fe847b2bba0278cc	按备份、保留和磁盘故障拆；委托同一个 Store 事务入口	磁盘满、中断、恢复、各类数据保留天数
+采集端	src/qtrade_agent/media.py	496	5f52de8eda1b6650ee50d82d52b930b70dd01952de3309f24cd8608917a04554	分类型识别、下载边界和 MediaStore，保留关联投递的事务	缺失数据、原图补件、重试和回滚
+采集端	src/qtrade_agent/monitor.py	311	064edebad614ac7499c59c11a1f4fad820be400e28808babaa5dea2c0838d77c	分系统取样、作业回收与对外探测	缺测、窗口长度及阈值
+采集端	src/qtrade_agent/netprobe.py	181	8a437265da9d5a6d8138d27152074c1a3c4ff5254749f8b7fb2c5c98360a9d7c	分目标解析与探测传输	地址非法、超时、错误映射与有序结果
+采集端	src/qtrade_agent/ossbox/capture.py	765	51d61782fc5396150e5f82b6b4bc49cb9895cdb992b2d6794f8fa5ab5eea65fd	分记录入库、待发布查询与协调；保持单一所有者	旧游标、积压、撤销、重复事件及中断重入
+采集端	src/qtrade_agent/ossbox/capture_retention.py	189	02a4d99ea61a6891609d6113424826e7d0450d254746d391d93c131e23756ffe	分发布观测与清理登记；保留原所有权判定	不同源、退役后残留、在途引用
+采集端	src/qtrade_agent/ossbox/collector_settings.py	213	f52f175d3e889df0af6c78c93c7253a2861e59f2becb1441bf3ea283a908827e	分可见配置投影与保存、运行应用	修订号、旧草稿、空值、保存时限和对端所有权
+采集端	src/qtrade_agent/ossbox/crypto.py	163	606fe4bbfe84c1854b516ec2ad831265279be8475c6ec440973b109bd7232b4c	保留算法与接口，按既有值变换的依赖分组迁移	输入输出字节及拒绝行为逐项一致
+采集端	src/qtrade_agent/ossbox/history_publish.py	160	a4901d601ebce5620571b030b017ca1c0fbeb39fe43567b182b8c3d0d816f158	检查 json 导入，分 tick 的数据装配、进度和保留	历史消息顺序、媒体关联、确认后清理
+采集端	src/qtrade_agent/ossbox/institution.py	561	04364bbd1beb5646c8899a1211de89df982a0edda5e997a8bbf92097019179db	检查 json 导入，分组织快照与账号、工作台装配	快照版本、多账号绑定、停止与切换
+采集端	src/qtrade_agent/ossbox/institution_receiver.py	561	8eebc45aabf48af936d9e1f5c2453014f5b0c3cde7fb40d53cf84c23c49fbb52	按已有传输、账本、桥接类分文件	原始回执、冲突、UNKNOWN 与旧代复原
+采集端	src/qtrade_agent/ossbox/retention.py	479	9a0e2d784e327a6571c03edd031febb310e086eb9a26a449751bc12cf666f88c	分所有者记录、媒体引用与清理，保留当前锁	跨世代引用、重复清理和并发发布
+采集端	src/qtrade_agent/ossbox/services.py	162	75bcad4ad1f2c3b626627f395678ba879bed2d67642d0ff72976d5b3fbe0778c	分输入归一、同义判断和对应动作映射	缺省、空对象、相同输入的动作次序
+采集端	src/qtrade_agent/ossbox/xunjia_v22.py	847	14c38bf22be1bae42e0a17bd1ae5d34ae1b2ec5cc576497466a48e7e1bcb3e1e	分出站事实、媒体发布和单轮调度，主对象保有生命周期	断点重启、幂等、回执不明、媒体先后次序
+采集端	src/qtrade_agent/pool_calibrate.py	320	31891f78639fc2ab8b935ec4b6af68a918be4266994b2d23f0dc17de2bba9ec0	分统计计算、样本采集与建议写回；复用事务委托	旧样本、边界分位数和建议定义
+采集端	src/qtrade_agent/runtime/backends.py	414	9f725533d9816ec8affe13a5f4758394f2325335fa1240f60c99aed4c6e16b22	分容器、设备的协议和各后端	依赖注入、开发模式类型身份、取消行为
+采集端	src/qtrade_agent/runtime/runtime.py	612	23a3f1267517b866d843001978a506faa307de4ea6ac33e09cb0e76f5910a5b2	分资源命名与生命周期；Runtime 保有资源占有和锁	重启、并发申请、资源归属与清理范围
+采集端	src/qtrade_agent/screen_scrcpy.py	743	6c8a2b083c4e53933080d6c38ad1c565d250f66ef894b41c70adf3d83df83204	分帧与控制值编码、订阅、会话生命周期	帧顺序、断线、旧订阅释放与停止
+采集端	src/qtrade_agent/store/schema_agent.sql	549	c63d8228e1bc02bdb6059c5822cce1bc0a7748f360a3447a475377bf2412c996	仅在源码分段能逐字节组回原路径时实施，保留 DDL 校验与整文件入口	构建与源码启动均读取相同字节；旧库与新库迁移保持一致
+采集端	src/qtrade_agent/store/store.py	1641	b2ab5b5e4631c0489392de0a5dab842bfcf318670afc3059f922541c7cd15128	按迁移、账号、消息/游标、事务投递和查询迁移；保留 Store 与连接锁	同一连接同一事务，失败整批回滚，提交后推送
+采集端	src/qtrade_agent/sysenv.py	187	ac6db1a1d7c0f2b6cc7e23e5c53e19122e5d2d9d1ecb0cac770ff641ffc4516f	承接 LinuxWslEnvReader；分环境读取与代理配置写入	只读采样可单独导入，读不到值的回退一致
+采集端	src/qtrade_agent/webhook.py	284	d03ff6e21fc5a552992108e6283414b2aac21d1bd4f3c5dd04358eec3f4501bb	分 HTTP 传输、退避与调度；合并事务薄包装	重试次数、回执、幂等与超时
+采集端	src/qtrade_agent/wechat_slot.py	228	d748452f60615b6b8a0e0cf0c8a6d8d8a2741ec630abb2efc053da3df3aeb304	分槽位值与状态转换，归属判定留在一个所有者	换槽、旧绑定、并发与停用
+采集端	src/qtrade_agent/wechat_uplink.py	227	3cc9fe29a5aeae755d95112bcfc7ae5b57827f24f5d204f4cb262d4111b01681	分设置读写与发布期协调；保留 Store 锁到条件变量的次序	暂停后本地采集和下行继续、积压不清、UNKNOWN 不重送
+采集端	src/qtrade_agent/winagent_client.py	544	aca8fc3d1e15a451b944367ee37a8f403fc73d1acf51d5b9c83d1055418cf975	分地址选择、HTTP 传输、现有客户端和开发后端	缺省目标、失败回退、凭据可见性与原错误
+采集端	src/qtrade_agent/workflow/engine.py	293	efedbe8c0052eb3c73c38ed60f7e1c5baaaa82c6d07f0b4b6fc7d72aee583d45	分步骤调度与状态持久化；保持事务与取消语义	取消、重启、失败后的作业和审计
+采集端	src/qtrade_agent/workflow/model.py	166	95ab3b3e8dae13d8201f8a0c97549a6325a028f0fd4f73e695752694915ee993	按值类型、输入解析、图校验拆	错误位置、旧定义和对外类型
+采集端	src/qtrade_agent/workflow/yaml_min.py	195	9fa8a129478554d850c28bca8a861f7e2402b8e6083416e8d17390f42e1c5c8b	分词法、标量与块解析，保留当前 YAML 子集	旧输入接受范围及相同错误位置
+WinAgent	winagent/src/qtrade_winagent/alerts.py	162	7ca76b6669712fb1d3772bfc458d720bdd578e262cce0d37ff3c68345f208766	将告警码、抑制表、事件数据类型与缓冲器分开	锁定同一 subject 的首次触发、风暴、级别翻转、恢复及重复通知顺序
+WinAgent	winagent/src/qtrade_winagent/backends.py	223	42b28c63cc192caf5c85951829b3ae8b6c9eed278e15639e1fa2d5f6332908e5	依宿主/网络、IPC、应用后端拆 Protocol 及线形数据类型；旧导入继续兼容，协议不合并为一个万能接口	保留模块导出、输入输出与失败路径，比较独立包和冻结入口
+WinAgent	winagent/src/qtrade_winagent/cleanup.py	330	454175ab895693e055bf965937d8fe14f81ac1a7171ff148a25047e4f44387cf	按票据存储/状态变更、控制分派、执行循环拆	相同对象承载的 revision、资源所有权及退出确认保持原子
+WinAgent	winagent/src/qtrade_winagent/config.py	295	d3bf2d56f7b08592ba3b54e6bf026df485eff2b47af54a93c40eb0b858745044	按配置模型、加载与原文件写回拆	保留未知键、元组归一、缺失文件默认、BOM/CRLF 与原子写
+WinAgent	winagent/src/qtrade_winagent/fakes.py	520	65fab5ad301b0e4ce47aa506100c8a93615f90ef6048509c72e44494f6918801	按与生产协议对应的宿主、网络、IPC、WSL 和桌面域组织	两个 --dev 入口和打包自检真实导入，保留原模块导出
+WinAgent	winagent/src/qtrade_winagent/installer_ops.py	186	f509caf6d27afd330e23579d500a0bc8daaaf6b4f0027162b22ea4c58d13f553	安装状态/历史与混合执行步骤分开	维持 stage、partial 及失败后可观测的前序步骤
+WinAgent	winagent/src/qtrade_winagent/main_svc.py	474	10937f308d62fd48304b48726c162617de68d3dd67cd4541c097c5550f07e245	分离公共启动项、监听器、装配、周期任务和服务入口	保留主入口导出、动态监听和首次就绪的次序
+WinAgent	winagent/src/qtrade_winagent/monitor.py	366	f4216385888e1464d899ba5871ef84cb1bb33770c9dd5e4214f331d860108108	按采样/聚合查询、系统状态告警、磁盘与临时卷检查拆	仅共同的告警收敛/恢复抽公共；未知样本保留上轮状态
+WinAgent	winagent/src/qtrade_winagent/netprobe.py	478	5054a0ddfc4465147cd732450eb5c1b220f098898ac14136227a9d71d9e0ae0a	按网络观察、监听/防火墙、探测结果、观测目标采用拆	共享状态保持单一所有者；探测时间、顺序、失败策略保留
+WinAgent	winagent/src/qtrade_winagent/pipe.py	455	b6af5a7072802b2e9686414d614f0c997893a9e1cc09ef0b5492f81950f6d906	隔离协议帧/会话结构、服务仲裁、请求生命周期和用户连接，保护待回执的 Future 与持有者状态只在原负责端维护	保留模块导出、输入输出与失败路径，比较独立包和冻结入口
+WinAgent	winagent/src/qtrade_winagent/user.py	460	ca135f843fe94962be56f7ebe275fbf3e4cfb73d8ca1489e449620f88bc83c6f	按方法注册、会话生命周期、资源交接与调用适配拆	禁止把 stop 中未获 ACK 的提前返回改成无条件关闭
+WinAgent	winagent/src/qtrade_winagent/vault.py	206	39a22e1dca80ca3d79422143b30bbfde92b0a0ee782002592a0d23ea3b69c78d	受保护边界，仅做既有视图/非敏感类型的机械迁移	保持兼容、审计、权限与拒绝行为；无独立等价证据暂缓
+WinAgent	winagent/src/qtrade_winagent/wechat.py	1324	b715c24fe6b736606b8cb797659a9a2c1f87e67f2b1c135e241e7078b496c4f3	先移出独立可测的档案状态、系统配置与数据类型	会话生命周期及操作互斥由同一 所有者 维护，拒绝、取消、超时及清理单列验证
+WinAgent	winagent/src/qtrade_winagent/wechat_read_page.py	289	ed982279006cbf4b0f6676917965e63be219413315d1edb1d7406f24d5137bfe	按分页适配、进度检查点与恢复控制分工；旧游标、空页、重复页与失败后重入保留	受保护边界不作协议优化
+WinAgent	winagent/src/qtrade_winagent/win/pipes.py	214	8205dd38d0eea57d206ff282e06d293788fe5baf87c56ff378b74dba80719693	连接句柄包装、帧读写、服务/客户端连接创建按职责归位，保留取消与关闭顺序、原错误类型及共享资源所有权	保留模块导出、输入输出与失败路径，比较独立包和冻结入口
+WinAgent	winagent/src/qtrade_winagent/win/sysinfo.py	191	6e8b809dea27e1eeea187acc5c3334cf24804d55907465879f6a6460c9d2b468	拆系统指标、会话状态与事件/时间查询；None 表示采不到的情况和有效 false 区分	保留模块导出、输入输出与失败路径，比较独立包和冻结入口
+WinAgent	winagent/src/qtrade_winagent/win/wechat.py	2284	674abd7127d837f6d5ebd95be4faa6991f96eef68bc93ee4cbd742d04b2b6b51	第一批抽日志编解码/轮转与独立值类型，按能力域机械迁移其余既有方法，外部入口不动	原生适配、所有权、写前核验及读回拒绝是单独验收项
+WinAgent	winagent/src/qtrade_winagent/win/wsl.py	191	a5b96c9136b4a3af7a8d946e540f9a78edee26d930ad3f37f53286d2ae5cd1ea	分离命令调用与持有进程的生命周期管理；关闭、取消与进程退出不能折叠成一个通用分支	保留模块导出、输入输出与失败路径，比较独立包和冻结入口
+WinAgent	winagent/src/qtrade_winagent/wslctl.py	303	855691a3e4a0ce53182daf7d4d4f9e0bd6417439b156a13957379b6d59cf421d	按 WslConfigFile、配置备份/受控修改、发行版生命周期及内核判定拆	旧配置顺序、重启确认、默认/缺失返回与回滚不变

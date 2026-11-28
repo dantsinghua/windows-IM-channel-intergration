@@ -1,0 +1,499 @@
+{
+  "version": "installer-u",
+  "source": {
+    "stage_manifest": "1fc04ded529b6ebe4024ec8c5b7cd61bd32529b6fb1cd640aafe6daa5fbf363c",
+    "wave": "/tmp/qtrade-remaining-tGzdMgkf/waves/installer-u.json",
+    "wave_sha256": "398e233409b620b182a72eeb2af7e52a4c38fac6e7c93c61bed0b11c7a974cfa",
+    "qa_manifest": "/tmp/qtrade-remaining-tGzdMgkf/qa-tools/installer-u-gates.json",
+    "qa_manifest_sha256": "8bb562f7854f31d821c990e82775feb633f38f1358bc716c4e8376174f6d5843",
+    "by_path": {
+      "installer/tests/engine_sources.py": {
+        "after": "980e6d827ae749ec34668b0f765aed4f9e0d38778ad9e6b90f74a3170df2cc5f",
+        "before": null,
+        "source": "/tmp/qtrade-remaining-tGzdMgkf/installer-contract-qa/input-patch/installer/tests/engine_sources.py"
+      },
+      "installer/tests/test_engine_temp_assets.py": {
+        "after": "0e0bd693c567a645b5fd70ed70d5fbadc73cfe4376a9e96fb48a3e06c50f68f7",
+        "before": null,
+        "source": "/tmp/qtrade-remaining-tGzdMgkf/installer-contract-qa/additional-coverage/installer/tests/test_engine_temp_assets.py"
+      },
+      "installer/tests/test_remediation_b3_inno_20261102.py": {
+        "after": "607645a6df617bbc41df26f8aacd6e2ed17a74531c1cc4e9bcab99a43afa8f66",
+        "before": "b55a3e4d4bb6496ee022d237bfc0b2553a12d3c4642eb9305dda602f317ca15c",
+        "source": "/tmp/qtrade-remaining-tGzdMgkf/installer-contract-qa/input-patch/installer/tests/test_remediation_b3_inno_20261102.py"
+      },
+      "installer/tests/test_spec_consistency.py": {
+        "after": "8fdb7e4a68194e003d40bfe6d5145d284ee7770088f6a48c76d307b60514f33a",
+        "before": "bd5c21647cccf5c788bde29aeef81820e6d59d205630b36caad9d71aa621d546",
+        "source": "/tmp/qtrade-remaining-tGzdMgkf/w1-independent/patch/installer/tests/test_spec_consistency.py"
+      },
+      "installer/tests/test_w1_encoding_contract.py": {
+        "after": "575642ea3ea4541c56f90de7dabe2fd2a059f4c8c47630f04b88e394365ef006",
+        "before": null,
+        "source": "/tmp/qtrade-remaining-tGzdMgkf/w1-independent/patch/installer/tests/test_w1_encoding_contract.py"
+      }
+    },
+    "production_paths": 38,
+    "test_paths": 5,
+    "new_byte_ascii": [
+      "installer/build/w1-legacy-scripts.json",
+      "installer/engine/code/qt-command-line.inc",
+      "installer/engine/code/qt-json-fields.inc",
+      "installer/engine/code/qt-process-api.inc",
+      "installer/engine/code/qt-process-structures.inc",
+      "installer/engine/code/qt-resume.inc",
+      "installer/engine/modules/QtPart-Distro-Bootstrap.ps1",
+      "installer/engine/modules/QtPart-ModuleImports.ps1",
+      "installer/engine/modules/QtPart-Stage-InitialState.ps1",
+      "installer/engine/modules/QtPart-Stage-Ownership.ps1",
+      "installer/engine/modules/QtPart-State-Evidence.ps1",
+      "installer/engine/modules/QtPart-State-ResumeFacts.ps1",
+      "installer/rootfs/rootfs-build-steps.sh",
+      "installer/rootfs/wheel_inputs.py"
+    ],
+    "old_bom_eol_preserved": [
+      "installer/build/build.ps1",
+      "installer/build/collect-payload.ps1",
+      "installer/build/portable-payload.ps1",
+      "installer/engine/modules/QTrade.Diag.psm1",
+      "installer/engine/modules/QTrade.Distro.psm1",
+      "installer/engine/modules/QTrade.Firewall.psm1",
+      "installer/engine/modules/QTrade.Kernel.psm1",
+      "installer/engine/modules/QTrade.Payload.psm1",
+      "installer/engine/modules/QTrade.Preflight.psm1",
+      "installer/engine/modules/QTrade.Selftest.psm1",
+      "installer/engine/modules/QTrade.Stage.psm1",
+      "installer/engine/modules/QTrade.State.psm1",
+      "installer/engine/modules/QTrade.Uninstall.psm1",
+      "installer/engine/modules/QTrade.Upgrade.psm1",
+      "installer/engine/modules/QTrade.WeChat.psm1",
+      "installer/engine/modules/QTrade.WinAgent.psm1",
+      "installer/engine/modules/QTrade.Wsl.psm1",
+      "installer/engine/qtrade-setup-engine.iss",
+      "installer/rootfs/Dockerfile",
+      "installer/rootfs/build-rootfs.sh",
+      "installer/rootfs/gen-wheel-manifest.sh",
+      "installer/rootfs/verify-wheels.py",
+      "installer/sfx-stub/QTrade.SfxStub.psm1",
+      "installer/signing/QTrade.Signing.psm1"
+    ],
+    "metrics": {
+      "before": {
+        "files": 61,
+        "effective": 13326,
+        "over": 28
+      },
+      "after": {
+        "files": 75,
+        "effective": 13306,
+        "over": 30
+      },
+      "paths": 38,
+      "removed": []
+    }
+  },
+  "gates": {
+    "wsl_python": {
+      "old_states": {
+        "passed": 257,
+        "failed": 12,
+        "skipped": 52,
+        "errors": 0
+      },
+      "u_states": {
+        "passed": 259,
+        "failed": 12,
+        "skipped": 69,
+        "errors": 0
+      },
+      "old_tests_unchanged": 321,
+      "added_states": {
+        "passed": 2,
+        "failed": 0,
+        "skipped": 17,
+        "errors": 0
+      },
+      "failure_ids_with_multiplicity_equal": true,
+      "failure_set_sha256": "d893244fbb1f49e6627485ba1522f88baf0ff8e28b50f18351b268fc1d5f9911",
+      "u_xml": "/tmp/qtrade-remaining-tGzdMgkf/results/verified-installer-u-installer.xml"
+    },
+    "windows_python": {
+      "old_states": {
+        "passed": 223,
+        "failed": 24,
+        "skipped": 74,
+        "errors": 0
+      },
+      "u_states": {
+        "passed": 242,
+        "failed": 24,
+        "skipped": 74,
+        "errors": 0
+      },
+      "old_tests_unchanged": 321,
+      "added_states": {
+        "passed": 19,
+        "failed": 0,
+        "skipped": 0,
+        "errors": 0
+      },
+      "failure_ids_with_multiplicity_equal": true,
+      "failure_set_sha256": "7d574691aeb5f59425192b169d7aa77d8471b2727caafef188d0f550d7c98e86",
+      "u_xml": "/mnt/d/qtrade-rem-tGzd/verified-installer-u-installer-all.xml"
+    },
+    "pester": {
+      "old_states": {
+        "passed": 1294,
+        "failed": 27,
+        "skipped": 9,
+        "errors": 0
+      },
+      "u_states": {
+        "passed": 1294,
+        "failed": 27,
+        "skipped": 9,
+        "errors": 0
+      },
+      "old_tests_unchanged": 1330,
+      "added_states": {
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0,
+        "errors": 0
+      },
+      "failure_ids_with_multiplicity_equal": true,
+      "failure_set_sha256": "7421165ea78ce69f54fac579a9b8ddfaec4714f6406424d388b505ac155939b6",
+      "u_xml": "/mnt/d/qtrade-rem-tGzd/installer-u-pester.xml"
+    }
+  },
+  "gate_exit_status": {
+    "wsl": 1,
+    "native_python": 1,
+    "native_pester": 1,
+    "iscc": 0
+  },
+  "w1": {
+    "baseline_all_old_scripts": 91,
+    "baseline_w1_paths": 86,
+    "extra_old_sfx_covered_by_consistency": 5,
+    "old_inno_bom_protected": true,
+    "old_w1_set_sha256": "cd598f3bfa08cf72cd4a36b44062f31cb00ec6e26935a5647470892fe08027c0",
+    "new_whole_file_ascii_scripts": 6,
+    "synthetic_before": {
+      "failure": 7,
+      "passed": 10
+    },
+    "synthetic_u_native": {
+      "passed": 17
+    },
+    "native_exit_checks": {
+      "base-old-bom": {
+        "exit": 1,
+        "encoding_accepted": true,
+        "next_gate_interlock": true,
+        "ok": true
+      },
+      "base-old-ascii": {
+        "exit": 1,
+        "encoding_accepted": false,
+        "next_gate_interlock": false,
+        "ok": true
+      },
+      "base-new-ascii": {
+        "exit": 1,
+        "encoding_accepted": false,
+        "next_gate_interlock": false,
+        "ok": true
+      },
+      "base-new-bom": {
+        "exit": 1,
+        "encoding_accepted": true,
+        "next_gate_interlock": true,
+        "ok": true
+      },
+      "base-new-utf8": {
+        "exit": 1,
+        "encoding_accepted": false,
+        "next_gate_interlock": false,
+        "ok": true
+      },
+      "u-old-bom": {
+        "exit": 1,
+        "encoding_accepted": true,
+        "next_gate_interlock": true,
+        "ok": true
+      },
+      "u-old-ascii": {
+        "exit": 1,
+        "encoding_accepted": false,
+        "next_gate_interlock": false,
+        "ok": true
+      },
+      "u-new-ascii": {
+        "exit": 1,
+        "encoding_accepted": true,
+        "next_gate_interlock": true,
+        "ok": true
+      },
+      "u-new-bom": {
+        "exit": 1,
+        "encoding_accepted": false,
+        "next_gate_interlock": false,
+        "ok": true
+      },
+      "u-new-utf8": {
+        "exit": 1,
+        "encoding_accepted": false,
+        "next_gate_interlock": false,
+        "ok": true
+      }
+    },
+    "opaque_old_test_controls": {
+      "clean": {
+        "code": 0,
+        "state": "passed",
+        "expected": "passed",
+        "same_id": true
+      },
+      "old-inno": {
+        "code": 1,
+        "state": "failed",
+        "expected": "failed",
+        "same_id": true
+      },
+      "old-engine": {
+        "code": 1,
+        "state": "failed",
+        "expected": "failed",
+        "same_id": true
+      },
+      "old-build": {
+        "code": 1,
+        "state": "failed",
+        "expected": "failed",
+        "same_id": true
+      },
+      "old-signing": {
+        "code": 1,
+        "state": "failed",
+        "expected": "failed",
+        "same_id": true
+      },
+      "old-sfx": {
+        "code": 1,
+        "state": "failed",
+        "expected": "failed",
+        "same_id": true
+      },
+      "old-tests": {
+        "code": 1,
+        "state": "failed",
+        "expected": "failed",
+        "same_id": true
+      },
+      "new-ascii": {
+        "code": 0,
+        "state": "passed",
+        "expected": "passed",
+        "same_id": true
+      },
+      "new-bom": {
+        "code": 1,
+        "state": "failed",
+        "expected": "failed",
+        "same_id": true
+      },
+      "new-high": {
+        "code": 1,
+        "state": "failed",
+        "expected": "failed",
+        "same_id": true
+      },
+      "forged-legacy-list": {
+        "code": 1,
+        "state": "failed",
+        "expected": "failed",
+        "same_id": true
+      }
+    }
+  },
+  "public_contract": {
+    "production_powershell": 43,
+    "parse_errors": 0,
+    "public_functions_old": 355,
+    "public_functions_same_signatures": 355,
+    "old_non_ascii_functions_same_owner_file": 241,
+    "old_non_ascii_functions_count": 241,
+    "old_comment_tokens": 1028,
+    "new_comment_tokens": 1029,
+    "missing_old_comment_tokens": 0,
+    "additional_comment_tokens": 1,
+    "signing_plan_base": 23,
+    "signing_plan_u": 29,
+    "actual_new_scripts_in_sign_plan": [
+      "modules/QtPart-Distro-Bootstrap.ps1",
+      "modules/QtPart-ModuleImports.ps1",
+      "modules/QtPart-Stage-InitialState.ps1",
+      "modules/QtPart-Stage-Ownership.ps1",
+      "modules/QtPart-State-Evidence.ps1",
+      "modules/QtPart-State-ResumeFacts.ps1"
+    ],
+    "installed_and_temp_registered_masks": 2,
+    "inno_exit_constants": {
+      "E_INSTALL_ACL_HARDEN_FAILED": 31,
+      "E_INSTALL_AGENT_NOT_READY": 75,
+      "E_INSTALL_ALREADY_RUNNING": 29,
+      "E_INSTALL_CANCELLED": 11,
+      "E_INSTALL_DISK_FULL": 123,
+      "E_INSTALL_DISK_LOW": 26,
+      "E_INSTALL_DISTRO_NAME_CONFLICT_DECLINED": 70,
+      "E_INSTALL_DOCKER_CIDR_EXHAUSTED": 76,
+      "E_INSTALL_DOCKER_NOT_READY": 73,
+      "E_INSTALL_DOWNGRADE_REFUSED": 122,
+      "E_INSTALL_ELEVATED_AS_OTHER_USER": 23,
+      "E_INSTALL_FEATURE_ENABLE_FAILED": 40,
+      "E_INSTALL_IMAGE_LOAD_FAILED": 74,
+      "E_INSTALL_IMPORT_FAILED": 71,
+      "E_INSTALL_INTERNAL": 200,
+      "E_INSTALL_KCHECK_BOOT_FAILED": 68,
+      "E_INSTALL_KCHECK_IMPORT_FAILED": 67,
+      "E_INSTALL_KERNEL_BOOT_FAILED": 63,
+      "E_INSTALL_KERNEL_BOOT_TIMEOUT": 62,
+      "E_INSTALL_KERNEL_NO_BINDER": 64,
+      "E_INSTALL_KERNEL_ROLLBACK_FAILED": 65,
+      "E_INSTALL_KERNEL_SHA_MISMATCH": 60,
+      "E_INSTALL_KERNEL_SHUTDOWN_FAILED": 69,
+      "E_INSTALL_KERNEL_SHUTDOWN_TIMEOUT": 66,
+      "E_INSTALL_MEM_LOW": 27,
+      "E_INSTALL_NOT_ADMIN": 22,
+      "E_INSTALL_NOT_X64": 21,
+      "E_INSTALL_OTHER_CUSTOM_KERNEL_DECLINED": 28,
+      "E_INSTALL_PAYLOAD_CORRUPT": 30,
+      "E_INSTALL_POLICY_BLOCKED": 25,
+      "E_INSTALL_REBOOT_REQUIRED": 3010,
+      "E_INSTALL_RESUME_ENGINE_MISSING": 41,
+      "E_INSTALL_SELFTEST_AGENT": 101,
+      "E_INSTALL_SELFTEST_REDROID_BOOT": 100,
+      "E_INSTALL_SELFTEST_WINAGENT": 102,
+      "E_INSTALL_SERVICE_INSTALL_FAILED": 81,
+      "E_INSTALL_SYSTEMD_NOT_READY": 72,
+      "E_INSTALL_UNINSTALL_PARTIAL": 121,
+      "E_INSTALL_UPGRADE_DATA_BACKUP_FAILED": 120,
+      "E_INSTALL_VCREDIST_FAILED": 80,
+      "E_INSTALL_VIRT_DISABLED": 24,
+      "E_INSTALL_WAIT_USER": 10,
+      "E_INSTALL_WECHAT_BACKUP_FAILED": 90,
+      "E_INSTALL_WECHAT_REINSTALL_FAILED": 91,
+      "E_INSTALL_WINAGENT_NOT_READY": 82,
+      "E_INSTALL_WIN_TOO_OLD": 20,
+      "E_INSTALL_WSLCONFIG_PARSE_FAILED": 61,
+      "E_INSTALL_WSL_BROKEN": 51,
+      "E_INSTALL_WSL_MSI_FAILED": 50
+    },
+    "exit_dispatch_unchanged": {
+      "installer/engine/run-step.ps1": "20934405b2537518eadb32b3abf3ddd22c45c04c102ee9628ed1913abe6843ec",
+      "installer/engine/modules/QTrade.Exit.psm1": "3493058c2882c83a0ecf345707499fde5f5524b0cb8873be5b8ad2ec1c8c0ad6"
+    }
+  },
+  "other_language_comments": {
+    "bash": {
+      "old": 78,
+      "new": 79,
+      "missing": 0,
+      "added": 1
+    },
+    "delphi": {
+      "old": 162,
+      "new": 162,
+      "missing": 0,
+      "added": 0
+    },
+    "docker": {
+      "old": 114,
+      "new": 114,
+      "missing": 0,
+      "added": 0
+    },
+    "python": {
+      "old": 5,
+      "new": 5,
+      "missing": 0,
+      "added": 0
+    }
+  },
+  "negative_controls": {
+    "integrated-negative-condition": {
+      "expected": 1,
+      "changed": 1,
+      "match": true
+    },
+    "integrated-negative-dead": {
+      "expected": 19,
+      "changed": 19,
+      "match": true
+    },
+    "integrated-negative-precheck": {
+      "expected": 2,
+      "changed": 2,
+      "match": true
+    },
+    "extra-integrated-negative-temp": {
+      "expected": 1,
+      "changed": 1,
+      "match": true
+    },
+    "extra-missing-asset": {
+      "expected": 1,
+      "changed": 1,
+      "match": true
+    },
+    "extra-skip-mask": {
+      "expected": 1,
+      "changed": 1,
+      "match": true
+    }
+  },
+  "old_selected": {
+    "passed": 139,
+    "failed": 1
+  },
+  "extra_asset_guard": {
+    "passed": 2
+  },
+  "iscc": {
+    "status": 0,
+    "exists": true,
+    "seconds": 2,
+    "actual_root_exists": false,
+    "size": 2218979,
+    "sha256": "c1a61629862a1a8603efd802479d7e8132be43fb0d04eb3e025d88e953c116a6"
+  },
+  "preflight": {
+    "ready": 27,
+    "already_applied": 16,
+    "conflicts": 0
+  },
+  "programdata_absent_after": true,
+  "format_issues": {},
+  "verdict": "PASS",
+  "line_endings": {
+    "compared_existing_files": 24,
+    "unchanged_line_eol_flips": 0,
+    "U_T_byte_delta": [
+      "installer/engine/modules/QTrade.WinAgent.psm1"
+    ],
+    "U_T_logic_bytes_equal_after_eol_normalization": true,
+    "winagent": {
+      "old_newlines": {
+        "lf": 339,
+        "crlf": 101
+      },
+      "after_newlines": {
+        "lf": 336,
+        "crlf": 101
+      },
+      "identical_lines_changed_eol": 0
+    },
+    "detail": "/tmp/qtrade-remaining-tGzdMgkf/w1-independent/u-line-endings.json"
+  }
+}
