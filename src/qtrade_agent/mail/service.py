@@ -5,6 +5,7 @@
 ``api/`` 的 ``/mail/*`` 端点调本类的方法 —— 逐条接线建议见 ``.omc/handoffs/mail-relay.md``。
 """
 from __future__ import annotations
+import asyncio
 import logging
 from typing import Any, Optional, Callable
 
@@ -18,6 +19,11 @@ from .ingest import MailIngest
 from .mail_store import MailStore
 from .routes import MailRoute, RouteTable
 from .sender import MailSender
+from .backends import ImapLibBackend, PopLibBackend, SmtpLibBackend
+from .route_secrets import migrate_plaintext as migrate_mail_route_secrets
+from ..settings_secrets import migrate_plaintext as migrate_settings_secrets
+from ..vault_client import vault_name
+from ..ids import ulid as new_trace_id
 
 
 def _mb(n: Optional[int]) -> Optional[float]:
@@ -148,10 +154,7 @@ class MailService:
     # ------------------------------------------------------------------ 周期动作
     def fetch_once(self) -> dict[str, Any]:
         """每个邮件账号跑一轮取信(清理在同一轮、同一连接里,§2.6.6)。"""
-        out: dict[str, Any] = {}
-        for key, f in self.fetchers.items():
-            out[key] = f.run_once()
-        return out
+        return {key: fetcher.run_once() for key, fetcher in self.fetchers.items()}
 
     async def dispatch(self, bus: Any) -> list[Any]:
         return await self.ingest.dispatch(bus) if self.ingest else []
@@ -255,3 +258,73 @@ class MailService:
                             "next_run_at": None},
             })
         return out
+
+
+class ApplicationDelivery:
+    async def _vault_secret(self, row: dict) -> Optional[str]:
+        """webhook / HMAC 共用:登记行的 ``secret_ref`` → Vault 明文(基线 §11.1)。"""
+        ref = row.get("secret_ref")
+        if not ref:
+            return None
+        return await self.vault.read(vault_name(str(ref)), trace_id=new_trace_id())
+
+    def _mail_secret(self, ref: str) -> str:
+        """06 §2.0:邮件后端要的是同步取密;Vault 客户端是 async ⇒ 这里只在事件循环外的后端工厂里用。"""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is not None:                       # 事件循环里不能同步等:把取密交给调用方在建连前完成
+            raise RuntimeError("mail 后端的取密须在事件循环外完成(建连发生在 to_thread 里)")
+        return asyncio.run(self.vault.read(vault_name(ref), trace_id=new_trace_id())) or ""
+
+    def _real_imap(self, r):
+        return ImapLibBackend(host=r.inbound.host, port=r.inbound.port, ssl=r.inbound.ssl, user=r.inbound.user,
+                              password=self._mail_secret(r.inbound.secret_ref), send_id=r.inbound.send_imap_id)
+
+    def _real_pop3(self, r):
+        return PopLibBackend(host=r.inbound.fallback.host or r.inbound.host, port=r.inbound.fallback.port,
+                             ssl=r.inbound.fallback.ssl, user=r.inbound.user, password=self._mail_secret(r.inbound.secret_ref))
+
+    def _real_smtp(self, r):
+        return SmtpLibBackend(host=r.outbound.host, port=r.outbound.port, ssl=r.outbound.ssl, user=r.outbound.user,
+                              password=self._mail_secret(r.outbound.secret_ref), timeout_s=r.outbound.timeout_s)
+
+    def _fanout_webhooks(self, **kw) -> None:
+        """``Events.on_emit`` 钩子:每条事件给订阅方各写一行 ``target='webhook:<id>'`` 的 pending outbox。
+
+        E-3 例外(§2.2.12):``NET_PUBLIC_ENDPOINT_CHANGED`` 必须推给**全部** ``enabled=1`` 登记方、不受订阅过滤。"""
+        payload = kw.get("payload") or {}
+        ignore = kw.get("event") == "net" and payload.get("code") == "NET_PUBLIC_ENDPOINT_CHANGED"
+        try:
+            ApplicationDelivery._observe_committed_message(self, **kw)
+        finally:
+            self.webhooks.fanout(ignore_filters=ignore, **kw)
+
+    def _observe_committed_message(self, **kw) -> None:
+        host = getattr(self, 'xunjia_v22_host', None)
+        if host is not None:
+            host.observe(**kw)
+
+    async def mail_inbound_tick(self) -> None:
+        """06 §2.1 取信一轮 + §2.2 派发进总线(``[mail] enabled=false`` 时 ``fetchers`` 为空,整轮是 no-op)。"""
+        if self.cfg.mail.enabled:
+            await asyncio.to_thread(self.mail.fetch_once)
+            await self.mail.dispatch(self.bus)
+
+    async def mail_outbound_tick(self) -> None:
+        if self.cfg.mail.enabled:
+            await asyncio.to_thread(self.mail.send_once)
+
+    async def mail_confirm_tick(self) -> None:
+        if self.cfg.mail.enabled:
+            await asyncio.to_thread(self.mail.reap_confirms)
+
+    async def mail_secret_migrate_tick(self) -> None:
+        """与 ``[mail] enabled`` 无关:关着邮件也不许库里躺着明文。没有明文的库只读一遍、一条语句不写。"""
+        if await migrate_mail_route_secrets(self.mail.ms, self.vault):
+            self.mail.reload()                      # 引用改成本路由自己的路径,取信/发信线程按新引用重建
+
+    async def settings_secret_migrate_tick(self) -> None:
+        """没有明文的库只读一遍、一条语句不写;Vault 不在 ⇒ 行原样保留、下轮再试。"""
+        await migrate_settings_secrets(self.store, self.vault)

@@ -12,39 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-
-def _text(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bytes):
-        return value.decode("utf-8", "replace").strip()
-    if isinstance(value, bool):
-        return "1" if value else "0"
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    return str(value).strip()
-
-
-def _parent(value: Any) -> str:
-    text = _text(value)
-    if text in ("", "0"):
-        return ""
-    return text
-
-
-def _order(value: Any) -> int:
-    if value is None or value == "":
-        return 0
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return 0
-
-
-def _row(item: Any, *indexes: int) -> tuple[Any, ...]:
-    return tuple(item[i] if i < len(item) else None for i in indexes)
+from .org_rows import _order, _parent, _row, _text, project_org
 
 
 def build_org(
@@ -60,66 +28,7 @@ def build_org(
     ``memberships`` 每行是 ``(did, mid, ord)``。
     ``edges`` 每行是 ``(did, ord)``，只提供部门排序；上级以部门行的 ``pid`` 为准。
     """
-    order_by_dept: dict[str, int] = {}
-    for edge in edges or ():
-        did, ord_value = _row(edge, 0, 1)
-        dept_id = _text(did)
-        if dept_id and dept_id not in order_by_dept:
-            order_by_dept[dept_id] = _order(ord_value)
-
-    dept_rows: list[dict[str, Any]] = []
-    for item in departments:
-        uid, pid, name = _row(item, 0, 1, 2)
-        dept_id = _text(uid)
-        if not dept_id or dept_id == "0":
-            continue
-        dept_rows.append({
-            "id": dept_id,
-            "parent_id": _parent(pid),
-            "name": _text(name),
-            "order": order_by_dept.get(dept_id, 0),
-        })
-
-    directory: dict[str, tuple[str, str]] = {}
-    people_order: list[str] = []
-    for item in people:
-        uin, name, account = _row(item, 0, 1, 2)
-        key = _text(uin)
-        if not key:
-            continue
-        if key not in directory:
-            people_order.append(key)
-        directory[key] = (_text(name), _text(account))
-
-    member_rows: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for item in memberships:
-        did, mid, ord_value = _row(item, 0, 1, 2)
-        uin = _text(mid)
-        dept_id = _text(did)
-        if not uin:
-            continue
-        name, account = directory.get(uin, ("", ""))
-        member_rows.append({
-            "uin": uin,
-            "name": name,
-            "account": account,
-            "department_id": "" if dept_id in ("", "0") else dept_id,
-            "order": _order(ord_value),
-        })
-        seen.add(uin)
-    for uin in people_order:
-        if uin in seen:
-            continue
-        name, account = directory[uin]
-        member_rows.append({
-            "uin": uin,
-            "name": name,
-            "account": account,
-            "department_id": "",
-            "order": 0,
-        })
-    return {"departments": dept_rows, "members": member_rows}
+    return project_org(departments, people, memberships, edges)
 
 
 def assert_org_only_on_qidian(accounts: Iterable[Mapping[str, Any]]) -> None:
@@ -134,9 +43,9 @@ def assert_org_only_on_qidian(accounts: Iterable[Mapping[str, Any]]) -> None:
         if not isinstance(groups, list):
             raise ValueError("groups 必须是列表")
         for group in groups:
-            if not isinstance(group, dict):
-                continue
-            if any(key in group for key in ("uin", "department_id", "departments", "members")):
+            if isinstance(group, dict) and any(
+                key in group for key in ("uin", "department_id", "departments", "members")
+            ):
                 raise ValueError("群配置不能写入组织")
 
 
@@ -150,10 +59,7 @@ def attach_org(accounts: list[dict[str, Any]], account_uid: str, org: Mapping[st
     for account in accounts:
         item = dict(account)
         if _text(item.get("channel")) == "qidian" and _text(item.get("account_uid")) == uid:
-            item["org"] = {
-                "departments": list(org.get("departments") or []),
-                "members": list(org.get("members") or []),
-            }
+            item["org"] = {key: list(org.get(key) or []) for key in ("departments", "members")}
             matched = True
         out.append(item)
     if not matched:

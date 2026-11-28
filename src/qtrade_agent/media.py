@@ -14,6 +14,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -82,6 +83,24 @@ class MediaFetchError(RuntimeError):
         super().__init__(reason)
         self.reason = reason
         self.retryable = retryable
+
+
+def winagent_media_error(status: int, raw: bytes) -> MediaFetchError:
+    try:
+        envelope = json.loads(raw) if isinstance(raw, bytes) and len(raw) <= 4096 else None
+    except (ValueError, UnicodeError):
+        envelope = None
+    error = envelope.get("error") if isinstance(envelope, dict) else None
+    error = error if isinstance(error, dict) else {}
+    reason = error.get("reason") or error.get("code")
+    if not isinstance(reason, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}", reason):
+        reason = f"winagent_media_http_{status}"
+    normalized = reason.lower()
+    permanent = ("invalid_image", "identity", "account_mismatch", "invalid_ref", "path_escape", "key_invalid")
+    retryable = not any(word in normalized for word in permanent) and (
+        normalized == "wechat_media_not_found" or error.get("retryable") is True or status in (408, 429) or 500 <= status <= 599)
+    return MediaFetchError(reason, retryable=retryable)
+
 
 
 class Downloader(Protocol):
