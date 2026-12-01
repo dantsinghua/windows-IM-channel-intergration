@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
-import os
-from pathlib import Path
+import re
+import shlex
 import sys
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -14,16 +15,23 @@ from qtrade_agent.runtime.backends import AdbShellResult
 from tests.test_qidian_ui import PKG, UiFakeAdb, acct, node, tree
 
 
+DUMP_COMMAND = re.compile(
+    r"uiautomator dump (?P<path>/data/local/tmp/qtrade-ui(?:-[0-9a-f]{32})?\.xml)"
+    r" >/dev/null && test -s (?P=path) && cat (?P=path)"
+    r'(?:; qtrade_ui_status=\$\?; rm -f (?P=path); exit "\$qtrade_ui_status")?'
+)
+
+
 class LocalDumpAdb(UiFakeAdb):
     """仅将 Android 临时文件落点映射到 tmp_path，其余 dump shell 原样执行。
 
     fake uiautomator 复现 exit 0 不产文件及并发交错；并不为产品补充 freshness 判断。
     """
 
-    def __init__(self, root: Path, *, mode="write", old_xml=None):
+    def __init__(self, root: Path, allow_script, *, mode="write", old_xml=None):
         super().__init__()
         self.root = root
-        self.mode = mode
+        self.allow_script = allow_script
         self.fg = f"{PKG}/com.tencent.mobileqq.activity.SplashActivity"
         self.databases_ls = "-rw- 1 u0 u0 4096 1758240000 9000000123.db\n"
         self.remote = root / "remote"
@@ -51,15 +59,22 @@ class LocalDumpAdb(UiFakeAdb):
             "        time.sleep(0.005)\n"
         )
         executable.chmod(0o700)
-        self.env = {**os.environ, "PATH": str(bindir) + ":" + os.environ["PATH"],
+        self.env = {"PATH": f"{bindir}:/usr/bin:/bin",
                     "FAKE_DUMP_MODE": mode, "FAKE_DUMP_ROOT": str(root)}
 
     async def _execute_dump(self, cmd):
         self.cmds.append(cmd)
         env = {**self.env, "FAKE_DUMP_LABEL": asyncio.current_task().get_name()}
-        mapped = cmd.replace("/data/local/tmp/", str(self.remote) + "/")
+        match = DUMP_COMMAND.fullmatch(cmd)
+        assert match is not None, "unexpected dump command in synthetic shell"
+        remote_path = match["path"]
+        mapped = cmd.replace(remote_path, shlex.quote(str(self.remote / Path(remote_path).name)))
+        script = self.root / f"dump-{len(self.cmds)}.sh"
+        script.write_text(f"#!/bin/sh\n{mapped}\n", encoding="utf-8")
+        script.chmod(0o700)
+        self.allow_script(script)
         proc = await asyncio.create_subprocess_exec(
-            "/bin/sh", "-c", mapped, env=env,
+            str(script), cwd=self.root, env=env,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         stdout, _stderr = await asyncio.wait_for(proc.communicate(), timeout=5)
@@ -76,14 +91,19 @@ class LocalDumpAdb(UiFakeAdb):
         return await super().shell_result(serial, cmd, timeout_s=timeout_s)
 
 
+@pytest.fixture
+def dump_adb(tmp_path, allow_synthetic_command):
+    return lambda **options: LocalDumpAdb(tmp_path, allow_synthetic_command, **options)
+
+
 def make_dump_ui(adb):
     p = load_profiles()["default"]
     p = replace(p, timeouts={**p.timeouts, "dump_retries": 1, "ui_settle_s": 0})
     return QidianUi(adb=adb, profiles={"default": p}), p
 
 
-async def test_dump_exit_zero_without_new_output_cannot_return_preexisting_xml(tmp_path):
-    adb = LocalDumpAdb(tmp_path, mode="no_output")
+async def test_dump_exit_zero_without_new_output_cannot_return_preexisting_xml(dump_adb):
+    adb = dump_adb(mode="no_output")
     ui, p = make_dump_ui(adb)
 
     with pytest.raises(ValueError):
@@ -94,8 +114,8 @@ async def test_dump_exit_zero_without_new_output_cannot_return_preexisting_xml(t
     assert adb.typed == []
 
 
-async def test_overlapping_dump_calls_each_return_their_own_tree(tmp_path):
-    adb = LocalDumpAdb(tmp_path, mode="concurrent")
+async def test_overlapping_dump_calls_each_return_their_own_tree(dump_adb):
+    adb = dump_adb(mode="concurrent")
     ui, p = make_dump_ui(adb)
 
     first = asyncio.create_task(ui._dump(acct(), p), name="CALL_A")
@@ -107,8 +127,8 @@ async def test_overlapping_dump_calls_each_return_their_own_tree(tmp_path):
     assert "OLD_TREE" in adb.old.read_text()
 
 
-async def test_fresh_tree_still_available_to_existing_shell_only_consumer(tmp_path):
-    adb = LocalDumpAdb(tmp_path)
+async def test_fresh_tree_still_available_to_existing_shell_only_consumer(dump_adb):
+    adb = dump_adb()
     ui, p = make_dump_ui(adb)
 
     result = await asyncio.create_task(ui._dump(acct(), p), name="FRESH_TREE")
@@ -117,9 +137,9 @@ async def test_fresh_tree_still_available_to_existing_shell_only_consumer(tmp_pa
     assert adb.taps == []
 
 
-async def test_readonly_login_probe_cannot_accept_old_main_tree_when_dump_produces_nothing(tmp_path):
+async def test_readonly_login_probe_cannot_accept_old_main_tree_when_dump_produces_nothing(dump_adb):
     old_main = tree(node(rid=f"{PKG}:id/recent_chat_list"))
-    adb = LocalDumpAdb(tmp_path, mode="no_output", old_xml=old_main)
+    adb = dump_adb(mode="no_output", old_xml=old_main)
     ui, _p = make_dump_ui(adb)
 
     outcome = await ui.probe_login(acct())

@@ -149,6 +149,21 @@ class AgentLifecycle:
                                       "code": type(exc).__name__}]
                 raise
 
+    async def _retry_close(self, operation, *, owner, code):
+        delay = 1
+        while True:
+            try:
+                await operation()
+            except RuntimeError as exc:
+                if exc.args != (code,):
+                    raise
+                self._stop_errors = [{"owner": owner, "code": code}]
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 30)
+            else:
+                self._stop_errors = []
+                return
+
     async def _stop_locked(self) -> None:
         self._stop_phase = "DRAINING"
         self._collector_stopping = True
@@ -181,6 +196,6 @@ class AgentLifecycle:
             if host is not None:
                 self._stop_pending = [{"owner": "collector", "kind": "shutdown",
                                        "identity": str(getattr(host, "workbench", "collector"))}]
-                await host.stop()
+                await self._retry_close(host.stop, owner="collector", code="OFFLINE_SNAPSHOT_NOT_UPLOADED")
             self.xunjia_v22_host = None
         await self._close_integrations()

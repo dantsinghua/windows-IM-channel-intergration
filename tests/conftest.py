@@ -2,13 +2,57 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
+import re
 import sqlite3
+import sys
+import tomllib
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import pytest
 
+from _qtrade_host_isolation import register as register_host_isolation
 from qtrade_agent.adapters.qidian.xor import xor
 from qtrade_agent.store import Store
+
+PROJECT = Path(__file__).resolve().parents[1]
+
+
+def _pinned_runtime_wheel() -> tuple[Path | None, str | None]:
+    """采集端 runtime 的唯一来源:pyproject 钉住的 ``xunjia-collector-runtime==X`` 推出的 vendor wheel,
+    且 ``[tool.uv.sources]`` 必须指向同一文件。返回 ``(wheel, None)`` 或 ``(None, 原因)``。"""
+    data = tomllib.loads((PROJECT / "pyproject.toml").read_text(encoding="utf-8"))
+    versions = [m.group(1) for dep in data["project"]["dependencies"]
+                if (m := re.fullmatch(r"xunjia-collector-runtime==([0-9.]+)", dep.replace(" ", "")))]
+    if len(versions) != 1:
+        return None, f"pyproject.toml must pin exactly one xunjia-collector-runtime version, found {versions}"
+    wheel = PROJECT / "vendor" / f"xunjia_collector_runtime-{versions[0]}-py3-none-any.whl"
+    source = data.get("tool", {}).get("uv", {}).get("sources", {}).get("xunjia-collector-runtime", {}).get("path")
+    if source is None or (PROJECT / source).resolve() != wheel.resolve():
+        return None, f"[tool.uv.sources] xunjia-collector-runtime path {source!r} is not the pinned wheel {wheel.name}"
+    if not wheel.is_file():
+        return None, f"pinned collector runtime wheel missing: {wheel}"
+    return wheel, None
+
+
+# 🔴 必须在模块导入期注入(而不是 pytest_configure):本文件是 tests/ 下所有 conftest 的祖先、最先加载;
+# recovery2/backlog_recovery 的 conftest 随后用显式环境变量覆盖 runtime 时会插到它前面,覆盖照常生效。
+RUNTIME_WHEEL, _RUNTIME_PROBLEM = _pinned_runtime_wheel()
+if RUNTIME_WHEEL is not None and str(RUNTIME_WHEEL) not in sys.path:
+    sys.path.insert(0, str(RUNTIME_WHEEL))
+
+
+def pytest_configure(config):
+    """会话开始前自检运行依赖,缺什么用一行原因直接报错退出,不让收集期成片 ModuleNotFoundError。
+    只查 find_spec、不导入,避免抢在子目录 conftest 的来源覆盖之前把 relay/server 钉进 sys.modules。"""
+    if _RUNTIME_PROBLEM:
+        raise pytest.UsageError(_RUNTIME_PROBLEM)
+    missing = [name for name in ("relay", "server", "jks") if importlib.util.find_spec(name) is None]
+    if missing:
+        raise pytest.UsageError(f"test environment cannot import {', '.join(missing)}: install pyproject "
+                                f"dependencies (pyjks) into the venv; runtime comes from {RUNTIME_WHEEL.name}")
+    register_host_isolation(config)
 
 
 class Clock:

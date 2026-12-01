@@ -134,12 +134,33 @@ class Events:
                     timing["event_id"] = frame["seq"]
 
     def ingest_batch(self, msgs, cursor_update=None, *, now_ms=None, late_after_s=120, ingest_span=None):
+        with ingest_span if ingest_span is not None else nullcontext():
+            results, frames = self._commit_batch(msgs, cursor_update, now_ms, late_after_s)
+        self.publish_committed(frames)
+        return results
+
+    def _commit_batch(self, msgs, cursor_update, now_ms, late_after_s, native_scope=None):
         from .mail.delivery import plan_for
         plan = plan_for(self._store, late_after_s=late_after_s)
-        with ingest_span if ingest_span is not None else nullcontext():
-            results, frames = self._store.ingest_delivery_batch(msgs, cursor_update, plan=plan,
-                                                               now_ms=now_ms or self._store._clock())
+        opts = {"native_scope": native_scope} if native_scope is not None else {}
+        return self._store.ingest_delivery_batch(msgs, cursor_update, plan=plan,
+                                                 now_ms=now_ms or self._store._clock(), **opts)
+
+    async def ingest_batch_async(self, msgs, cursor_update=None, *, now_ms=None, late_after_s=120, native_scope=None):
+        task = asyncio.create_task(asyncio.to_thread(self._commit_batch, msgs, cursor_update, now_ms,
+                                                     late_after_s, native_scope))
+        cancelled = False
+        while True:
+            try:
+                results, frames = await asyncio.shield(task)
+                break
+            except asyncio.CancelledError:
+                if task.cancelled():
+                    raise
+                cancelled = True
         self.publish_committed(frames)
+        if cancelled:
+            raise asyncio.CancelledError
         return results
 
     def emit(self, event: str, *, payload: dict[str, Any], account_id: Optional[str] = None,

@@ -1,3 +1,53 @@
+function Test-QtFailedImportRetry {
+    param($Paths, $Record, $AllDistros, [string]$Name, [string]$PackageHash, [string]$RootfsHash)
+    $recordIdentity = Get-QtEvidenceValue $Record 'identity'
+    if ($Name -cne 'qtrade' -or
+        (Get-QtEvidenceValue (Get-QtEvidenceValue $Record 'checks') 'import_failed' '') -notin @('DISK_FULL','IMPORT_FAILED') -or
+        (Get-QtEvidenceValue $Record 'package_hash' '') -cne $PackageHash -or
+        (Get-QtEvidenceValue $recordIdentity 'rootfs_hash' '') -cne $RootfsHash -or
+        (Get-QtEvidenceValue $recordIdentity 'name' '') -ne $Name -or
+        (Get-QtEvidenceValue $recordIdentity 'directory' '') -ne $Paths.Distro -or
+        $Paths.Distro -ne (Join-Path $Paths.Root 'wsl\distro') -or
+        @($AllDistros | Where-Object { $_ -and ([string]$_.base_path).Replace('\\?\','').TrimEnd('\') -eq $Paths.Distro }).Count) { return $false }
+    $listed = Invoke-QtWsl -WslArgs @('--list','--quiet') -TimeoutSec 30
+    if ($listed.TimedOut -or $listed.ExitCode -ne 0 -or
+        $listed.StdOut -match ('(?m)^\s*' + [regex]::Escape($Name) + '\s*$')) { return $false }
+    $parent = Get-Item -LiteralPath (Split-Path -Parent $Paths.Distro) -Force -ErrorAction Stop
+    if (-not $parent.PSIsContainer -or ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    if (-not (Test-QtPath $Paths.Distro)) { return $true }
+    $dir = Get-Item -LiteralPath $Paths.Distro -Force -ErrorAction Stop
+    if (-not $dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $dir.CreationTimeUtc.Ticks -ne (Get-QtEvidenceValue $recordIdentity 'directory_created_ticks' 0)) { return $false }
+    # Only the expected WSL import file can be removed. Unknown entries are kept.
+    return @(Get-ChildItem -LiteralPath $Paths.Distro -Force -ErrorAction Stop | Where-Object {
+        $_.Name -ne 'ext4.vhdx' -or $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+    }).Count -eq 0
+}
+
+function Test-QtPreBindingRetry {
+    param($State, $Paths, $Manifest)
+    $names = Get-QtWinAgentNames
+    $exe = Join-Path $Paths.WinAgent ('app\' + $names.svc_exe)
+    $userExe = Join-Path $Paths.WinAgent ('app\' + $names.user_exe)
+    foreach ($name in @($names.svc_exe, $names.user_exe)) {
+        $entry = @($Manifest.files | Where-Object { $_.path -ceq ('winagent/app/' + $name) })
+        $item = Get-Item -LiteralPath (Join-Path $Paths.WinAgent ('app\' + $name)) -Force -ErrorAction Stop
+        if ($entry.Count -ne 1 -or $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-QtFileHash $item.FullName) -cne $entry[0].sha256) { return $false }
+    }
+    $sc = Invoke-QtSc -ScArgs @('qc', $names.service_name)
+    if ($sc.TimedOut -or $sc.ExitCode -notin @(0, 1060)) { return $false }
+    if ($sc.ExitCode -eq 0) {
+        $svc = @(Get-QtCim -ClassName 'Win32_Service' -Filter ("Name='{0}'" -f $names.service_name))
+        $command = (@($exe,'--service','--root',$Paths.WinAgent,'--install-user-sid',[string]$State.env.install_user_sid) |
+            ForEach-Object { ConvertTo-QtProcessArgument $_ }) -join ' '
+        if ($svc.Count -ne 1 -or $svc[0].PathName -ne $command -or $svc[0].StartName -ne 'LocalSystem') { return $false }
+    }
+    $task = Get-QtCleanTask
+    return -not $task.present -or (-not $task.multiple_actions -and $task.execute -eq $userExe -and
+        $task.user_id -eq $State.env.install_user_sid -and -not $task.arguments)
+}
+
 function Get-QtResumeFacts {
     [CmdletBinding()]
     param([Parameter(Mandatory)] $State, [Parameter(Mandatory)] $Paths, [string] $ManifestPath = '',
@@ -6,7 +56,8 @@ function Get-QtResumeFacts {
         reboot_observed = $false; config_relation = 'unknown'; shutdown_failed = $false
         winagent_complete = $false; images_complete = $false; rootfs_valid = $false; bridge_valid = $false
         distro_complete = $false; token_bound = $false; firstboot_complete = $false
-        completed_intent = ''; intent_proven = $false; evidence_revision = (Get-QtEvidenceValue $State.resume 'revision' 0)
+        completed_intent = ''; intent_proven = $false; retryable_intent = ''
+        evidence_revision = (Get-QtEvidenceValue $State.resume 'revision' 0)
         checks = [ordered]@{}; identity = [ordered]@{}; reason = 'FACTS_UNAVAILABLE' }
     try {
         if (-not $ManifestPath) { $ManifestPath = $Paths.Manifest }
@@ -86,16 +137,22 @@ function Get-QtResumeFacts {
         }
         $name = [string]$State.distro.name
         $allDistros = Get-QtRegisteredDistro
-        $registered = @($allDistros | Where-Object { $_.name -eq $name })
-        if ($registered.Count -eq 0) { return $facts }
+        $registered = @($allDistros | Where-Object { $_ -and $_.name -eq $name })
+        $rf = @($manifest.files | Where-Object { $_.path -eq 'wsl/rootfs.tar' })
+        $facts.checks.rootfs_archive = $rf.Count -eq 1 -and (Test-QtPath (Join-Path $Paths.Wsl 'rootfs.tar')) -and
+            (Get-QtFileHash (Join-Path $Paths.Wsl 'rootfs.tar')) -eq $rf[0].sha256
+        if ($registered.Count -eq 0) {
+            if ($facts.kernel_verified -and $facts.checks.rootfs_archive -and $facts.completed_intent -eq 'DISTRO_IMPORTED' -and
+                (Test-QtFailedImportRetry $Paths $distroEvidence $allDistros $name $packageHash $rf[0].sha256)) {
+                $facts.retryable_intent = 'DISTRO_IMPORTED'
+            }
+            return $facts
+        }
         if ($registered.Count -ne 1 -or ([string]$registered[0].base_path).Replace('\\?\','').TrimEnd('\') -ne $Paths.Distro) {
             $facts.identity_matches = $false; $facts.reason = 'DISTRO_IDENTITY_MISMATCH'; return $facts
         }
         $directory = Get-Item -LiteralPath $Paths.Distro -Force -ErrorAction Stop
         if ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) { $facts.identity_matches = $false; return $facts }
-        $rf = @($manifest.files | Where-Object { $_.path -eq 'wsl/rootfs.tar' })
-        $facts.checks.rootfs_archive = $rf.Count -eq 1 -and (Test-QtPath (Join-Path $Paths.Wsl 'rootfs.tar')) -and
-            (Get-QtFileHash (Join-Path $Paths.Wsl 'rootfs.tar')) -eq $rf[0].sha256
         $di = Get-QtEvidenceValue $distroEvidence 'identity'
         $facts.distro_complete = $facts.checks.rootfs_archive -and
             (Get-QtEvidenceValue $di 'directory_created_ticks' 0) -eq $directory.CreationTimeUtc.Ticks -and
@@ -104,6 +161,10 @@ function Get-QtResumeFacts {
             (Get-QtEvidenceValue $distroEvidence 'package_hash' '') -ceq $packageHash
         if (-not $distroEvidence -and $history -contains 'DISTRO_IMPORTED') {
             $facts.distro_complete = $facts.checks.rootfs_archive -and $State.distro.dir -eq $Paths.Distro -and [bool]$State.distro.imported_at
+        }
+        if ($facts.distro_complete -and $facts.completed_intent -eq 'DISTRO_IMPORTED' -and
+            $State.distro.dir -eq $Paths.Distro -and $State.distro.imported_at) {
+            $facts.retryable_intent = 'DISTRO_IMPORTED'
         }
         $facts.identity.distro = [ordered]@{ name = $name; directory = $directory.FullName; directory_created_ticks = $directory.CreationTimeUtc.Ticks; rootfs_hash = $(if ($rf.Count -eq 1) { $rf[0].sha256 } else { '' }) }
         # Never launch a stopped guest merely to collect resume evidence.
@@ -116,10 +177,17 @@ function Get-QtResumeFacts {
         }
         if ($next -eq 'DISTRO_IMPORTED' -and -not $facts.completed_intent) { return $facts }
         $marker = Read-QtImportedMarker -DistroName $name -TimeoutSec 30
-        $facts.firstboot_complete = $marker -and $rf.Count -eq 1 -and
-            (Get-QtEvidenceValue $marker 'package_version' '') -eq $State.package_version -and
-            [bool](Get-QtEvidenceValue $marker 'rootfs_version' '') -and
-            (Get-QtEvidenceValue $marker 'rootfs_version' '') -eq (Get-QtEvidenceValue $rf[0] 'version' '')
+        $contents = Get-QtEvidenceValue $manifest 'rootfs_contents'
+        $legacyVersion = if ($rf.Count -eq 1) { Get-QtEvidenceValue $rf[0] 'version' }
+        $rootfsVersion = Get-QtEvidenceValue $contents 'rootfs_version' $legacyVersion
+        $validRootfsVersion = $facts.checks.rootfs_archive -and
+            $rootfsVersion -is [string] -and -not [string]::IsNullOrWhiteSpace($rootfsVersion) -and
+            ($null -eq $legacyVersion -or $legacyVersion -ceq $rootfsVersion)
+        $facts.identity.rootfs_version = if ($validRootfsVersion) { $rootfsVersion } else { '' }
+        $markerPackage = Get-QtEvidenceValue $marker 'package_version'
+        $markerRootfs = Get-QtEvidenceValue $marker 'rootfs_version'
+        $facts.firstboot_complete = $validRootfsVersion -and $markerPackage -is [string] -and
+            $markerPackage -ceq $State.package_version -and $markerRootfs -is [string] -and $markerRootfs -ceq $rootfsVersion
         $localEnv = Join-Path $Paths.Install 'install.env'
         $bootstrap = Invoke-QtWsl -WslArgs @('-d',$name,'--user','root','--exec','cat','/etc/qtrade/install.env') -TimeoutSec 30
         $facts.checks.bootstrap = -not $bootstrap.TimedOut -and $bootstrap.ExitCode -eq 0 -and
@@ -127,7 +195,20 @@ function Get-QtResumeFacts {
         $facts.distro_complete = $facts.distro_complete -and $facts.checks.bootstrap
         if ($facts.completed_intent -eq 'DISTRO_IMPORTED') { $facts.intent_proven = $facts.distro_complete }
         if ($next -in @('DISTRO_IMPORTED','WINAGENT_INSTALLED') -and $facts.completed_intent -notin @('WINAGENT_INSTALLED','IMAGES_LOADED')) { return $facts }
+        $waChecks = Get-QtEvidenceValue $waEvidence 'checks'
+        $waRetry = $facts.kernel_verified -and $facts.distro_complete -and $facts.completed_intent -eq 'WINAGENT_INSTALLED' -and
+            (Get-QtEvidenceValue $waEvidence 'package_hash' '') -ceq $packageHash
+        if ($waRetry -and (Get-QtEvidenceValue $waChecks 'phase' '') -ceq 'pre_binding' -and
+            -not (Get-QtEvidenceValue $waChecks 'token_binding_intent') -and
+            (Test-QtPreBindingRetry $State $Paths $manifest)) {
+            $facts.retryable_intent = 'WINAGENT_INSTALLED'; return $facts
+        }
         Set-QtResumeWinAgentFacts $facts $State $Paths $manifest $packageHash $name $waEvidence $history
+        if ($waRetry -and $validRootfsVersion -and $facts.token_bound -and $facts.checks.service) {
+            $facts.retryable_intent = 'WINAGENT_INSTALLED'
+        }
+        if ($facts.completed_intent -eq 'IMAGES_LOADED' -and $facts.winagent_complete -and
+            (Get-QtEvidenceValue $imageEvidence 'package_hash' '') -ceq $packageHash) { $facts.retryable_intent = 'IMAGES_LOADED' }
         if ($next -eq 'IMAGES_LOADED' -and -not $imageEvidence) { return $facts }
         Set-QtResumeImagesFacts $facts $State $manifest $packageHash $name $imageEvidence
     } catch { $facts.reason = 'FACTS_QUERY_FAILED' }

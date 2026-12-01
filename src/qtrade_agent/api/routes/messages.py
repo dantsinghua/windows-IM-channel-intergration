@@ -147,7 +147,8 @@ def register_asr(app, agent, P, principal):
         if info.get("status") != "ready" or not info.get("rel_path"):
             raise ApiError(409, "NOT_APPLICABLE", f"媒体当前状态 {info.get('status')},先用 #96 下载", reason="media_not_ready")
         trace_id = ulid(agent.clock())
-        _asr_set(message_id, state="pending")
+        if not _asr_set(message_id, state="pending"):
+            raise ApiError(409, "NOT_APPLICABLE", "消息正文已清理", reason="message_text_redacted")
 
         async def run() -> None:
             try:
@@ -167,15 +168,18 @@ def register_asr(app, agent, P, principal):
                                                       "message_id": message_id})
 
     def _asr_set(message_id: str, *, state: str, text: Optional[str] = None, confidence: Any = None,
-                 fill_text: bool = False) -> None:
+                 fill_text: bool = False) -> bool:
         """回写 ``asr_state`` / ``asr_text`` / ``asr_confidence``;``fill_text`` 时另把 ``text`` 与 ``text_source='asr'`` 写上。"""
         with extension._tx(agent.store) as c:
-            c.execute("UPDATE messages SET asr_state=?, asr_text=COALESCE(?, asr_text), "
-                      "asr_confidence=COALESCE(?, asr_confidence) WHERE id=?",
-                      (state, text, float(confidence) if isinstance(confidence, (int, float)) else None, message_id))
-            if fill_text and text:
+            if agent.store.message_text_redacted(message_id, connection=c):
+                return False
+            changed = c.execute("UPDATE messages SET asr_state=?, asr_text=COALESCE(?, asr_text), "
+                                "asr_confidence=COALESCE(?, asr_confidence) WHERE id=?",
+                                (state, text, float(confidence) if isinstance(confidence, (int, float)) else None, message_id)).rowcount
+            if changed and fill_text and text:
                 c.execute("UPDATE messages SET text=?, text_len=?, text_source='asr' WHERE id=?",
                           (text, len(text), message_id))
+            return bool(changed)
 
 
 def register_media_access(app, agent, P, principal):

@@ -76,9 +76,12 @@ def sign_header(canonical: str, secret: str) -> str:
     return SIG_PREFIX + sign(canonical, secret)
 
 
-def verify(canonical: str, secret: str, presented: str) -> bool:
-    """§6.1:**常量时间比较**;``presented`` 允许带 ``hmac-sha256=`` 前缀、允许大小写混写。"""
-    if not presented:
+def verify(canonical: str, secret: Optional[str], presented: str) -> bool:
+    """§6.1:**常量时间比较**;``presented`` 允许带 ``hmac-sha256=`` 前缀、允许大小写混写。
+
+    ``secret`` 为空或缺失一律不通过:空密钥的 HMAC 谁都能算。
+    """
+    if not secret or not presented:
         return False
     got = presented.strip()
     if got.lower().startswith(SIG_PREFIX):

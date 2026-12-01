@@ -1,5 +1,6 @@
 from __future__ import annotations
 import asyncio
+import time
 from typing import Any, Awaitable, Callable, Optional
 from .backends import PipeBackend, PipeConn, PipeFrame
 from .config import IpcConfig
@@ -32,7 +33,8 @@ class UserAgentLink:
 
     def __init__(self, backend: PipeBackend, cfg: IpcConfig, *, pipe_name: str, session_id: str, user_sid: str,
                  version: str, pid: int, modules: tuple[str, ...],
-                 clock: Callable[[], int] = lambda: _clock_ms()):
+                 clock: Callable[[], int] = lambda: _clock_ms(),
+                 heartbeat_clock: Callable[[], int] = lambda: time.monotonic_ns() // 1_000_000):
         self._backend = backend
         self._cfg = cfg
         self._pipe_name = pipe_name
@@ -42,6 +44,7 @@ class UserAgentLink:
         self.pid = pid
         self.modules = modules
         self._clock = clock
+        self._heartbeat_clock = heartbeat_clock
         self.handlers: dict[str, Handler] = {}
         self.conn: Optional[PipeConn] = None
         self.welcome: Optional[dict[str, Any]] = None
@@ -55,6 +58,8 @@ class UserAgentLink:
     async def connect(self) -> dict[str, Any]:
         """返回 ``WELCOME`` 结果;被拒时抛 ``WaError``(``FORBIDDEN``/``BUSY``/``VERSION_MISMATCH``)。"""
         from . import pipe
+        if self.conn is not None:
+            await self.stop()
         conn = await self._backend.connect(self._pipe_name, peer_sid=self.user_sid)
         self.conn = conn
         await conn.send(pipe.PipeFrame(id=1, method=pipe.HELLO, params={
@@ -93,47 +98,79 @@ class UserAgentLink:
             self._control_pending.pop(fid, None)
 
     async def run(self) -> None:
-        """收请求、发心跳,放在同一个循环里。
-
-        Windows 命名管道的同步句柄不能同时 ReadFile 和 WriteFile:心跳线程一写就被
-        正在读的那个调用堵住,服务 15 秒收不到心跳就把会话代理判离线。
-        没有入站帧时才写心跳。
-
-        ``stop()`` 把 ``conn`` 置 ``None`` ⇒ 本循环在下一轮检查时退出;对端断开(``recv`` 回 ``None``)
-        时正常返回;已识别的探测断链也正常返回,其它错误交由会话代理处理。
-        """
         from . import pipe
-        next_hb = self._clock()
-        while (conn := self.conn) is not None:
-            try:
-                ready = conn.inbound_ready()
-            except Exception as e:
-                if not pipe._pipe_disconnected(e):
-                    raise
-                pipe.log.warning("管道入站探测断链", extra={"op": "pipe.run", "code": "DISCONNECTED"})
-                return
-            if ready:
+        conn = self.conn
+        if conn is None:
+            return
+        async_reads = getattr(conn, "async_reads", False)
+        last_ack = self._heartbeat_clock()
+
+        async def receive() -> None:
+            nonlocal last_ack
+            while self.conn is conn:
+                if not async_reads:
+                    try:
+                        ready = conn.inbound_ready()
+                    except Exception as error:
+                        if not pipe._pipe_disconnected(error):
+                            raise
+                        pipe.log.warning("管道入站探测断链", extra={"op": "pipe.run", "code": "DISCONNECTED"})
+                        return
+                    if not ready:
+                        await pipe.asyncio.sleep(0.05)
+                        continue
                 frame = await conn.recv()
-                if frame is None:
+                if frame is None or self.conn is not conn:
                     return
-                if frame.id < 0 and frame.method is None and type(frame.ok) is bool:
+                if frame.id == pipe.HEARTBEAT_ID and frame.method is None and frame.ok is True:
+                    last_ack = self._heartbeat_clock()
+                elif frame.id < 0 and frame.method is None and type(frame.ok) is bool:
                     future = self._control_pending.get(frame.id)
                     if future is not None and not future.done():
                         future.set_result(frame)
                 elif frame.id > 0 and frame.method is not None:
-                    t = pipe.asyncio.create_task(self._dispatch(conn, frame), name=f"ua-dispatch-{frame.id}")
-                    self._tasks.add(t)
-                    t.add_done_callback(self._dispatch_done)
-                continue
-            now = self._clock()
-            if now >= next_hb:
-                await conn.send(pipe.PipeFrame(id=pipe.HEARTBEAT_ID, method=pipe.PING))
-                next_hb = now + self._cfg.heartbeat_s * 1000
-            await pipe.asyncio.sleep(0.05)
+                    task = pipe.asyncio.create_task(self._dispatch(conn, frame), name=f"ua-dispatch-{frame.id}")
+                    self._tasks.add(task)
+                    task.add_done_callback(self._dispatch_done)
+                await pipe.asyncio.sleep(0)
 
-    async def stop(self) -> None:
+        async def heartbeat() -> None:
+            loop = pipe.asyncio.get_running_loop()
+            while self.conn is conn:
+                if async_reads and self._heartbeat_clock() - last_ack >= self._cfg.offline_after_s * 1000:
+                    pipe.log.warning("管道心跳未收到确认", extra={"op": "pipe.heartbeat", "code": "ACK_TIMEOUT"})
+                    return
+                try:
+                    await pipe.asyncio.wait_for(conn.send(pipe.PipeFrame(id=pipe.HEARTBEAT_ID, method=pipe.PING)),
+                                                timeout=self._cfg.heartbeat_s)
+                except pipe.asyncio.TimeoutError:
+                    pipe.log.warning("管道心跳写入超时", extra={"op": "pipe.heartbeat", "code": "WRITE_TIMEOUT"})
+                    return
+                next_beat = pipe.asyncio.Event()
+                timer = loop.call_later(self._cfg.heartbeat_s, next_beat.set)
+                try:
+                    await next_beat.wait()
+                finally:
+                    timer.cancel()
+
+        # A blocked write must never pause receiving the frames that free the peer's write buffer.
+        workers = (pipe.asyncio.create_task(receive(), name="ua-pipe-receive"),
+                   pipe.asyncio.create_task(heartbeat(), name="ua-pipe-heartbeat"))
+        try:
+            done, _ = await pipe.asyncio.wait(workers, return_when=pipe.asyncio.FIRST_COMPLETED)
+            for task in workers:
+                if task in done:
+                    task.result()
+        finally:
+            for task in workers:
+                task.cancel()
+            await pipe.asyncio.gather(*workers, return_exceptions=True)
+
+    async def stop(self, *, expected_connection: PipeConn | None = None) -> None:
         """取消在途请求、关连接并置 ``conn=None``,``run()`` 随之退出。"""
         from . import pipe
+        if expected_connection is not None and self.conn is not expected_connection:
+            return
         conn, self.conn = self.conn, None
         for future in self._control_pending.values():
             if not future.done():

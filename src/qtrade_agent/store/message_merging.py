@@ -14,6 +14,9 @@ from .queries import _matching
 from .rows import insert_record, all_rows, first_row
 from .transactions import write_sql
 
+MESSAGE_TEXT_REDACTED_PREFIX = "privacy.redacted.message."
+NATIVE_MESSAGE_REDACTED_PREFIX = "privacy.redacted.native."
+
 
 @dataclass(frozen=True)
 class IngestResult:
@@ -31,8 +34,35 @@ def compute_fingerprint(account_id: str, session_id: str, sender: Optional[str],
 
 class MessageMerging:
 
+    _QQ_FAMILY_SCOPE = ("account_id=? AND identity_epoch=COALESCE("
+                        "(SELECT json_extract(value_json,'$.epoch') FROM settings WHERE key=?),0)")
+    _QQ_FAMILY_ROWIDS = (f"SELECT rowid FROM messages WHERE {_QQ_FAMILY_SCOPE} AND ext_msg_id=? UNION ALL "
+                        f"SELECT rowid FROM messages WHERE {_QQ_FAMILY_SCOPE} AND ext_msg_id>=? AND ext_msg_id<?")
+
+    @staticmethod
+    def _qq_family_args(account_id: str, ext: str) -> tuple[str, ...]:
+        scope = (account_id, "relay.identity." + account_id)
+        return (*scope, ext, *scope, ext + "#", ext + "$")
+
+    def latest_qq_family(self, account_id: str, ext: str, *, connection=None):
+        c = self.con if connection is None else connection
+        return c.execute(f"SELECT * FROM messages WHERE rowid IN ({self._QQ_FAMILY_ROWIDS}) "
+                         "ORDER BY ts_ms DESC, rowid DESC LIMIT 1", self._qq_family_args(account_id, ext)).fetchone()
+
+    def message_text_redacted(self, message_id: str, *, connection=None) -> bool:
+        c = self.con if connection is None else connection
+        return c.execute("SELECT 1 FROM settings WHERE key=?",
+                         (MESSAGE_TEXT_REDACTED_PREFIX + message_id,)).fetchone() is not None
+
     def _ingest_one(self, c: sqlite3.Connection, msg: Message, now: int) -> IngestResult:
         self._verify_native_uid(c, msg.account_id, getattr(msg, '_native_account_uid', None))
+        if msg.ext_msg_id is not None:
+            ext = msg.ext_msg_id.split("#", 1)[0] if msg.channel == "qq" else msg.ext_msg_id
+            prior = c.execute("SELECT json_extract(value_json,'$') FROM settings WHERE "
+                              "key=? || json_array(?,?,?,?)", (NATIVE_MESSAGE_REDACTED_PREFIX, msg.account_id,
+                              self._identity_epoch(msg.account_id), ext, msg.ts_ms if msg.channel == "qq" else None)).fetchone()
+            if prior is not None:
+                return IngestResult(False, False, prior[0])
         self._upsert_session(c, msg, now)
 
         # ① bus 出向先落库(C-21/R6-16):幂等重试命中同 idempotency_key 直接复用这一行
@@ -50,22 +80,23 @@ class MessageMerging:
         # ② 去重键:先查再插(99c C-03)
         if msg.channel == "qq":
             # QQ message_id 复用(06 §2.9.2 / R6-51):与同键族(原行 + 已有 #n 行)里 **ts 最大的那一行** 比;|ts 差| > 1h 判新、后缀 = 族行数 + 1
-            existing = c.execute("SELECT id, ts_ms, revoked, text, reply_json FROM messages WHERE account_id=? AND (ext_msg_id=? OR ext_msg_id LIKE ?) "
-                                 "AND " + self._current_identity_sql() + " ORDER BY ts_ms DESC, rowid DESC LIMIT 1", (msg.account_id, msg.ext_msg_id, msg.ext_msg_id + "#%")).fetchone()
+            existing = self.latest_qq_family(msg.account_id, msg.ext_msg_id, connection=c)
         else:
             existing = c.execute("SELECT id, ts_ms, revoked, text, reply_json FROM messages WHERE account_id=? AND ext_msg_id=? AND " + self._current_identity_sql(),
                                  (msg.account_id, msg.ext_msg_id)).fetchone()
         if existing is not None:
             if msg.channel == "qq" and abs(msg.ts_ms - existing["ts_ms"]) > schema.QQ_ID_REUSE_MS:
-                n = c.execute("SELECT COUNT(*) FROM messages WHERE account_id=? AND (ext_msg_id=? OR ext_msg_id LIKE ?) AND " + self._current_identity_sql(),
-                              (msg.account_id, msg.ext_msg_id, msg.ext_msg_id + "#%")).fetchone()[0]
+                n = c.execute(f"SELECT COUNT(*) FROM ({self._QQ_FAMILY_ROWIDS})",
+                              self._qq_family_args(msg.account_id, msg.ext_msg_id)).fetchone()[0]
                 return IngestResult(True, False, self._insert_message(c, msg, now, ext_override=f"{msg.ext_msg_id}#{n + 1}"))
             changed = bool(msg.revoked and not existing["revoked"])
             capture_changed = changed
             if changed:
                 c.execute("UPDATE messages SET revoked=1, revoked_ms=COALESCE(?, revoked_ms, ?), revoked_by=COALESCE(?, revoked_by) WHERE id=?",
                           (msg.revoked_ms, now, msg.revoked_by, existing["id"]))
-            if existing["text"] is None and msg.text is not None and self.capture_text_for(msg.account_id, msg.session_id):
+            if (existing["text"] is None and msg.text is not None
+                    and not self.message_text_redacted(existing["id"], connection=c)
+                    and self.capture_text_for(msg.account_id, msg.session_id)):
                 c.execute("UPDATE messages SET text=?, text_len=? WHERE id=?", (msg.text, len(msg.text), existing["id"]))
                 capture_changed = True
             if capture_changed:

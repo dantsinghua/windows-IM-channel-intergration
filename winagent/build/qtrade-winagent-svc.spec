@@ -28,7 +28,7 @@ a = Analysis(
         "uvicorn.protocols.websockets.auto", "uvicorn.protocols.websockets.websockets_impl",
         "uvicorn.lifespan.on", "websockets",
         # Windows 专有(win/ 里是**函数内延迟导入**,PyInstaller 静态扫不到,必须在这里点名)
-        "win32api", "win32con", "win32file", "win32event", "win32gui", "win32pipe", "win32process",
+        "win32api", "win32con", "win32file", "win32event", "win32gui", "win32pipe", "win32process", "win32timezone",
         "win32security", "win32service", "win32serviceutil", "servicemanager", "win32ts", "winerror", "pywintypes",
         "psutil", "winreg",
         # 本包里被 main_svc 按需导入的模块

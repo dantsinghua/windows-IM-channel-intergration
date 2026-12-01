@@ -113,7 +113,7 @@ class Bus(CommandExecution):
                 try:
                     if isinstance(item, _Job):
                         self._finalize(item, _err_result("NOT_READY", item.cmd.trace_id or "",
-                            CommandError("Agent stopped before execution", reason="bus_stopping")))
+                            CommandError("Agent stopped before execution", reason="bus_stopping")), release_claim=True)
                     else:
                         # Readback polls belong to already executing sends.
                         q.put_nowait(item)
@@ -279,14 +279,14 @@ class Bus(CommandExecution):
             self._inflight[(acct.id, key)] = job.done
         if not self._accepting:
             self._finalize(job, _err_result("NOT_READY", tid,
-                CommandError("Agent stopped before execution", reason="bus_stopping")))
+                CommandError("Agent stopped before execution", reason="bus_stopping")), release_claim=True)
             return job.done.result()
         q = self._queue(acct.id)
         if q.full():
             res = _err_result("RATE_LIMITED", tid, CommandError("账号队列已满", reason="queue_full"))
             if qidian_claim.trusted(cmd):
                 res.data.update(native_action_attempted=False, reason="queue_full")
-            self._finalize(job, res)
+            self._finalize(job, res, release_claim=True)
             return job.done.result()
         q.put_nowait(job)
         try:

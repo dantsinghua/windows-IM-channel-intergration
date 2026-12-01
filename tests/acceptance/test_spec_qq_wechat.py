@@ -446,6 +446,8 @@ async def test_qq_未知段类型落unknown(tmp_path):
     """06 §2.9.1:其它段类型 → `unknown`。"""
     async with qq_rig(tmp_path) as r:
         await push(r, ev_private(35, message=[{"type": "forward", "data": {"id": "x"}}]))
+        # 同连接的回执排在事件之后，收到回执时异步入库已结束。
+        await r.qq.session_of(QQ).client.call_action("get_status")
         assert rows_of(r, limit=10)[0]["type"] == "unknown"
 
 

@@ -5,7 +5,6 @@ import { useSessionStore } from '@/stores/session'
 import { useEventsStore, alertRoute } from '@/stores/events'
 import { useAccountsStore } from '@/stores/accounts'
 import { useResourcesStore } from '@/stores/resources'
-import { useMessagesStore } from '@/stores/messages'
 import { useCommandsStore } from '@/stores/commands'
 import { useWorkflowsStore } from '@/stores/workflows'
 import { useMailStore } from '@/stores/mail'
@@ -24,7 +23,6 @@ export function useShellRuntime() {
   const events = useEventsStore()
   const accounts = useAccountsStore()
   const resources = useResourcesStore()
-  const messages = useMessagesStore()
   const commands = useCommandsStore()
   const workflows = useWorkflowsStore()
   const mail = useMailStore()
@@ -81,7 +79,7 @@ export function useShellRuntime() {
     if (!setup.done && route.path !== '/setup') void router.replace('/setup')
     // R6-84(2026-10-10):告知改版重勾随「阅读须知」步退役;告知只在偏好设置里按需查看,启动不再核对 ack。
 
-    for (const store of [accounts, resources, messages, commands, workflows, mail, env, jobs]) {
+    for (const store of [accounts, resources, commands, workflows, mail, env, jobs]) {
       store.bindEvents()
     }
     events.onReplayTruncated(() => void fullReload(mail.reloadAll()))

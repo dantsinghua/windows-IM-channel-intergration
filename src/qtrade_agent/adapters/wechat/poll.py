@@ -97,6 +97,7 @@ class WechatPoller:
             if now < st.next_retry_ms:
                 return 0
             before = self.store.get_account_full(acct.id)
+            epoch = self.store.native_identity(acct.id).get("epoch", 0)
             batches = [(t, self.cursor_seq(acct.id, t)) for t in only_sessions] if only_sessions else [(None, self.account_seq(acct.id))]
             rows: list[dict[str, Any]] = []
             try:
@@ -111,34 +112,67 @@ class WechatPoller:
                            or current.get("self_uid") != before.get("self_uid")
                            or current.get("desired_state") != before.get("desired_state")):
                 return 0
-            result = self._ingest(acct, rows)
+            try:
+                result = await self._ingest(acct, rows, epoch=epoch)
+            except WeChatCallFailed as error:
+                self._read_failed(acct.id, error, now)
+                return 0
+            except Exception as error:
+                log.warning("WeChat batch failed account=%s error_type=%s", acct.id, type(error).__name__)
+                detail = {"error": {"reason": "wechat_read_ingest_failed"}}
+                self._read_failed(acct.id, WeChatCallFailed(503, detail, "/wa/v1/wechat/read"), now)
+                return 0
             st.read_fail_streak = st.retry_attempts = st.next_retry_ms = 0
             st.retry_started_ms = st.last_error = None
             st.retry_exhausted = False
             self.alerts.resolve("WECHAT_READ_RETRY_EXHAUSTED", subject="account:" + acct.id, account_id=acct.id)
             return result
 
-    def _ingest(self, acct: WechatAccountView, rows: list[dict[str, Any]]) -> int:
-        """按 talker 分组:每组一次 ``ingest_batch``(会话 → 消息 → 该会话水位,同一事务)。"""
-        by_talker: dict[str, list[dict[str, Any]]] = {}
+    async def _ingest(self, acct: WechatAccountView, rows: list[dict[str, Any]], *, epoch: int) -> int:
+        """Validate identities first and commit every session watermark in one batch."""
+        by_talker: dict[str, list[tuple[int, dict[str, Any]]]] = {}
         for r in rows:
-            by_talker.setdefault(str(r["talker"]), []).append(r)
-        n = 0
+            try:
+                talker, seq = r["talker"], r["seq"]
+                if (not isinstance(talker, str) or not talker
+                        or type(seq) is not int and not (isinstance(seq, str) and seq.isascii() and seq.isdecimal())):
+                    raise ValueError()
+                seq = int(seq)
+                if not 0 <= seq < 2**63:
+                    raise ValueError()
+            except (KeyError, TypeError, ValueError):
+                detail = {"error": {"reason": "wechat_read_invalid_response"}}
+                raise WeChatCallFailed(503, detail, "/wa/v1/wechat/read") from None
+            by_talker.setdefault(talker, []).append((seq, r))
+        updates = []
+        messages = []
+        skipped = 0
         for talker, group in by_talker.items():
-            group.sort(key=lambda r: int(r["seq"]))
-            msgs = [to_message(acct.id, r, self_uid=acct.self_uid, self_nick=acct.self_nick) for r in group]
-            for message in msgs:
+            group.sort(key=lambda pair: pair[0])
+            previous = self.store.cursor_get(acct.id, CURSOR_PREFIX + talker)
+            last_ts = previous.value_json().get("last_ts_ms", 0) if previous else 0
+            for _, row in group:
+                try:
+                    message = to_message(acct.id, row, self_uid=acct.self_uid, self_nick=acct.self_nick)
+                except (ValueError, TypeError, OverflowError, OSError):
+                    skipped += 1
+                    continue
                 message._native_account_uid = acct.self_uid
-            last_seq, last_ts = int(group[-1]["seq"]), msgs[-1].ts_ms
-            watermark = max(self.cursor_seq(acct.id, talker), last_seq)
-            now_ms = self.clock()
-            cursor = CursorUpdate(acct.id, CURSOR_PREFIX + talker, watermark,
-                                  _cursor_value(last_ts, watermark), native_account_uid=acct.self_uid)
-            results = self.events.ingest_batch(msgs, cursor, now_ms=now_ms, late_after_s=self.cfg.messages.late_after_s)
-            self.st(acct.id).seen_talkers.add(talker)
-            # 重叠窗重复取到的边界行:不重放事件(与企点同口径,R6-40)
-            n += sum(1 for inserted, changed, _ in results if inserted or changed)
-        return n
+                messages.append(message)
+                last_ts = message.ts_ms
+            watermark = max(int(previous.value_int or 0) if previous else 0, group[-1][0])
+            updates.append(CursorUpdate(acct.id, CURSOR_PREFIX + talker, watermark,
+                                        _cursor_value(last_ts, watermark), native_account_uid=acct.self_uid))
+        if not updates:
+            return 0
+        if skipped:
+            log.warning("WeChat malformed message rows account=%s count=%d", acct.id, skipped)
+        results = await self.events.ingest_batch_async(messages, updates[0] if len(updates) == 1 else tuple(updates),
+            now_ms=self.clock(), late_after_s=self.cfg.messages.late_after_s,
+            native_scope=(acct.id, acct.self_uid, epoch))
+        self.st(acct.id).seen_talkers.update(by_talker)
+        # 重叠窗重复取到的边界行:不重放事件(与企点同口径,R6-40)
+        return sum(1 for inserted, changed, _ in results if inserted or changed)
 
     def _sent_by_us(self, msg) -> bool:
         """06 §2.9.5 掉线续读条(三通道同口径):``dir='out' AND trace_id IS NULL`` 且窗内无同文本带 trace_id 的出向行 ⇒ external。
@@ -189,15 +223,21 @@ class WechatPoller:
         reason = getattr(error, "reason", None) or (detail.get("reason") if isinstance(detail, dict) else None)
         if not isinstance(reason, str) or not re.fullmatch(r"[a-zA-Z0-9_]{1,80}", reason):
             reason = "wechat_read_http_" + str(getattr(error, "status", "unavailable"))
-        st.last_error = reason
-        # A timeout cannot prove that a key is invalid; keep its actual layer/reason.
-        if not (isinstance(error, WeChatCallFailed) and error.status == 504) and reason != "wechat_read_catching_up":
-            st.read_fail_streak += 1
+        timed_out = isinstance(error, WeChatCallFailed) and error.status == 504
+        continuing = timed_out and reason == "wechat_read_catching_up"
+        delay = self.wechat_cfg.read_retry_backoff_base_s
+        if continuing:
+            # The WinAgent retained a scan checkpoint. Only the wall-clock deadline applies.
+            st.last_error = st.last_error or reason
+        else:
+            st.last_error = reason
+            st.retry_attempts += 1
+            # A timeout cannot prove that a key is invalid; keep its actual layer/reason.
+            if not timed_out:
+                st.read_fail_streak += 1
+            delay = min(self.wechat_cfg.read_retry_backoff_max_s, delay * (2 ** min(st.retry_attempts - 1, 16)))
         if st.retry_started_ms is None:
             st.retry_started_ms = started_ms
-        st.retry_attempts += 1
-        delay = min(self.wechat_cfg.read_retry_backoff_max_s,
-                    self.wechat_cfg.read_retry_backoff_base_s * (2 ** min(st.retry_attempts - 1, 16)))
         st.next_retry_ms = self.clock() + delay * 1000
         row = self.store.get_account_full(account_id)
         if row and not row.get("auto_recover"):
@@ -206,8 +246,8 @@ class WechatPoller:
             self._exhaust_read(account_id, "retry_count_exhausted")
         elif self.clock() - st.retry_started_ms >= self.wechat_cfg.read_retry_window_s * 1000:
             self._exhaust_read(account_id, "retry_window_exhausted")
-        log.warning("WeChat read incomplete account=%s cause=%s attempt=%d exhausted=%s",
-                    account_id, reason, st.retry_attempts, st.retry_exhausted)
+        log.warning("WeChat read incomplete account=%s cause=%s attempt=%d exhausted=%s progress=%s",
+                    account_id, reason, st.retry_attempts, st.retry_exhausted, continuing)
 
     def _exhaust_read(self, account_id: str, stop_reason: str) -> None:
         st = self.st(account_id)
@@ -219,8 +259,7 @@ class WechatPoller:
 
     def degraded_read_failed(self, account_id: str) -> bool:
         st = self.st(account_id)
-        return st.retry_exhausted or st.read_fail_streak >= READ_FAIL_STREAK or (
-            st.retry_attempts >= READ_FAIL_STREAK and st.last_error != "wechat_read_catching_up")
+        return st.retry_exhausted or max(st.read_fail_streak, st.retry_attempts) >= READ_FAIL_STREAK
 
 def _cursor_value(last_ts_ms: int, last_seq: int) -> str:
     import json

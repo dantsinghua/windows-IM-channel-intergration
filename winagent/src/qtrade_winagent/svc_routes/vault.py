@@ -8,9 +8,20 @@ from fastapi.responses import JSONResponse
 from .. import svc
 from ..errors import FORBIDDEN, INVALID_ARGS, TARGET_NOT_FOUND, WaError
 from ..svc import ACTOR_AGENT, ACTOR_BY_ROLE, ROLE_AGENT, ROLE_CONSOLE, ROLE_INSTALLER, authorized, fail
+from ..vault import entry_name, is_reserved_entry
 
 
 def register(app: FastAPI, d: svc.SvcDeps, auth) -> None:
+    reserved = (d.cfg.api.agent_token_ref, d.cfg.api.console_token_ref)
+
+    def refuse_reserved(name: str, request: Request, role: str, action: str) -> None:
+        """05 §2.2.2:``winagent`` 类令牌条目经 HTTP 只许安装器写;Agent/控制台读、写、删、flag 一律 403。"""
+        if not is_reserved_entry(name, reserved):
+            return
+        d.audit.record(actor=ACTOR_BY_ROLE[role], action=action, target=entry_name(name), result=FORBIDDEN,
+                       ip=svc._client_host(request), trace_id=request.state.trace_id)
+        raise WaError(FORBIDDEN, "WinAgent 自身令牌条目不经 HTTP 读写", reason="reserved_entry")
+
     # ================================================================== #7~#12 vault
     @app.get("/wa/v1/vault")
     @authorized(auth, (ROLE_AGENT, ROLE_CONSOLE), action="vault.list")
@@ -21,7 +32,8 @@ def register(app: FastAPI, d: svc.SvcDeps, auth) -> None:
     async def vault_read(name: str, request: Request):                            # type: ignore[no-untyped-def]
         """#11:**仅 Agent 令牌**;控制台 → 403;只接受 loopback / WSL 子网来源;**须带 ``X-Trace-Id``**(C-06)。"""
         try:
-            auth(request, (ROLE_AGENT,), action="vault.read", target=name)
+            role = auth(request, (ROLE_AGENT,), action="vault.read", target=name)
+            refuse_reserved(name, request, role, "vault.read")
             if not request.headers.get("X-Trace-Id"):
                 raise WaError(INVALID_ARGS, "读密钥必须带 X-Trace-Id(读有副作用,要能追溯)", reason="missing_trace_id")
             if not svc._is_local_or_wsl(svc._client_host(request), d.netprobe.state.wsl_subnet):
@@ -37,6 +49,7 @@ def register(app: FastAPI, d: svc.SvcDeps, auth) -> None:
     async def vault_flag(name: str, request: Request):                            # type: ignore[no-untyped-def]
         try:
             role = auth(request, (ROLE_AGENT,), action="vault.flag", target=name)
+            refuse_reserved(name, request, role, "vault.flag")
             body = await svc._json(request)
         except WaError as e:
             return fail(e, request)
@@ -57,6 +70,8 @@ def register(app: FastAPI, d: svc.SvcDeps, auth) -> None:
         """#9:``{value, scope}``;**请求体不进日志、响应不回显值**。"""
         try:
             role = auth(request, (ROLE_AGENT, ROLE_CONSOLE, ROLE_INSTALLER), action="vault.write", target=name)
+            if role != ROLE_INSTALLER:
+                refuse_reserved(name, request, role, "vault.write")
             body = await svc._json(request)
             if "value" not in body:
                 raise WaError(INVALID_ARGS, "缺少 value", reason="missing_value")
@@ -70,6 +85,7 @@ def register(app: FastAPI, d: svc.SvcDeps, auth) -> None:
     async def vault_delete(name: str, request: Request):                          # type: ignore[no-untyped-def]
         try:
             role = auth(request, (ROLE_AGENT, ROLE_CONSOLE), action="vault.delete", target=name)
+            refuse_reserved(name, request, role, "vault.delete")
         except WaError as e:
             return fail(e, request)
         d.vault.delete(name, owner=ACTOR_BY_ROLE[role], trace_id=request.state.trace_id)

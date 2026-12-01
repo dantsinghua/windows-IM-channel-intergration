@@ -63,11 +63,10 @@ class QQAdapter(QQSessions):
         previous = self._sessions.get(acct.id)
         if previous is not None:
             epoch = self.store.native_identity(acct.id).get("epoch", 0)
-            if (previous.acct.self_uid == acct.self_uid
+            if (not previous.closing and previous.acct.self_uid == acct.self_uid
                     and (previous.native_identity is None or previous.native_identity == (acct.self_uid, epoch))):
                 return
-            self._sessions.pop(acct.id)
-            await previous.client.close()
+            await self._close_session_locked(acct.id, previous)
         client = OneBotClient(self.ws_url_for(acct), transport=self._transport_factory(acct), cfg=self.qq,
                               access_token=self._access_token_for(acct), clock=self.clock,
                               on_event=lambda frame: self._on_event(session, frame),
@@ -109,7 +108,7 @@ class QQAdapter(QQSessions):
     async def send(self, acct: Account, cmd: Command) -> CommandResult:
         """02 §2.2.3:``send`` 内含读回确认与「先查是否已发」(企点那条例外**不适用 QQ**——QQ 的读回不依赖 ``poll``)。"""
         tid = cmd.trace_id or ""
-        sess = self._sessions.get(acct.id)
+        sess = self.session_of(acct.id)
         if sess is None or not sess.client.connected:
             return _failure(tid, "NOT_READY", "OneBot 连接未建立", reason="onebot_unreachable", retryable=True)
         identity = self._session_identity(sess, acct)
@@ -145,7 +144,7 @@ class QQAdapter(QQSessions):
                                           self.cfg.bus.out_merge_window_s * 1000, cmd.submitted_at_ms or self.clock())
         if row is None or not row.get("ext_msg_id"):
             return False
-        sess = self._sessions.get(acct.id)
+        sess = self.session_of(acct.id)
         if sess is None or not sess.client.connected:
             return True                             # 本库已有绑定好的出向行 = 上次确实发出去了;连不上 napcat 不改这个事实
         identity = self._session_identity(sess, acct)
@@ -163,12 +162,12 @@ class QQAdapter(QQSessions):
 
     # ------------------------------------------------------------------ 事件回调(在连接 task 里跑)
     async def _on_event_by_id(self, account_id: str, frame: dict[str, Any]) -> None:
-        sess = self._sessions.get(account_id)
+        sess = self.session_of(account_id)
         if sess is not None:
             await self._on_event(sess, frame)
 
     async def _on_event(self, sess: QQSession, frame: dict[str, Any]) -> None:
-        if self._sessions.get(sess.acct.id) is not sess:
+        if self.session_of(sess.acct.id) is not sess:
             return
         row = self.store.get_account_full(sess.acct.id)
         if not row or row.get("deleted_ms") or not row.get("enabled", True):
@@ -182,16 +181,16 @@ class QQAdapter(QQSessions):
                 ("self_id" in frame and not self._event_identity_matches(frame, identity[0]))):
             return
         if post in ("message", "message_sent"):
-            self._ingest_event(sess, frame)
+            await self._ingest_event(sess, frame)
             return
         if post == "notice" and frame.get("notice_type") in RECALL_NOTICES:
-            self._revoke(sess, frame)
+            await self._revoke(sess, frame)
             return
         if post == "meta_event":
             # 06 §2.9.3:``cursors(owner='qqNN', kind='ws_last_event').value_int = last_event_ms``,只用于监控「多久没事件了」,不做拉取
             self.store.cursor_set(sess.acct.id, "ws_last_event", self.clock())
 
-    def _ingest_event(self, sess: QQSession, event: dict[str, Any]) -> None:
+    async def _ingest_event(self, sess: QQSession, event: dict[str, Any]) -> None:
         identity = self._session_identity(sess)
         if identity is None or not self._event_identity_matches(event, identity[0]):
             return
@@ -209,21 +208,22 @@ class QQAdapter(QQSessions):
             cursor = CursorUpdate(sess.acct.id, f"onebot_seq:{msg.session.native_id}",
                                   max(seq, cur.value_int or 0) if cur else seq,
                                   native_account_uid=identity[0])
-        self._ingest(sess, msg, cursor_update=cursor)
+        await self._ingest(sess, msg, cursor_update=cursor)
 
-    def _ingest(self, sess: QQSession, msg: Message, *, cursor_update=None) -> tuple[bool, bool]:
+    async def _ingest(self, sess: QQSession, msg: Message, *, cursor_update=None) -> tuple[bool, bool]:
         identity = self._session_identity(sess)
         if identity is None:
             return False, False
         msg._native_account_uid = identity[0]
-        inserted, changed, _ = self.events.ingest_batch([msg], cursor_update, now_ms=self.clock(),
-            late_after_s=self.cfg.messages.late_after_s)[0]
+        results = await self.events.ingest_batch_async([msg], cursor_update, now_ms=self.clock(),
+            late_after_s=self.cfg.messages.late_after_s, native_scope=(sess.acct.id, *identity))
+        inserted, changed, _ = results[0]
         if inserted or changed:
             sess.ingested += 1
         return inserted, changed
 
     # ------------------------------------------------------------------ 撤回(06 §2.9.4:标记不删)
-    def _revoke(self, sess: QQSession, event: dict[str, Any]) -> None:
+    async def _revoke(self, sess: QQSession, event: dict[str, Any]) -> None:
         try:
             native, kind = native_id_of(message_type="group" if event.get("group_id") is not None else "private",
                                         group_id=event.get("group_id"), user_id=event.get("user_id"))
@@ -242,13 +242,11 @@ class QQAdapter(QQSessions):
                       self=bool(row["is_self"]), state=row["state"] or "DELIVERED", revoked=True,
                       revoked_ms=int(event.get("time") or 0) * 1000 or self.clock(),
                       revoked_by=(None if event.get("operator_id") is None else str(event["operator_id"])))
-        self._ingest(sess, msg)
+        await self._ingest(sess, msg)
 
     def _find_family_row(self, account_id: str, ext: str) -> Optional[dict[str, Any]]:
         """与 ``store._ingest_one`` QQ 支同一口径:同键族(原行 + 已有 ``#n`` 行)里取 ``ts`` 最大的一行(06 §2.9.2 R6-51)。"""
-        r = self.store.con.execute(
-            "SELECT * FROM messages WHERE account_id=? AND (ext_msg_id=? OR ext_msg_id LIKE ?) AND " + self.store._current_identity_sql() + " ORDER BY ts_ms DESC, rowid DESC LIMIT 1",
-            (account_id, ext, ext + "#%")).fetchone()
+        r = self.store.latest_qq_family(account_id, ext)
         return dict(r) if r else None
 
     async def _readback(self, sess: QQSession, native_id: str, kind: str, message_id: int,
@@ -293,5 +291,5 @@ class QQAdapter(QQSessions):
         self._fill_session_fields(event, native_id, kind)
         msg = to_message(sess.acct.id, event, self_uid=sess.acct.self_uid, self_nick=sess.acct.self_nick)
         msg.dir, msg.self, msg.state = "out", True, "DELIVERED"
-        inserted, changed = self._ingest(sess, msg)
+        inserted, changed = await self._ingest(sess, msg)
         return changed or inserted

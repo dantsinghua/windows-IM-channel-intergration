@@ -1302,11 +1302,12 @@ async def test_screencap_only_returns_png():
     assert await screen_adb.screencap_png(adb, SERIAL) == b""
 
 
-async def test_async_adb_uses_agent_server_port_and_no_shell(tmp_path):
+async def test_async_adb_uses_agent_server_port_and_no_shell(tmp_path, allow_synthetic_command):
     """真 ``AsyncAdb``:argv 固定带 ``-P 16000 -s <serial>``;用一个假 adb 脚本验证走的是 exec 而不是 shell。"""
     fake = tmp_path / "adb"
     fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
     fake.chmod(0o755)
+    allow_synthetic_command(fake)
     rc, out = await screen_adb.AsyncAdb(str(fake), 16000).run(SERIAL, "shell", "input text 'a b'")
     assert rc == 0 and out.decode().splitlines() == ["-P", "16000", "-s", SERIAL, "shell", "input text 'a b'"]
 
@@ -1320,9 +1321,21 @@ def rig(tmp_path):
     r.close()
 
 
-def test_ws_route_end_to_end_with_scrcpy_backend(rig, srv):
+@pytest.fixture
+def scrcpy_rig(srv, tmp_path):
+    from tests.test_api_ext2 import Rig
+
+    instance = Rig(tmp_path)
+    try:
+        yield instance
+    finally:
+        instance.close()
+
+
+def test_ws_route_end_to_end_with_scrcpy_backend(scrcpy_rig, srv):
     """#34 全链:WS 首帧 JSON = codec meta;二进制帧 = 8 字节 PTS(ms)+ SPS/PPS + IDR;控制帧落到控制 socket。"""
     from tests.test_api_ext2 import P, TOK_W
+    rig = scrcpy_rig
     srv.script = [pkt(FLAG_CONFIG, SPS_PPS), pkt(FLAG_KEY | 7_000_123, b"\x00\x00\x00\x01\x65IDR")]
     rig.agent.stream_backend = make_backend(srv, FakeAdbRunner())
     with rig.client.websocket_connect(f"{P}/accounts/qd01/stream?token={TOK_W}&profile=thumb",

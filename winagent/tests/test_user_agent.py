@@ -346,11 +346,25 @@ def test_require_windows_guard_matches_platform():
     assert "只能在 Windows 上运行" in str(e.value) and "fakes.py" in str(e.value)
 
 
-def test_win_probe_works_cross_platform():
+def test_win_probe_works_cross_platform(monkeypatch):
     """``WinProbe`` 只用标准库,真机与开发机行为一致(故意没有 require_windows)。"""
     from qtrade_winagent.win.probe import WinProbe
 
+    async def accept(_reader, writer):
+        writer.close()
+        await writer.wait_closed()
+
     async def go():
-        step = await WinProbe().tcp("127.0.0.1", 1, 0.2)
-        assert step.ok is False and step.result in ("TCP_REFUSED", "TCP_TIMEOUT", "BLOCKED_BY_POLICY")
+        server = await asyncio.start_server(accept, "127.0.0.1", 0)
+        async with server:
+            host, port = server.sockets[0].getsockname()
+            assert (await WinProbe().tcp(host, port, 1)).ok is True
+
+            async def refused(addr, target):
+                assert (addr, target) == (host, port)
+                raise ConnectionRefusedError("synthetic refusal")
+
+            monkeypatch.setattr(asyncio, "open_connection", refused)
+            step = await WinProbe().tcp(host, port, 1)
+            assert step.ok is False and step.result in ("TCP_REFUSED", "BLOCKED_BY_POLICY")
     asyncio.run(go())

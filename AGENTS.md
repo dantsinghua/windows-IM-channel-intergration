@@ -3,10 +3,9 @@
 ## 沟通与入口
 
 - 每次回复称呼「安琳」。交流、进度、派工、交接和提交说明使用中文；代码标识符、路径和错误原文保留原样。Windows 的 `.ps1`/`.psm1`/`.cmd`/`.bat`/`.reg` 及 inline 命令中的注释、字符串、输出全部使用 ASCII。既有文件保留 BOM/CRLF，不因迁移批量改写业务脚本；按子项目已有校验门验证。
-- 接手先核本地分支、HEAD、工作区和在途任务，再读 `.agents/skills/qtrade-redroid-resume/SKILL.md`、`.codex/PROJECT_CONTEXT.md`、`HANDOFF.md` 最新日期节。不要因旧说明自动 pull、启动服务或运行安装包。
+- 接手先核 cwd、分支、HEAD、工作区、`git worktree list` 和在途任务。先读 [HANDOFF 最新节](HANDOFF.md)和本次涉及的正式规格；本地续接技能和 `.codex/PROJECT_CONTEXT.md` 用于查阅操作入口和历史。不因旧说明自动拉取、启动服务或运行安装包。
 - 设计唯一真值为 `docs/00-共享基线与口径.md`（版本及裁决编号以文件当前内容为准）及 `docs/01`～`07`。先读本次涉及的条款；实现冲突时改实现，改变规格须先形成裁决，再同步产生方与承接方。
-- 迁移先实际读取分支、HEAD、工作区和 HANDOFF 顶部当前记录，不复用历史 HEAD 或测试数字。2026-10-15 可移植性工作见 docs/reviews/2026-10-15-portability.md；STS/OSS 并行修改归另一工作流，安装包须联合冻结后单独验收。
-- `.claude/`、原记忆、`.omc/handoffs/`、`~/.codex/memories/claude/` 是追溯材料，按需读取。README/旧技能的 9 月 21 日状态已过时；新事实、新裁决及安琳当前指令优先，发现冲突注明日期和证据，不把旧待办直接当现状。
+- `.claude/`、旧交接、历史 README 和本地技能中的日期、进程、端口、版本及测试数字均按快照查阅。发现冲突时记下日期和实测证据，按最新用户裁决和正式规格处理。
 
 ## 项目禁区
 
@@ -28,6 +27,14 @@
 - 共享文件按明确所有权修改；精确路径暂存，禁止夹带他人未完成修改，不自行提交、推送或合并。代码、测试、规格张力先登记位置和原句，不能各路自行改口径。
 - 文档改后在 `docs/` 运行带超时的 `python3 check-truth-tables.py`，须 exit 0；新增规则要在改前备份或定点篡改副本证明会红。其余按修改范围选择测试，入口见 `.codex/PROJECT_CONTEXT.md`；记录本轮实际执行结果，不搬历史绿灯。
 - 不在仓库的 `/mnt/c` 路径安装 `node_modules`；控制台同步到 WSL ext4 的独占构建副本。启动 Agent 会调度恢复账号、连接后端及执行任务，浏览器联调前先只读核副作用；开发验证优先假后端。
+
+## 当前基线与交付验证
+
+- 项目主体位于 `src/qtrade_agent/`、`winagent/`、`console/` 和 `installer/`。R6-126 的产品合同、21 项 HIGH 验收断言与回归顺序见 [2026-12-01 交付对照](docs/reviews/2026-12-01-delivery-acceptance.md)。运行身份、候选包 SHA-256 和待验边界见 [HANDOFF](HANDOFF.md)。
+- Agent 在冻结源码根目录去掉外部 `PYTHONPATH`，用项目解释器执行 `python -m pytest -q tests`。排查原生崩溃时加 `PYTHONFAULTHANDLER=1`，保留首失败日志和单进程全量结果。WinAgent 分别执行 WSL 和 Windows 原生回归。控制台执行 Vitest、类型检查、renderer/Electron 构建和浏览器端到端。
+- 安装器用 Windows PowerShell 5.1 进行 Parser 和 Pester 检查；Bash 归档用例经已有 WSL 测试入口执行。W1 保留历史脚本的 BOM 校验，新脚本按 ASCII 校验。完整构建使用冻结源与隔离产物根，验收实际归档、包内清单、签名、时间戳与最终 SHA-256。
+- 当前候选含 Agent schema 6。启动前正常核查现役库版本；迁移与回滚先在副本验收。源码回归、构建产物、现役服务、干净安装/升级回滚及真实业务各自记录证据和授权。
+- 提交及清理前按路径区分源码、回归夹具、正式文档和生成物。附加 worktree 必须确认独有改动已有可恢复的 Git 引用或核验过的归档，并检查在途任务、现役引用和未跟踪内容。保留可交付候选及验收证据，清理仅覆盖已核实的生成副本。
 
 ## 配置变更强制入口（2026-10-20）
 

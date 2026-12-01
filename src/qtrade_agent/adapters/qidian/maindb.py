@@ -6,11 +6,13 @@
 调用方(poll.py)只依赖 ``MainDb`` 协议;任何 sqlite 报错统一抛 ``MainDbError(reason)``,``reason ∈ {open_failed, schema_mismatch}``。
 """
 from __future__ import annotations
+import itertools
 import logging
 import os
 import shlex
 import sqlite3
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from typing import Optional, Protocol
 
@@ -167,21 +169,93 @@ class AdbMainDb:
         self.server_port = server_port
         self.timeout_s = timeout_s
 
-    def _shell(self, cmd: str) -> str:
+    def _shell(self, cmd: str, *, stdin: str | None = None, stdout=None) -> str:
         try:
-            p = subprocess.run([self.adb, "-P", str(self.server_port), "-s", self.serial, "shell", cmd], capture_output=True, text=True,
-                               timeout=self.timeout_s, check=False)
+            options = {"input": stdin} if stdin is not None else {}
+            options.update({"capture_output": True} if stdout is None else {"stdout": stdout, "stderr": subprocess.PIPE})
+            p = subprocess.run([self.adb, "-P", str(self.server_port), "-s", self.serial, "shell", cmd], text=True,
+                               timeout=self.timeout_s, check=False, **options)
         except (OSError, subprocess.TimeoutExpired) as e:
             raise MainDbError("open_failed", str(e)) from e
         if p.returncode != 0:
-            err = (p.stderr or p.stdout).strip()
+            err = (p.stderr or p.stdout or "").strip()
             reason = "schema_mismatch" if ("no such" in err or "syntax error" in err) else "open_failed"
             raise MainDbError(reason, err)
-        return p.stdout
+        return p.stdout or ""
 
     def _sql(self, sql: str) -> list[list[str]]:
         out = self._shell(f"sqlite3 -separator '|' 'file:{self.path}?mode=ro' {shlex.quote(sql)}")
         return [line.split("|") for line in out.splitlines() if line]
+
+    def _batch_command(self, statements: list[str]) -> tuple[str, str]:
+        uri = shlex.quote(f"file:{self.path}?mode=ro")
+        script = "BEGIN;\n" + ";\n".join(statements) + ";\nCOMMIT;\n"
+        return f"sqlite3 -batch -bail -separator '|' {uri}", script
+
+    def _sql_batch(self, statements: list[str]) -> list[list[str]]:
+        command, script = self._batch_command(statements)
+        out = self._shell(command, stdin=script)
+        return [line.split("|") for line in out.splitlines() if line]
+
+    def _batch_rows(self, statements: list[str]):
+        command, script = self._batch_command(statements)
+        # Local spool keeps one read-only native invocation without keeping
+        # every session's messages resident in the polling worker.
+        with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as output:
+            self._shell(command, stdin=script, stdout=output)
+            output.seek(0)
+            for line in output:
+                if line.strip():
+                    yield line.rstrip("\r\n").split("|")
+
+    def rows_for_poll(self, requests: dict[str, tuple[int, int | None]]):
+        """Read all known tables with cursor verification in one native snapshot."""
+        if not requests:
+            return
+        tables = list(requests)
+        without_extstr = set()
+
+        def statements():
+            for index, table in enumerate(tables):
+                ident = _q(table)
+                last, expected = requests[table]
+                where = (f"CASE WHEN (SELECT uniseq FROM {ident} WHERE _id={int(last)})={int(expected)} "
+                         f"THEN {int(last)} ELSE 0 END") if last > 0 and expected is not None else "0"
+                cols = ROW_COLS_7 + ", ''" if table in without_extstr else ROW_COLS
+                yield f"SELECT {index}, {cols} FROM {ident} WHERE _id > {where} ORDER BY _id LIMIT 500"
+
+        rows = self._batch_rows(list(statements()))
+        try:
+            first = next(rows, None)
+        except MainDbError as error:
+            if not _missing_extstr(error):
+                raise
+            names = [table.replace("'", "''") for table in tables]
+            columns = self._sql_batch([f"SELECT {i}, EXISTS(SELECT 1 FROM pragma_table_info('{name}') "
+                                       "WHERE lower(name)='extstr')" for i, name in enumerate(names)])
+            without_extstr.update(tables[int(i)] for i, exists in columns if exists == "0")
+            rows = self._batch_rows(list(statements()))
+            first = next(rows, None)
+        source = itertools.chain((first,), rows) if first is not None else ()
+        tagged = itertools.groupby(source, key=lambda row: int(row[0]))
+        current = next(tagged, None)
+        for index, table in enumerate(tables):
+            result = []
+            if current is not None and current[0] == index:
+                result = [MainDbRow(*(int(v) for v in r[1:6]), *r[6:]) for r in current[1] if len(r) == 9]
+                current = next(tagged, None)
+            yield table, result
+
+    def gap_stats_for_tables(self, tables: list[str], since_s: int):
+        if not tables:
+            return
+        rows = self._sql_batch([
+            f"SELECT {i}, MIN(shmsgseq), MAX(shmsgseq), COUNT(DISTINCT shmsgseq), MIN(time), MAX(time) "
+            f"FROM {_q(table)} WHERE shmsgseq>0 AND time>={int(since_s)}" for i, table in enumerate(tables)
+        ])
+        for index, mn, mx, count, first, last in rows:
+            if count not in ("", "0"):
+                yield tables[int(index)], GapStats(int(mn), int(mx), int(count), int(first), int(last))
 
     def exists(self) -> bool:
         return self._shell(f"[ -f {shlex.quote(self.path)} ] && echo 1 || echo 0").strip() == "1"

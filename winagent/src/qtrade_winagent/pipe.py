@@ -78,6 +78,7 @@ class UserSession:
     cleanup_capable: bool = False
     cleanup_owner: Optional[dict[str, Any]] = None
     cleanup_generation: str = field(default_factory=lambda: uuid.uuid4().hex)
+    last_heartbeat_tick: int = 0
 
 
 class PipeHub:
@@ -85,7 +86,8 @@ class PipeHub:
 
     def __init__(self, backend: PipeBackend, cfg: IpcConfig, *, pipe_name: str, install_user_sid: str,
                  version: str, alerts: Optional[AlertBuffer] = None, audit: Optional[Audit] = None,
-                 clock: Callable[[], int] = lambda: int(time.time() * 1000)):
+                 clock: Callable[[], int] = lambda: int(time.time() * 1000),
+                 heartbeat_clock: Callable[[], int] = lambda: time.monotonic_ns() // 1_000_000):
         self._backend = backend
         self._cfg = cfg
         self._pipe_name = pipe_name
@@ -94,6 +96,7 @@ class PipeHub:
         self._alerts = alerts
         self._audit = audit
         self._clock = clock
+        self._heartbeat_clock = heartbeat_clock
         self.sessions: dict[str, UserSession] = {}
         self.holder_session_id: Optional[str] = None
         self.rejected: list[tuple[str, str]] = []            # (reason, sid) —— 便于测试与排障
@@ -114,7 +117,7 @@ class PipeHub:
     def user_agent_online(self) -> bool:
         """``GET /wa/v1/health.user_agent`` 的真值:**服务维护的心跳状态**(R3-1)。"""
         h = self.holder
-        return h is not None and (self._clock() - h.last_heartbeat_ms) <= self._cfg.offline_after_s * 1000
+        return h is not None and (self._heartbeat_clock() - h.last_heartbeat_tick) <= self._cfg.offline_after_s * 1000
 
     @property
     def holder(self) -> Optional[UserSession]:
@@ -190,7 +193,8 @@ class PipeHub:
             return None
         now = self._clock()
         s = UserSession(session_id=session_id, user_sid=peer, version=ver, pid=int(p.get("pid") or 0),
-                        modules=tuple(p.get("modules") or ()), conn=conn, connected_ms=now, last_heartbeat_ms=now)
+                        modules=tuple(p.get("modules") or ()), conn=conn, connected_ms=now, last_heartbeat_ms=now,
+                        last_heartbeat_tick=self._heartbeat_clock())
         # ③ 仲裁:校验通过者里取第一个完成 HELLO 的为持有者;其余 BUSY + 每 30s 重试
         if self.holder_session_id is not None and self.holder_session_id in self.sessions:
             holder = self.sessions[self.holder_session_id]
@@ -239,6 +243,7 @@ class PipeHub:
                     break
                 if frame.id == HEARTBEAT_ID and frame.method == PING:  # Heartbeat direction is explicit.
                     s.last_heartbeat_ms = self._clock()
+                    s.last_heartbeat_tick = self._heartbeat_clock()
                     await s.conn.send(PipeFrame(id=HEARTBEAT_ID, ok=True))
                     continue
                 if frame.id < 0 and frame.method in METHODS and s.cleanup_capable:

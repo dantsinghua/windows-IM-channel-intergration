@@ -77,4 +77,11 @@ if ($null -eq $result) { throw ('Pester 没有返回结果(没找到测试文件
 Write-Host ''
 Write-Host ('通过 {0} / 失败 {1} / 跳过 {2} / 用时 {3:N1}s' -f
     $result.PassedCount, $result.FailedCount, $result.SkippedCount, $result.Duration.TotalSeconds)
-exit $(if ($result.FailedCount -gt 0) { 1 } else { 0 })
+# Discovery failures (parse error, throw in Describe, -ForEach data) only count in FailedContainersCount and
+# AfterAll failures only in FailedBlocksCount; neither reaches FailedCount, so gate on Result.
+Write-Host ('Result: {0} / Failed blocks: {1} / Failed containers: {2}' -f
+    $result.Result, $result.FailedBlocksCount, $result.FailedContainersCount)
+foreach ($c in @($result.Containers | Where-Object { $_.Result -eq 'Failed' })) {
+    Write-Host ('Failed container: {0}' -f $c.Item)
+}
+exit $(if ($result.Result -ne 'Passed') { 1 } else { 0 })

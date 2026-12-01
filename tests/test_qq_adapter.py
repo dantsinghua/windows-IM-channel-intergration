@@ -4,7 +4,6 @@
 """
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 
@@ -31,9 +30,10 @@ async def rig(tmp_path):
     r.close()
 
 
-async def settle():
-    for _ in range(5):
-        await asyncio.sleep(0)
+async def settle(rig):
+    """Use the fake transport echo as a barrier behind the already queued events."""
+    client = rig.adapter.session_of(rig.acct.id).client
+    assert (await client.call_action("get_status"))["online"]
 
 
 # ---------------------------------------------------------------- 能力目录
@@ -75,7 +75,7 @@ async def test_poll_is_noop_for_push_channel(rig):
 # ---------------------------------------------------------------- 推型入库(02 §2.8.1 QQ 行)
 async def test_inbound_private_message_is_ingested_and_emitted(rig):
     rig.bot.push_event(private_event(message_id=7, text="你好", time_s=TS))
-    await settle()
+    await settle(rig)
     rows = rig.messages()
     assert len(rows) == 1
     row = rows[0]
@@ -88,7 +88,7 @@ async def test_inbound_private_message_is_ingested_and_emitted(rig):
 
 async def test_inbound_group_message_creates_session_row(rig):
     rig.bot.push_event(group_event(message_id=8, time_s=TS))
-    await settle()
+    await settle(rig)
     sessions = rig.store.list_sessions(account_id=rig.acct.id)
     assert [(s["native_id"], s["kind"]) for s in sessions] == [(f"g_{GROUP}", "group")]
     assert rig.messages()[0]["ext_msg_id"] == f"g_{GROUP}:8"
@@ -98,16 +98,16 @@ async def test_same_message_id_across_sessions_does_not_collide(rig):
     """06 §2.9.2 ①:会话编进 ext,跨群同号不撞。"""
     rig.bot.push_event(private_event(message_id=5, time_s=TS))
     rig.bot.push_event(group_event(message_id=5, time_s=TS))
-    await settle()
+    await settle(rig)
     assert sorted(r["ext_msg_id"] for r in rig.messages()) == sorted([f"g_{GROUP}:5", f"{PEER}:5"])
 
 
 async def test_duplicate_event_is_not_inserted_twice(rig):
     ev = private_event(message_id=7, time_s=TS)
     rig.bot.push_event(dict(ev))
-    await settle()
+    await settle(rig)
     rig.bot.push_event(dict(ev))
-    await settle()
+    await settle(rig)
     assert rig.store.count_messages(rig.acct.id) == 1
     assert len(rig.emitted()) == 1                  # 撞键且无变化 ⇒ 不重复发事件
 
@@ -115,26 +115,26 @@ async def test_duplicate_event_is_not_inserted_twice(rig):
 async def test_message_id_reuse_beyond_one_hour_gets_hash_suffix(rig):
     """06 §2.9.2 ②(R6-51):同键族里 ts 最大那行比,|ts 差| > 1h ⇒ 判新消息,后缀 ``#2``。"""
     rig.bot.push_event(private_event(message_id=7, text="旧", time_s=TS))
-    await settle()
+    await settle(rig)
     rig.bot.push_event(private_event(message_id=7, text="新", time_s=TS + 2 * 3600))
-    await settle()
+    await settle(rig)
     assert sorted(r["ext_msg_id"] for r in rig.messages()) == [f"{PEER}:7", f"{PEER}:7#2"]
 
 
 async def test_message_seq_advances_onebot_cursor(rig):
     """06 §2.9.3:``cursors(owner='qqNN', kind='onebot_seq:<会话>').value_int = message_seq``(补历史用)。"""
     rig.bot.push_event(private_event(message_id=7, time_s=TS, message_seq=100))
-    await settle()
+    await settle(rig)
     assert rig.store.cursor_get(rig.acct.id, f"onebot_seq:{PEER}").value_int == 100
     rig.bot.push_event(private_event(message_id=8, time_s=TS + 1, message_seq=99))
-    await settle()
+    await settle(rig)
     assert rig.store.cursor_get(rig.acct.id, f"onebot_seq:{PEER}").value_int == 100   # 水位不倒退
 
 
 async def test_meta_event_advances_ws_last_event_cursor(rig):
     """06 §2.9.3:``ws_last_event`` 只用于监控「多久没事件了」,不做拉取。"""
     rig.bot.push_heartbeat()
-    await settle()
+    await settle(rig)
     assert rig.store.cursor_get(rig.acct.id, "ws_last_event").value_int == rig.clock.now_ms
 
 
@@ -144,7 +144,7 @@ async def test_self_message_from_another_client_is_out_external(rig):
     ev["post_type"] = "message_sent"
     ev["target_id"] = int(PEER)
     rig.bot.push_event(ev)
-    await settle()
+    await settle(rig)
     row = rig.messages()[0]
     assert row["dir"] == "out" and row["is_self"] == 1 and row["trace_id"] is None
     assert rig.emitted()[0]["payload"]["origin"] == "external"
@@ -152,9 +152,9 @@ async def test_self_message_from_another_client_is_out_external(rig):
 
 async def test_malformed_event_is_dropped_without_killing_connection(rig):
     rig.bot.push_event({"post_type": "message", "message_type": "private", "message_id": 1, "time": TS, "message": []})
-    await settle()
+    await settle(rig)
     rig.bot.push_event(private_event(message_id=2, time_s=TS))
-    await settle()
+    await settle(rig)
     assert [r["ext_msg_id"] for r in rig.messages()] == [f"{PEER}:2"]
 
 
@@ -162,7 +162,7 @@ async def test_image_message_keeps_text_and_media_ref(rig):
     ev = private_event(message_id=12, time_s=TS)
     ev["message"] = [{"type": "text", "data": {"text": "看图"}}, {"type": "image", "data": {"file": "a.jpg", "url": "http://x/a.jpg"}}]
     rig.bot.push_event(ev)
-    await settle()
+    await settle(rig)
     row = rig.messages()[0]
     assert row["type"] == "image" and row["text"] == "看图"
     assert json.loads(row["media_json"])[0]["kind"] == "image"
@@ -265,10 +265,10 @@ async def test_confirm_probe_true_when_napcat_unreachable_but_row_bound(rig):
 # ---------------------------------------------------------------- 撤回(06 §2.9.4:标记不删)
 async def test_friend_recall_marks_revoked_and_keeps_row(rig):
     rig.bot.push_event(private_event(message_id=7, text="说错了", time_s=TS))
-    await settle()
+    await settle(rig)
     rig.bot.push_event({"post_type": "notice", "notice_type": "friend_recall", "user_id": int(PEER),
                         "message_id": 7, "operator_id": int(PEER), "time": TS + 5})
-    await settle()
+    await settle(rig)
     row = rig.messages()[0]
     assert row["revoked"] == 1 and row["text"] == "说错了" and row["revoked_by"] == PEER
     assert rig.store.count_messages(rig.acct.id) == 1
@@ -277,10 +277,10 @@ async def test_friend_recall_marks_revoked_and_keeps_row(rig):
 
 async def test_group_recall_marks_revoked(rig):
     rig.bot.push_event(group_event(message_id=8, time_s=TS))
-    await settle()
+    await settle(rig)
     rig.bot.push_event({"post_type": "notice", "notice_type": "group_recall", "group_id": int(GROUP),
                         "user_id": int(PEER), "operator_id": 999, "message_id": 8, "time": TS + 5})
-    await settle()
+    await settle(rig)
     row = rig.messages()[0]
     assert row["revoked"] == 1 and row["revoked_by"] == "999"
 
@@ -289,21 +289,21 @@ async def test_recall_of_unknown_message_inserts_nothing(rig):
     """库里没这条(装机前发的 / 已过保留期)⇒ 不臆造行。"""
     rig.bot.push_event({"post_type": "notice", "notice_type": "friend_recall", "user_id": int(PEER),
                         "message_id": 404, "time": TS})
-    await settle()
+    await settle(rig)
     assert rig.store.count_messages(rig.acct.id) == 0
 
 
 async def test_other_notice_types_are_ignored(rig):
     rig.bot.push_event({"post_type": "notice", "notice_type": "group_increase", "group_id": int(GROUP),
                         "user_id": int(PEER), "time": TS})
-    await settle()
+    await settle(rig)
     assert rig.store.count_messages(rig.acct.id) == 0
 
 
 # ---------------------------------------------------------------- 掉线重连补历史(02 §2.8.1 P-13)
 async def test_backfill_pulls_history_after_cursor(rig):
     rig.bot.push_event(private_event(message_id=1, text="第一条", time_s=TS, message_seq=10))
-    await settle()
+    await settle(rig)
     for i, seq in enumerate((10, 11, 12), start=1):
         rig.bot.record_history(PEER, private_event(message_id=i, text=f"补{seq}", time_s=TS + seq, message_seq=seq))
     n = await rig.adapter.backfill(rig.acct)
@@ -316,7 +316,7 @@ async def test_backfill_disabled_when_zero(tmp_path):
     r = make_qq_rig(tmp_path, qq_cfg=QQAdapterConfig(reconnect_delay_s=0, history_backfill_on_reconnect=0))
     await r.adapter.start(r.acct)
     r.bot.push_event(private_event(message_id=1, time_s=TS, message_seq=1))
-    await settle()
+    await settle(r)
     r.bot.record_history(PEER, private_event(message_id=2, time_s=TS + 1, message_seq=2))
     assert await r.adapter.backfill(r.acct) == 0
     await r.adapter.close()
@@ -325,7 +325,7 @@ async def test_backfill_disabled_when_zero(tmp_path):
 
 async def test_backfill_uses_configured_count(rig):
     rig.bot.push_event(group_event(message_id=1, time_s=TS, message_seq=1))
-    await settle()
+    await settle(rig)
     captured = {}
     real = rig.adapter.session_of(rig.acct.id).client.call_action
 
@@ -340,14 +340,14 @@ async def test_backfill_uses_configured_count(rig):
 
 async def test_backfill_survives_action_failure(rig):
     rig.bot.push_event(private_event(message_id=1, time_s=TS, message_seq=1))
-    await settle()
+    await settle(rig)
     rig.bot.fail_actions["get_friend_msg_history"] = 1404
     assert await rig.adapter.backfill(rig.acct) == 0
 
 
 async def test_reconnect_triggers_backfill(rig):
     rig.bot.push_event(private_event(message_id=1, time_s=TS, message_seq=1))
-    await settle()
+    await settle(rig)
     rig.bot.record_history(PEER, private_event(message_id=2, text="重连后补的", time_s=TS + 2, message_seq=2))
     assert await rig.adapter.session_of(rig.acct.id).client.reconnect() is True
     assert rig.store.count_messages(rig.acct.id) == 2
@@ -362,14 +362,14 @@ async def test_execute_get_state_running(rig):
 
 async def test_execute_list_sessions(rig):
     rig.bot.push_event(group_event(message_id=1, time_s=TS))
-    await settle()
+    await settle(rig)
     res = await rig.adapter.execute(rig.acct, Command(account_id=rig.acct.id, op="list_sessions", args={}, trace_id="t"))
     assert res.ok and [s["native_id"] for s in res.data["data"]] == [f"g_{GROUP}"]
 
 
 async def test_execute_read_messages(rig):
     rig.bot.push_event(private_event(message_id=1, text="读一条", time_s=TS))
-    await settle()
+    await settle(rig)
     res = await rig.adapter.execute(rig.acct, Command(account_id=rig.acct.id, op="read_messages",
                                                       args={"session": f"qq03:{PEER}", "limit": 10}, trace_id="t"))
     assert res.ok and [m["text"] for m in res.data["items"]] == ["读一条"]

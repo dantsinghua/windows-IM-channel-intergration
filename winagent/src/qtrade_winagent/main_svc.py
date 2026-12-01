@@ -20,6 +20,7 @@ import socket
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from . import __version__
@@ -146,15 +147,15 @@ async def load_tokens(d: SvcDeps) -> None:
 async def periodic(d: SvcDeps, listeners: Optional[Listeners] = None) -> None:
     """后台周期任务(04 §2.2 周期表 + R3-20 每日 03:00 清理)。任一轮抛异常只记日志,不让循环停。"""
     cfg = d.cfg
-    next_slow = next_sweep = 0
+    next_slow = next_power = next_sweep = 0
     reported: Optional[frozenset[str]] = None
+    hint = None
     while True:
         now = int(time.time() * 1000)
         try:
             await asyncio.to_thread(d.monitor.sample_fast)
             await asyncio.to_thread(d.monitor.check_session_locked)
             reported = await align_listen(d, listeners, reported)       # H16 自愈:真的补绑/解绑(评审 B2)
-            await sync_host_hint(d)
             if now >= next_slow:
                 await asyncio.to_thread(d.monitor.sample_slow)
                 await asyncio.to_thread(d.monitor.check_disks)
@@ -162,8 +163,11 @@ async def periodic(d: SvcDeps, listeners: Optional[Listeners] = None) -> None:
                 await asyncio.to_thread(d.monitor.check_pending_reboot)
                 await asyncio.to_thread(d.monitor.aggregate)
                 await d.netprobe.refresh()
-                await asyncio.to_thread(d.power.recheck)
                 next_slow = now + cfg.monitor.slow_interval_s * 1000
+            hint = await sync_host_hint(d, hint)
+            if now >= next_power:
+                await asyncio.to_thread(d.power.recheck)
+                next_power = now + 600_000  # H11: revisit the effective power policy every ten minutes.
             if next_sweep == 0:
                 next_sweep = Db.next_sweep_ms(now)
             elif now >= next_sweep:
@@ -175,23 +179,49 @@ async def periodic(d: SvcDeps, listeners: Optional[Listeners] = None) -> None:
         await asyncio.sleep(cfg.monitor.sample_interval_s)
 
 
-async def sync_host_hint(d: SvcDeps) -> None:
-    if d.hub.user_agent_online:
-        # Recompute the host-side address even when the guest changed between
-        # slow probes. User-side execution is restricted to the owned distro.
-        adapter = await asyncio.to_thread(d.netprobe._net.wsl_adapter)
-        d.netprobe.state.host_ip = adapter.ipv4 if adapter else None
+@dataclass(frozen=True)
+class HostHintLease:
+    holder: object | None
+    adapter: tuple[object, ...] | None
+    facts: dict[str, Any]
+    expires: float
+
+
+async def sync_host_hint(d: SvcDeps, lease: HostHintLease | None = None) -> HostHintLease | None:
+    if not d.hub.user_agent_online:
+        return None
+    # The adapter is shared with H16 by the Windows backend's short sample cache.
+    adapter = await asyncio.to_thread(d.netprobe._net.wsl_adapter)
+    if adapter is not None:
+        adapter_key = tuple(getattr(adapter, field, None) for field in ("name", "ipv4", "prefix_length"))
+    else:
+        adapter_key = None
+    holder = getattr(d.hub, "holder", None)
+    d.netprobe.state.host_ip = adapter.ipv4 if adapter else None
+    if lease is None or lease.holder is not holder or lease.adapter != adapter_key:
         await d.netprobe.agent_endpoint()
-        if d.netprobe._networking_mode == "mirrored":
-            d.netprobe.state.host_ip = "127.0.0.1"
-            d.netprobe.state.wsl_subnet = None
-        if d.netprobe.state.host_ip:
-            try:
-                await d.hub.call("wsl.host.update", d.netprobe.host_json(), timeout_s=5)
-            except WaError as exc:
-                if exc.code != "NOT_READY":
-                    raise
-                log.info("User agent disconnected before host-hint update; retry next round", extra={"op": "wsl.host.update", "code": "NOT_READY"})
+    if d.netprobe._networking_mode == "mirrored":
+        d.netprobe.state.host_ip = "127.0.0.1"
+        d.netprobe.state.wsl_subnet = None
+    if not d.netprobe.state.host_ip:
+        return None
+    payload = d.netprobe.host_json()
+    facts = {key: value for key, value in payload.items() if key != "written_ms"}
+    if lease is not None and lease.holder is holder and lease.adapter == adapter_key:
+        if lease.facts == facts and time.monotonic() < lease.expires:
+            return lease
+    try:
+        result = await d.hub.call("wsl.host.update", payload, timeout_s=5)
+    except WaError as exc:
+        if exc.code != "NOT_READY":
+            raise
+        log.info("User agent disconnected before host-hint update; retry next round",
+                 extra={"op": "wsl.host.update", "code": "NOT_READY"})
+        return None
+    if isinstance(result, dict) and result.get("written") is True:
+        # /run is cleared on guest restart, even when it returns to the same IP.
+        return HostHintLease(holder, adapter_key, facts, time.monotonic() + 60)
+    return None
 
 
 TEMP_VOLUME_TIMEOUT_S = 5

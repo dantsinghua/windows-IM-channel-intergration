@@ -181,24 +181,24 @@ class MailFetcher(FetchHealth):
                 last_uid = 0                                             # UIDVALIDITY 变了 → 水位清零全量重扫
                 log.warning("mail: %s/%s UIDVALIDITY 由 %s 变 %s,水位清零重扫", self.mailbox, folder, stored_uv, uidvalidity)
             # IMAP 规定 `n:*` 至少返回最大 UID,会把最后一封重复给回来 —— 再过滤一次 > last_uid
-            uids = [u for u in backend.search_uids(last_uid + 1) if u > last_uid]
+            uids = sorted({u for u in backend.search_uids(last_uid + 1) if u > last_uid})
             for uid in uids:
                 if budget <= 0:
                     break
                 budget -= 1
                 try:
                     size = backend.fetch_size(uid)                       # 🔴 先只取大小、不取正文
+                    oversize = size > inb.max_message_bytes
+                    # SIZE 超限时只登记元数据，不取正文、不进入 MOVE 队列（R6-1）。
+                    raw = backend.fetch_headers(uid) if oversize else backend.fetch_raw(uid)
+                    self._record_fetch(stats, RawMail(mailbox=self.mailbox, protocol="imap", folder=folder,
+                                                      size_bytes=size, raw=raw, uid=uid, uidvalidity=uidvalidity,
+                                                      oversize=oversize))
                 except MailTransientError:
                     stats.errors += 1
-                    continue
-                oversize = size > inb.max_message_bytes
-                # 只登记元数据;绝不 FETCH BODY.PEEK[]
-                # 过门后才取正文
-                # 🔴 R6-1:不落 on_terminal() 的 MOVE 队列
-                raw = backend.fetch_headers(uid) if oversize else backend.fetch_raw(uid)
-                self._record_fetch(stats, RawMail(mailbox=self.mailbox, protocol="imap", folder=folder,
-                                                  size_bytes=size, raw=raw, uid=uid, uidvalidity=uidvalidity,
-                                                  oversize=oversize))
+                    # 水位只能覆盖成功处理的前缀。下轮先重取本封，再处理同文件夹后续 UID。
+                    log.warning("mail: IMAP fetch deferred for folder=%s uid=%s", folder, uid)
+                    break
                 # 水位照常推进(下轮 SEARCH 搜不到它,只告警一次)
                 last_uid = uid
                 self.ms.imap_watermark_set(self.owner, folder, uidvalidity=uidvalidity, last_uid=last_uid)
@@ -217,7 +217,8 @@ class MailFetcher(FetchHealth):
                 break
             # 已见(真去重靠唯一索引)
             # §2.9.3 快速过滤 + R6-26:行清理后不复发
-            if (self.ms.inbox_by_uidl(self.mailbox, uidl) is not None
+            seen = self.ms.inbox_by_uidl(self.mailbox, uidl)
+            if (seen is not None and seen["status"] != "RECEIVED"
                     or uidl in self.ms.uidl_recent(self.owner)):
                 stats.skipped += 1
                 continue
@@ -228,6 +229,9 @@ class MailFetcher(FetchHealth):
             # 无 PEEK,POP3 也没有已读态;过门后才取正文
             # 🔴 R6-1:本轮不 DELE、往后每轮也不 DELE
             raw = backend.top(n, 0) if oversize else backend.retr(n)
-            self._record_fetch(stats, RawMail(mailbox=self.mailbox, protocol="pop3", folder="",
-                                              size_bytes=size, raw=raw, uidl=uidl, oversize=oversize))
+            try:
+                self._record_fetch(stats, RawMail(mailbox=self.mailbox, protocol="pop3", folder="",
+                                                  size_bytes=size, raw=raw, uidl=uidl, oversize=oversize))
+            except MailTransientError:
+                stats.errors += 1
         return stats

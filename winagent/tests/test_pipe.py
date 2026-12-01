@@ -12,17 +12,17 @@ from qtrade_winagent.config import IpcConfig
 from qtrade_winagent.db import Db
 from qtrade_winagent.errors import BUSY, FORBIDDEN, NOT_READY, TIMEOUT, VERSION_MISMATCH, WaError
 from qtrade_winagent.fakes import FakePipeBackend
-from qtrade_winagent.pipe import FORBIDDEN_REASON, IPC_VERSION, PipeHub, UserAgentLink, method_for_path
+from qtrade_winagent.pipe import FORBIDDEN_REASON, HEARTBEAT_ID, IPC_VERSION, PING, PipeHub, UserAgentLink, method_for_path
 
 from tests.conftest import INSTALL_SID, OTHER_SID, Clock
 
 
-def mk_hub(clock=None, cfg=None):
+def mk_hub(clock=None, cfg=None, **timing):
     db = Db(":memory:").open()
     be = FakePipeBackend()
     hub = PipeHub(be, cfg or IpcConfig(), pipe_name=r"\\.\pipe\qtrade-winagent-user",
                   install_user_sid=INSTALL_SID, version=__version__, audit=Audit(db),
-                  clock=clock or (lambda: 1_758_240_000_000))
+                  clock=clock or (lambda: 1_758_240_000_000), **timing)
     return db, be, hub
 
 
@@ -56,20 +56,66 @@ async def test_frame_larger_than_max_is_rejected():
 
 # ---------------------------------------------------------------- HELLO / WELCOME / 心跳
 async def test_hello_welcome_and_heartbeat_drives_user_agent_flag():
-    clk = Clock()
-    db, be, hub = mk_hub(clock=clk)
+    wall = Clock()
+    elapsed = Clock(start_ms=0)
+    db, be, hub = mk_hub(clock=wall, heartbeat_clock=elapsed)
     await hub.start()
     assert hub.user_agent_online is False
-    link = mk_link(be, clock=clk)
+    link = mk_link(be, clock=wall)
     welcome = await link.connect()
     assert welcome["type"] == "WELCOME" and welcome["ipc_version"] == IPC_VERSION
     await asyncio.sleep(0)
     assert hub.user_agent_online is True
     assert hub.user_session_view()["sid"] == INSTALL_SID
-    clk.advance(IpcConfig().offline_after_s * 1000 + 1)          # 15s 无心跳 ⇒ 判离线
+    elapsed.advance(IpcConfig().offline_after_s * 1000 + 1)      # 15s 无心跳 ⇒ 判离线
     assert hub.user_agent_online is False
     await hub.stop()
     db.close()
+
+
+async def test_wall_clock_jumps_do_not_age_a_connected_user_agent():
+    wall = Clock()
+    db, be, hub = mk_hub(clock=wall)
+    link = mk_link(be, clock=wall)
+    await hub.start()
+    try:
+        await link.connect()
+        assert hub.user_agent_online
+        wall.advance(3_600_000)
+        assert hub.user_agent_online
+        wall.advance(-7_200_000)
+        assert hub.user_agent_online
+    finally:
+        await link.stop()
+        await hub.stop()
+        db.close()
+
+
+async def test_heartbeat_after_wall_clock_rollback_refreshes_the_elapsed_deadline():
+    wall = Clock()
+    elapsed = Clock(start_ms=0)
+    db, be, hub = mk_hub(clock=wall, heartbeat_clock=elapsed)
+    link = mk_link(be, clock=wall)
+    limit_ms = IpcConfig().offline_after_s * 1000
+    await hub.start()
+    try:
+        await link.connect()
+        elapsed.advance(limit_ms - 1)
+        wall.advance(-3_600_000)
+        assert hub.user_agent_online
+        assert link.conn is not None
+        await link.conn.send(PipeFrame(id=HEARTBEAT_ID, method=PING))
+        ack = await asyncio.wait_for(link.conn.recv(), 1)
+        assert ack and ack.id == HEARTBEAT_ID and ack.ok is True
+
+        elapsed.advance(limit_ms - 1)
+        assert hub.user_agent_online
+        elapsed.advance(2)
+        assert not hub.user_agent_online
+    finally:
+        await link.stop()
+        await hub.stop()
+        db.close()
 
 
 async def test_probe_never_goes_through_pipe():

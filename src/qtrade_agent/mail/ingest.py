@@ -8,6 +8,8 @@
 高危 op(目录 ``danger:true``)一律 ``202 待确认``(``CONFIRM_REQUIRED``),确认**不在邮件链路内闭环**(§2.3.6;v1 只有控制台一条通道)。
 """
 from __future__ import annotations
+from ..vault_client import VaultUnavailable
+from .backends import MailTransientError
 from typing import Any, Callable, Optional
 
 from ..maintenance import DiskFullError
@@ -18,12 +20,12 @@ from .codes import (
     DUPLICATE, INGEST_ERROR, MAIL_ALERT_CODES, OUT_OF_SCOPE, OVERSIZE, RECEIVED,
 )
 from .command_receipts import IDEM_KEY_MAX, PendingCommand, IngestResult, log, CommandReceipts
-from .command_validation import CommandValidation, _args_hash
+from .command_validation import CommandValidation, apply_image_attachment
 from .config import MailConfig
 from .fetcher import RawMail
 from .mail_store import MailStore
 from .parser import (
-    ParsedMail, parse_command_body, pick_image_attachment, parse_mime, subject_in_scope,
+    ParsedMail, parse_command_body, parse_mime, subject_in_scope,
     title_line_regex,
 )
 from .routes import RouteTable
@@ -46,7 +48,6 @@ class MailIngest(CommandValidation, CommandReceipts):
         self.clock = clock or mail_store._now
         self.alerts = alerts
         self.secret_of = secret_of or (lambda ref: "")
-        self.pending: list[PendingCommand] = []
 
     # ------------------------------------------------------------------ 工具
     def _alert(self, code: str, *, subject: str, evidence: Optional[dict[str, Any]] = None) -> None:
@@ -87,7 +88,7 @@ class MailIngest(CommandValidation, CommandReceipts):
         """一封邮件的完整落库判定;返回 ``mail_inbox.status``。取信侧(fetcher)只管水位与 SIZE 门。"""
         try:
             return self._ingest_raw(mail).status
-        except DiskFullError:
+        except (DiskFullError, MailTransientError):
             # 02 §2.8.8:盘满不是「毒邮件」——隔离会再写一次库、且唯一键已见后盘满解除也不会重收。
             # 原样上抛:本轮取信记失败、水位不推进,下轮自然重收。
             raise
@@ -100,7 +101,7 @@ class MailIngest(CommandValidation, CommandReceipts):
         # ── §2.5 第 1 层:唯一键已见(崩溃窗口内同一封再拉到直接跳过)
         seen = (self.ms.inbox_by_uidl(mail.mailbox, mail.uidl) if mail.uidl
                 else self.ms.inbox_by_uid(mail.mailbox, mail.folder, mail.uidvalidity, mail.uid or 0))
-        if seen is not None:
+        if seen is not None and seen["status"] != RECEIVED:
             return IngestResult(status=str(seen["status"]), inbox_id=int(seen["id"]))
         parsed = parse_mime(mail.raw)
         now = self.clock()
@@ -111,6 +112,10 @@ class MailIngest(CommandValidation, CommandReceipts):
             "to_addrs": parsed.to_addrs[:512], "subject": parsed.subject[:512], "date_ms": parsed.date_ms,
             "received_ms": now, "size_bytes": mail.size_bytes, "body_sha256": parsed.body_sha256,
         }
+        if seen is not None:
+            if any(seen[k] != base[k] for k in ("rfc_message_id", "from_addr", "subject", "body_sha256")):
+                raise MailTransientError("Deferred message no longer matches its original UID")
+            return self._classify(int(seen["id"]), mail, parsed, base)
 
         # ── §2.1 SIZE 门已在 fetcher 拦下:这里只登记元数据,**不存正文**;OVERSIZE ∈ NEVER_DELETE(R6-1)
         if mail.oversize:
@@ -186,7 +191,10 @@ class MailIngest(CommandValidation, CommandReceipts):
         # ── 闸 ②:HMAC 验签(§2.3.4)。``nonce`` 列有 UNIQUE(from_addr, nonce):
         #     **查重通过之后**才写本行的 nonce,否则重放那一封自己就会撞唯一键(写在验签前 = 把 DUPLICATE_NONCE 变成落库异常)
         if inb.require_signature:
-            err = self._verify_signature(inbox_id, route, parsed, pc, short)
+            try:
+                err = self._verify_signature(inbox_id, route, parsed, pc, short)
+            except VaultUnavailable:
+                raise MailTransientError("Inbound signature key temporarily unavailable") from None
             if err is not None:
                 return err
             self.ms.inbox_update(inbox_id, sig_ok=1, nonce=pc.nonce or None)
@@ -225,10 +233,7 @@ class MailIngest(CommandValidation, CommandReceipts):
         args, arg_err = self._coerce_args(cap, pc)
         if arg_err is not None:
             return reject(DONE, f"invalid_args:{arg_err.reason}", "INVALID_ARGS", arg_err.message, reason=arg_err.reason)
-        if cap.op.startswith("send_") and parsed.attachments:
-            att = pick_image_attachment(parsed.attachments, args.get("image") if isinstance(args.get("image"), str) else None)
-            if att is not None:
-                args["image"] = {"media_ref": att.name, "sha256": att.sha256}   # §2.8:总线只传引用
+        apply_image_attachment(cap, args, parsed.attachments)
 
         # ── 幂等键改写(C-10):`mail:{发件人短名}:{req_id}`
         idem_key = f"mail:{short or 'unknown'}:{pc.req_id}"
@@ -253,8 +258,8 @@ class MailIngest(CommandValidation, CommandReceipts):
             return IngestResult(status=CONFIRM_REQUIRED, inbox_id=inbox_id)
 
         cmd = self._build_command(pc, args, idem_key, parsed, cap)
-        self._finish(inbox_id, ACCEPTED, "", trace_id=cmd.trace_id)
-        self.pending.append(PendingCommand(inbox_id=inbox_id, command=cmd, route=route,
-                                           parsed=pc, reply_to=parsed.from_addr,
-                                           in_reply_to=parsed.rfc_message_id))
-        return IngestResult(status=ACCEPTED, inbox_id=inbox_id)
+        item = PendingCommand(inbox_id, cmd, route, pc, parsed.from_addr, parsed.rfc_message_id)
+        if self.admit_command(item):
+            return IngestResult(status=ACCEPTED, inbox_id=inbox_id)
+        current = self.ms.inbox_get(inbox_id)
+        return IngestResult(status=current["status"] if current else INGEST_ERROR, inbox_id=inbox_id)

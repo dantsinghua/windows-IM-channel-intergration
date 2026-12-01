@@ -35,7 +35,8 @@ export function createWinAgentRecovery(d: Dependencies) {
       if (d.platform !== 'win32') return { ok: false, code: 'UNSUPPORTED_PLATFORM', status: unknown('UNSUPPORTED_PLATFORM') }
       try {
         const result = await d.run('start')
-        if (result.code !== 'OK' || !result.identityVerified) {
+        const alreadyRunning = result.code === 'ALREADY_RUNNING'
+        if ((result.code !== 'OK' && !alreadyRunning) || !result.identityVerified) {
           return { ok: false, code: result.code, status: { service: result.service, session: result.session, api: 'unknown', code: result.code } }
         }
         await d.refresh()
@@ -44,7 +45,7 @@ export function createWinAgentRecovery(d: Dependencies) {
           await d.delay(); await d.refresh(); current = await status()
         }
         const ok = current.service === 'online' && current.session === 'online'
-        return { ok, code: ok ? 'STARTED' : 'STARTING', status: current }
+        return { ok, code: !ok ? 'STARTING' : alreadyRunning ? 'ALREADY_RUNNING' : 'STARTED', status: current }
       } catch { return { ok: false, code: 'START_FAILED', status: unknown('START_FAILED') } }
     })().finally(() => { pending = null })
     return pending
@@ -86,6 +87,7 @@ try {
 `
   if (action === 'status') return query + "\nEmit 'OK' $true\n"
   return query + String.raw`
+if ($svc.State -eq 'Running' -and $matching.Count -eq 1) { Emit 'ALREADY_RUNNING' $true }
 if ($svc.State -ne 'Running') {
   if ($svc.State -ne 'Stopped') { Emit 'SERVICE_PENDING' $true }
   $identity64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($identity))

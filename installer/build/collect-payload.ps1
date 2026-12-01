@@ -89,7 +89,7 @@ $PayloadMap = @(
 
     @{ Dest = 'winagent/python'; Sources = @('winagent/dist/python'); Kind = 'tree'; Critical = $false; Packed = $false
         Purpose = 'Python 3.12 嵌入式运行时 + WinAgent 依赖'; EnvVar = 'QT_SRC_WA_PYTHON'
-        Hint = '走 PyInstaller 单目录路线时运行时已在 app/_internal 里,本项可缺(§2.2.1 未标 critical)' }
+        Hint = 'Prepare the embedded runtime with winagent/build/embedded-runtime.py before packaging.' }
 
     @{ Dest = 'winagent/app'; Sources = @('winagent/dist/qtrade-winagent-svc', 'winagent/dist/qtrade-winagent-user'); Kind = 'tree'; Critical = $false; Packed = $false
         Purpose = 'WinAgent:qtrade-winagent-svc.exe(服务)+ qtrade-winagent-user.exe(会话代理),R-14 实名'; EnvVar = 'QT_SRC_WA_APP'
@@ -274,6 +274,14 @@ foreach ($c in $copied) {
         $entry['coredump_l2'] = $CoredumpL2      # 🔴 R6-38:恒 "D"
     }
     $files += $entry
+}
+
+if (-not $AllowMissing) {
+    $embedded = Join-Path $Stage 'winagent\python'
+    $checkout = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    $embeddedCheck = Join-Path $checkout 'winagent\build\embedded-runtime.py'
+    & (Join-Path $embedded 'python.exe') -I -B $embeddedCheck check $embedded | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'EMBEDDED_WINAGENT_CHECK_FAILED' }
 }
 
 # 引擎自身(由 build.ps1 编译后放进 stage 再调本脚本的 -Rescan,或此处若已存在则登记)

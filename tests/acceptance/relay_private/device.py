@@ -205,6 +205,7 @@ class Device:
                 or self.editor != text):
             return {"committed": False, "reason": "synthetic-comparison-failed"}
         self.taps.append((self.peer, self.editor))
+        self.native_seconds = int(self.lab.clock())
         self.editor = ""
         if not self.reply:
             self.editor = self.lost_reply_residual

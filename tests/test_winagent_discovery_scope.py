@@ -16,6 +16,11 @@ from qtrade_agent.winagent_client import WinAgentClient, WinAgentUnavailable, ba
 TOKEN = "wa-secret-token-o2"
 
 
+@pytest.fixture(autouse=True)
+def synthetic_nat_network(monkeypatch):
+    monkeypatch.setattr("qtrade_agent.winagent_client.wsl_networking_mode", lambda: "nat")
+
+
 def _cfg(tmp_path, hint: dict | None = None) -> WinAgentConfig:
     hint_file = tmp_path / "host.json"
     if hint is not None:

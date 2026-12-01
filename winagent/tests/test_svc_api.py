@@ -6,6 +6,7 @@ import pytest
 from qtrade_winagent import API_VERSION, __version__
 from qtrade_winagent.errors import USER_AGENT_OFFLINE_MESSAGE
 
+from tests._console_credentials import elevated_console_token
 from tests.conftest import AGENT_TOKEN, CONSOLE_TOKEN, INSTALLER_TOKEN, attach_user_agent, build_rig, client
 
 
@@ -278,7 +279,7 @@ async def test_wsl_config_put_whitelist_and_pending_restart(rig_with_user):
 
 
 async def test_kernel_apply_requires_confirm_shutdown_and_reports_stage(rig_with_user):
-    async with client(rig_with_user, token=CONSOLE_TOKEN) as c:
+    async with client(rig_with_user, token=await elevated_console_token(rig_with_user)) as c:
         r = await c.post("/wa/v1/wsl/kernel/apply", json={})
     b = r.json()
     assert r.status_code == 400 and b["error"]["reason"] == "shutdown_not_confirmed"
@@ -286,10 +287,12 @@ async def test_kernel_apply_requires_confirm_shutdown_and_reports_stage(rig_with
     assert rig_with_user.wsl.shutdown_calls == 0
 
 
-async def test_kernel_apply_success_path(rig_with_user, tmp_path):
+@pytest.mark.parametrize("role", ["elevated-console", "installer"])
+async def test_kernel_apply_success_path(rig_with_user, tmp_path, role):
     src = tmp_path / "bzImage"
     src.write_bytes(b"KERNEL")
-    async with client(rig_with_user, token=CONSOLE_TOKEN) as c:
+    token = INSTALLER_TOKEN if role == "installer" else await elevated_console_token(rig_with_user)
+    async with client(rig_with_user, token=token) as c:
         r = await c.post("/wa/v1/wsl/kernel/apply", json={"confirm_shutdown": True, "kernel_src": str(src)})
     b = r.json()
     assert r.status_code == 202 and b["verify"]["ok"] is True
@@ -302,7 +305,7 @@ async def test_kernel_apply_verify_failure_auto_rolls_back(rig_with_user, tmp_pa
     src = tmp_path / "bzImage"
     src.write_bytes(b"K")
     rig_with_user.wsl.uname = "6.6.87.2-generic"                        # 三判据过不了
-    async with client(rig_with_user, token=CONSOLE_TOKEN) as c:
+    async with client(rig_with_user, token=await elevated_console_token(rig_with_user)) as c:
         r = await c.post("/wa/v1/wsl/kernel/apply", json={"confirm_shutdown": True, "kernel_src": str(src)})
     b = r.json()
     assert r.status_code == 500 and b["error"]["reason"] == "kernel_verify_failed"

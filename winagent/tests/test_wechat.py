@@ -335,8 +335,11 @@ async def test_keys_ok_but_server_fails_is_not_fake_ready():
     await s.login_start(account_id="wx01")
     s._set_phase(s.session, "keytry", WAIT_KEY_IMG)                 # noqa: SLF001
     wx.data_key = wx.img_key = True
-    await s.poll()
-    assert s.session.phase == "key_failed" and "读服务没起来" in (s.session.key_error or "")
+    status = await s.poll()
+    assert status["phase"] != "ready" and not status.get("just_became_ready")
+    assert status["state_code"] == "WECHAT_READ_FAILED"
+    assert status["key"]["ok"] is True
+    assert status["key"]["error"]
 
 
 async def test_ensure_server_self_heals_after_reboot_and_throttles():

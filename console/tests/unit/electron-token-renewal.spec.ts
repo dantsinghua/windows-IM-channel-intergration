@@ -57,18 +57,43 @@ describe('Electron 主进程令牌续签', () => {
     expect(h.timers[0].at - h.now).toBe(120_000 - RENEW_MIN_LEAD_MS)
   })
 
-  it('续签失败 30 s 后重试;重试成功恢复 ok', async () => {
+  it('续签失败保留未到期令牌，30 s 后重试并更新令牌', async () => {
     const h = harness(600_000)
     await h.holder.refresh()
     h.fetchTokens.mockRejectedValueOnce(new Error('pipe down'))
     const renewAt = h.timers[0].at
     await h.advanceTo(renewAt)
-    expect(h.holder.authState).toBe('winagent_offline')
+    expect(h.holder.authState).toBe('ok')
+    expect(h.holder.agentToken).toBe('t1')
+    expect(h.holder.winagentToken).toBe('w')
     expect(h.timers).toHaveLength(1)
     expect(h.timers[0].at - renewAt).toBe(RENEW_RETRY_MS)
     await h.advanceTo(h.timers[0].at + 1)
     expect(h.holder.authState).toBe('ok')
     expect(h.fetchTokens).toHaveBeenCalledTimes(3)
+    expect(h.holder.agentToken).toBe('t3')
+  })
+
+  it('管道持续不可达时，到原始到期时间即停止使用令牌', async () => {
+    const h = harness(120_000)
+    const expiresAt = h.now + 120_000
+    await h.holder.refresh()
+    h.fetchTokens.mockRejectedValue(new Error('pipe down'))
+    await h.advanceTo(expiresAt - 1)
+    expect(h.holder.agentToken).toBe('t1')
+    await h.advanceTo(expiresAt)
+    expect(h.holder.authState).toBe('winagent_offline')
+    expect(h.holder.agentToken).toBeNull()
+    expect(h.holder.winagentToken).toBeNull()
+  })
+
+  it('显式 401 后续签失败，立即停止使用被拒绝的有效令牌', async () => {
+    const h = harness(120_000)
+    await h.holder.refresh()
+    h.fetchTokens.mockRejectedValueOnce(new Error('pipe down'))
+    expect(await h.holder.refreshForReplay()).toBe(false)
+    expect(h.holder.authState).toBe('no_token')
+    expect(h.holder.agentToken).toBeNull()
   })
 
   it('ensureFresh:已过期先续签再回答,不让渲染进程先看到 no_token', async () => {

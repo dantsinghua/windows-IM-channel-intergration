@@ -104,7 +104,7 @@ class AgentApp(AgentServices, AgentLifecycle, ApplicationJobs, AgentHealthChecks
 
         ``lazy``(``file``/``video``)只建行、等 #96 触发;磁盘 high 水位起整轮不下载(``maintenance`` 的开关)。
         """
-        await asyncio.to_thread(self.media.scan_messages)
+        await self.run_blocking(self.media.scan_messages)
         await self.media.fetch_eager()
 
     # ------------------------------------------------------------------ 装配期小工具
@@ -329,13 +329,13 @@ class AgentApp(AgentServices, AgentLifecycle, ApplicationJobs, AgentHealthChecks
         if getattr(self, "bus", None) is not None:
             self._stop_pending = [{"owner": "bus", "kind": "execution", "identity": "bus"}]
             await self.bus.wait_quiescent()
-            self._stop_phase = "CLOSING"
-            await self.bus.close()
+        if (qq := self.adapters.get("qq")) is not None:
+            self._stop_pending = [{"owner": "qq", "kind": "close", "identity": "onebot-sessions"}]
+            await self._retry_close(qq.close, owner="qq", code="QQ_SESSIONS_CLOSE_FAILED")
         self._stop_phase = "CLOSING"
         self._stop_pending = [{"owner": "app", "kind": "close", "identity": "adapters-store"}]
-        ad = self.adapters.get("qq")
-        if ad is not None:
-            await self._stop_quietly(ad.close(), "QQ OneBot 连接")
+        if getattr(self, "bus", None) is not None:
+            await self.bus.close()
         wa = self.adapters.get("wechat")
         if wa is not None:
             for row in self.store.list_accounts(channel="wechat"):

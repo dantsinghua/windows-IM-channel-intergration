@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+import threading
 
 import dataclasses
 
@@ -257,13 +258,19 @@ def test_坏目标记SKIPPED_不出网():
 
 
 def test_总上限到点即止():
+    release = threading.Event()
+
     def slow(h, p, t):
-        import time as _t
-        _t.sleep(0.3)
+        assert release.wait(2), "probe did not return within the test deadline"
         return ["1.2.3.4"]
 
-    p = netprobe.SocketLevelProbe(resolve=slow, total_timeout_s=0.05)
-    out = asyncio.run(p.probe("a.b:443"))
+    async def run():
+        try:
+            return await _probe(resolve=slow, total_timeout_s=0.05).probe("a.b:443")
+        finally:
+            release.set()
+
+    out = asyncio.run(run())
     assert out["status"] == "TCP_TIMEOUT" and "总上限" in out["detail"]
 
 

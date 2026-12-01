@@ -169,7 +169,8 @@ function Get-QtAgentBaseUrl {
 
 function Start-QtDistroFirstboot {
     [CmdletBinding()]
-    param([string] $Name = 'qtrade', [ValidateRange(1, 7200)][int] $TimeoutSec = 1800, [string] $PackageVersion = '')
+    param([string] $Name = 'qtrade', [ValidateRange(1, 7200)][int] $TimeoutSec = 1800, [string] $PackageVersion = '',
+        [string] $RootfsVersion = '')
     $result = [pscustomobject]@{ Ok = $false; Reason = 'FIRSTBOOT_FAILED' }
     if ($Name -cne $script:QtDistroName) { $result.Reason = 'DISTRO_NAME_INVALID'; return $result }
     $check = Invoke-QtWsl -WslArgs @('-d', $Name, '--user', 'root', '--exec', 'sh', '-c', 'test -s /etc/qtrade/install.env && test -s /etc/qtrade/winagent.token') -TimeoutSec 30
@@ -178,7 +179,9 @@ function Start-QtDistroFirstboot {
     # condition skips it. Never rerun database initialization in that case.
     $marker = Read-QtImportedMarker -DistroName $Name -TimeoutSec 30
     if ($null -ne $marker) {
-        if (-not (Test-QtHasProperty -Object $marker -Name 'package_version') -or -not (Test-QtHasProperty -Object $marker -Name 'rootfs_version') -or -not $marker.package_version -or -not $marker.rootfs_version -or ($PackageVersion -and [string]$marker.package_version -cne $PackageVersion)) {
+        if (-not (Test-QtHasProperty -Object $marker -Name 'package_version') -or -not (Test-QtHasProperty -Object $marker -Name 'rootfs_version') -or -not $marker.package_version -or -not $marker.rootfs_version -or
+            ($PackageVersion -and [string]$marker.package_version -cne $PackageVersion) -or
+            ($RootfsVersion -and [string]$marker.rootfs_version -cne $RootfsVersion)) {
             $result.Reason = 'IMPORTED_MARKER_INVALID'; return $result
         }
         if (-not (Test-QtAgentActive -DistroName $Name -TimeoutSec 30)) { $result.Reason = 'AGENT_NOT_READY'; return $result }

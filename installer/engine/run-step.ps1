@@ -595,9 +595,7 @@ try {
             $name = [string]$state.distro.name
             $tar = Join-Path $paths.Wsl 'rootfs.tar'
             $manifest = Read-QtManifest -Path $paths.Manifest
-            $rootfsVersion = ''
             $rf = @($manifest.files | Where-Object { ([string]$_.path) -eq 'wsl/rootfs.tar' })
-            if ($rf.Count -gt 0 -and (Test-QtHasProperty -Object $rf[0] -Name 'version')) { $rootfsVersion = [string]$rf[0].version }
 
             if ($rf.Count -ne 1 -or (Get-QtFileHash -Path $tar) -ne $rf[0].sha256) {
                 Write-QtStepResult -Ok $false -State $state.state -Reason 'PAYLOAD_CORRUPT' -ExitName 'E_INSTALL_PAYLOAD_CORRUPT' -Message 'The rootfs archive does not match this package.'
@@ -605,7 +603,8 @@ try {
             $prior = Get-QtEvidenceValue (Get-QtEvidenceValue $state.resume 'step_evidence') 'DISTRO_IMPORTED'
             if ($prior -and -not $prior.completed_at) {
                 $observed = Get-QtResumeFacts -State $state -Paths $paths
-                if (-not $observed.distro_complete) {
+                if (-not $observed.identity_matches -or -not $observed.package_matches -or $observed.reason -or
+                    (-not $observed.distro_complete -and $observed.retryable_intent -cne 'DISTRO_IMPORTED')) {
                     Write-QtStepResult -Ok $false -State $state.state -Reason 'IMPORT_INTENT_UNRESOLVED' -ExitName 'E_INSTALL_WAIT_USER' -Message 'An interrupted import requires resource reconciliation.'
                 }
             }
@@ -636,10 +635,22 @@ try {
                 }
             } else {
                 if (Test-QtPath $paths.Distro) {
-                    Write-QtStepResult -Ok $false -State $state.state -Reason 'DISTRO_DIRECTORY_UNKNOWN' -ExitName 'E_INSTALL_WAIT_USER' -Message 'An existing unregistered directory cannot be reused.'
+                    if (-not ($prior -and -not $prior.completed_at -and
+                        (Get-QtEvidenceValue (Get-QtEvidenceValue $prior 'checks') 'import_failed' ''))) {
+                        Write-QtStepResult -Ok $false -State $state.state -Reason 'DISTRO_DIRECTORY_UNKNOWN' -ExitName 'E_INSTALL_WAIT_USER' -Message 'An existing unregistered directory cannot be reused.'
+                    }
+                    # Recheck immediately before cleanup. Never unregister or recursively delete.
+                    $confirmed = Get-QtResumeFacts -State $state -Paths $paths
+                    if (-not $confirmed.identity_matches -or -not $confirmed.package_matches -or $confirmed.reason -or
+                        $confirmed.distro_complete -or $confirmed.retryable_intent -cne 'DISTRO_IMPORTED' -or
+                        (Get-QtEvidenceValue $confirmed.identity 'distro')) {
+                        Write-QtStepResult -Ok $false -State $state.state -Reason 'DISTRO_DIRECTORY_UNKNOWN' -ExitName 'E_INSTALL_WAIT_USER' -Message 'The failed import directory could not be verified for retry.'
+                    }
+                    [IO.File]::Delete((Join-Path $paths.Distro 'ext4.vhdx'))
+                    [IO.Directory]::Delete($paths.Distro)
                 }
                 # Persist intent before creating any import resource.
-                Set-QtStepEvidence -State $state -Step 'DISTRO_IMPORTED' -Identity ([ordered]@{name=$name; directory=$paths.Distro; rootfs_hash=$rf[0].sha256}) -Checks @{} | Out-Null
+                Set-QtStepEvidence -State $state -Step 'DISTRO_IMPORTED' -Identity ([ordered]@{name=$name; directory=$paths.Distro; rootfs_hash=$rf[0].sha256}) -Checks @{} -NewAttempt | Out-Null
                 Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
                 New-QtDirectory -Path $paths.Distro | Out-Null
                 $directory = Get-Item -LiteralPath $paths.Distro -Force -ErrorAction Stop
@@ -649,6 +660,10 @@ try {
                 $imp = Import-QtDistro -Name $name -Directory $paths.Distro -TarPath $tar
                 if (-not $imp.Ok) {
                     $reason = $imp.Reason
+                    $nativeExit = Get-QtEvidenceValue $imp 'ExitCode' -1
+                    if ($reason -in @('DISK_FULL','IMPORT_FAILED') -and $nativeExit -is [int] -and $nativeExit -notin @(-1,0)) {
+                        Set-QtStepEvidence -State $state -Step 'DISTRO_IMPORTED' -Checks @{import_failed=$reason} | Out-Null
+                    }
                     Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'DISTRO_IMPORTED' -FailureReason $reason) -Reason $reason -ExitName ('E_INSTALL_' + $reason) -Message 'WSL import failed.'
                 }
                 # Persist ownership before any guest bootstrap that may fail or time out.
@@ -683,32 +698,41 @@ try {
         # ── WINAGENT_INSTALLED(§2.8.3)───────────────────────────────────────
         'WINAGENT_INSTALLED' {
             $prior = Get-QtEvidenceValue (Get-QtEvidenceValue $state.resume 'step_evidence') 'WINAGENT_INSTALLED'
+            $resumeBound = $false
             if ($prior) {
                 $observed = Get-QtResumeFacts -State $state -Paths $paths
-                if ($observed.winagent_complete) {
+                $trusted = $observed.identity_matches -and $observed.package_matches -and -not $observed.reason
+                if ($trusted -and $observed.winagent_complete) {
                     Set-QtStepEvidence -State $state -Step 'WINAGENT_INSTALLED' -Complete | Out-Null
                     Save-QtStepTransition -State $state -To 'WINAGENT_INSTALLED' -Note 'reconciled without token binding'
                     Write-QtStepResult -Ok $true -State $state.state -Message 'Existing WinAgent binding verified.'
                 }
-                Write-QtStepResult -Ok $false -State $state.state -Reason 'WINAGENT_INTENT_UNRESOLVED' -ExitName 'E_INSTALL_WAIT_USER' `
-                    -Message 'The prior WinAgent action cannot be proven complete. Credentials were not reissued.'
-            }
-            $waEvidence = Set-QtStepEvidence -State $state -Step 'WINAGENT_INSTALLED' -Identity ([ordered]@{}) -Checks ([ordered]@{})
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-            $vc = Install-QtVcRedist -ExePath (Join-Path $paths.Pkg 'vcredist\VC_redist.x64.exe')
-            if (-not $vc.Ok) {
-                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WINAGENT_INSTALLED' -FailureReason 'VCREDIST_FAILED') -Reason 'VCREDIST_FAILED' -ExitName 'E_INSTALL_VCREDIST_FAILED' -Message 'VC++ 运行库安装失败'
+                if (-not $trusted -or $observed.retryable_intent -cne 'WINAGENT_INSTALLED') {
+                    Write-QtStepResult -Ok $false -State $state.state -Reason 'WINAGENT_INTENT_UNRESOLVED' -ExitName 'E_INSTALL_WAIT_USER' `
+                        -Message 'The prior WinAgent action cannot be proven safe to repeat. Credentials were not reissued.'
+                }
+                $resumeBound = $observed.token_bound
             }
             $names = Get-QtWinAgentNames
             $svcExe = Join-Path $paths.WinAgent ('app\' + $names.svc_exe)
-            $svc = Install-QtWinAgentService -ExePath $svcExe -Name $names.service_name -DisplayName $names.display_name `
-                -Root $paths.WinAgent -InstallUserSid ([string]$state.env.install_user_sid)
-            if (-not $svc.Ok) {
-                Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WINAGENT_INSTALLED' -FailureReason 'SERVICE_INSTALL_FAILED') -Reason 'SERVICE_INSTALL_FAILED' -ExitName 'E_INSTALL_SERVICE_INSTALL_FAILED' -Message ('服务注册失败')
+            $waEvidence = $prior
+            if (-not $resumeBound) {
+                $waEvidence = Set-QtStepEvidence -State $state -Step 'WINAGENT_INSTALLED' -Identity ([ordered]@{}) `
+                    -Checks ([ordered]@{phase='pre_binding'}) -NewAttempt
+                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+                $vc = Install-QtVcRedist -ExePath (Join-Path $paths.Pkg 'vcredist\VC_redist.x64.exe')
+                if (-not $vc.Ok) {
+                    Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WINAGENT_INSTALLED' -FailureReason 'VCREDIST_FAILED') -Reason 'VCREDIST_FAILED' -ExitName 'E_INSTALL_VCREDIST_FAILED' -Message 'VC++ 运行库安装失败'
+                }
+                $svc = Install-QtWinAgentService -ExePath $svcExe -Name $names.service_name -DisplayName $names.display_name `
+                    -Root $paths.WinAgent -InstallUserSid ([string]$state.env.install_user_sid)
+                if (-not $svc.Ok) {
+                    Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WINAGENT_INSTALLED' -FailureReason 'SERVICE_INSTALL_FAILED') -Reason 'SERVICE_INSTALL_FAILED' -ExitName 'E_INSTALL_SERVICE_INSTALL_FAILED' -Message ('服务注册失败')
+                }
+                Register-QtWinAgentUserTask -UserExePath (Join-Path $paths.WinAgent ('app\' + $names.user_exe)) `
+                    -InstallUserSid ([string]$state.env.install_user_sid) -StartNow | Out-Null
+                Invoke-QtSc -ScArgs @('start', $names.service_name) | Out-Null
             }
-            Register-QtWinAgentUserTask -UserExePath (Join-Path $paths.WinAgent ('app\' + $names.user_exe)) `
-                -InstallUserSid ([string]$state.env.install_user_sid) -StartNow | Out-Null
-            Invoke-QtSc -ScArgs @('start', $names.service_name) | Out-Null
             $tokens = Get-QtBootstrapTokens -TimeoutSec 30
             if (-not $tokens.Ok) {
                 Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WINAGENT_INSTALLED' -FailureReason $tokens.Reason) -Reason $tokens.Reason -ExitName 'E_INSTALL_WINAGENT_NOT_READY' `
@@ -719,23 +743,32 @@ try {
             if (-not $h.Ok) {
                 Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WINAGENT_INSTALLED' -FailureReason $healthCause) -Reason $healthCause -ExitName 'E_INSTALL_WINAGENT_NOT_READY' -Message ('WinAgent health check failed: '+$healthCause)
             }
-            $waEvidence.identity = [ordered]@{service=$names.service_name; exe_hash=(Get-QtFileHash $svcExe); token_fingerprint=(Get-QtTextSha256 $tokens.WinAgentToken)}
-            $waEvidence.checks = [ordered]@{service=$true; health=$true; token_binding_intent=$true}
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-            $waToken = Write-QtWinAgentToken -Token $tokens.WinAgentToken -DistroName ([string]$state.distro.name)
-            if (-not $waToken.Ok -or -not (Set-QtAgentConsoleToken -Token $tokens.ConsoleToken -DistroName ([string]$state.distro.name))) {
-                Write-QtStepResult -Ok $false -Reason 'TOKEN_BOOTSTRAP_FAILED' -ExitName 'E_INSTALL_WINAGENT_NOT_READY' `
-                    -Message 'Credential binding failed. Product firstboot was not started.'
+            $tokenFingerprint = Get-QtTextSha256 $tokens.WinAgentToken
+            if ($resumeBound) {
+                if ($tokenFingerprint -cne (Get-QtEvidenceValue $prior.identity 'token_fingerprint' '')) {
+                    Write-QtStepResult -Ok $false -State $state.state -Reason 'WINAGENT_INTENT_UNRESOLVED' -ExitName 'E_INSTALL_WAIT_USER' `
+                        -Message 'The WinAgent credential changed after resume verification.'
+                }
+            } else {
+                $waEvidence.identity = [ordered]@{service=$names.service_name; exe_hash=(Get-QtFileHash $svcExe); token_fingerprint=$tokenFingerprint}
+                $waEvidence.checks = [ordered]@{service=$true; health=$true; token_binding_intent=$true}
+                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
+                $waToken = Write-QtWinAgentToken -Token $tokens.WinAgentToken -DistroName ([string]$state.distro.name)
+                if (-not $waToken.Ok -or -not (Set-QtAgentConsoleToken -Token $tokens.ConsoleToken -DistroName ([string]$state.distro.name))) {
+                    Write-QtStepResult -Ok $false -Reason 'TOKEN_BOOTSTRAP_FAILED' -ExitName 'E_INSTALL_WINAGENT_NOT_READY' `
+                        -Message 'Credential binding failed. Product firstboot was not started.'
+                }
+                $waEvidence.checks.token_bound = $true
+                Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
             }
-            $waEvidence.checks.token_bound = $true
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
-            $firstboot = Start-QtDistroFirstboot -Name ([string]$state.distro.name) `
+            $expectedRootfsVersion = if ($resumeBound) { [string]$observed.identity.rootfs_version } else { '' }
+            $firstboot = Start-QtDistroFirstboot -Name ([string]$state.distro.name) -RootfsVersion $expectedRootfsVersion `
                 -PackageVersion ([string]$state.package_version) -TimeoutSec 1800
             if (-not $firstboot.Ok) {
                 Write-QtStepResult -Ok $false -State (Save-QtStepTransition $state 'WINAGENT_INSTALLED' -FailureReason $firstboot.Reason) -Reason $firstboot.Reason `
                     -ExitName 'E_INSTALL_AGENT_NOT_READY' -Message 'Product firstboot did not complete.'
             }
-            $waEvidence.checks.firstboot = $true
+            Set-QtEvidenceValue $waEvidence.checks 'firstboot' $true
             Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
             $fw = Invoke-QtFirewallEnsure -BaseUrl $names.base_url -Token $tokens.ConsoleToken
             if (-not $fw.Ok) {
@@ -744,7 +777,7 @@ try {
             }
             $state.firewall_rules = [string]$fw.Action
             if ($fw.Blocked) { Write-QtLog -Level 'WARN' -Message $fw.Message }
-            $waEvidence.checks.firewall = $fw.Action
+            Set-QtEvidenceValue $waEvidence.checks 'firewall' $fw.Action
             Set-QtStepEvidence -State $state -Step 'WINAGENT_INSTALLED' -Complete | Out-Null
             Save-QtStepTransition -State $state -To 'WINAGENT_INSTALLED' -Note ('firewall ' + $fw.Action)
             # 🔴 R3-16:user_agent:false 属正常态,不判失败
@@ -759,8 +792,6 @@ try {
         }
         # ── IMAGES_LOADED(§2.7.3 末 / §2.2.1 G-10)──────────────────────────
         'IMAGES_LOADED' {
-            Set-QtStepEvidence -State $state -Step 'IMAGES_LOADED' -Identity @{} -Checks @{} | Out-Null
-            Write-QtInstallState -State $state -Path $paths.StateFile | Out-Null
             $manifest = Read-QtManifest -Path $paths.Manifest
             $name = [string]$state.distro.name
             $expected = Get-QtExpectedImageRefs -Manifest $manifest

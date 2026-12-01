@@ -9,7 +9,7 @@
 - 入向轮询撞到自己发的:同账号 ``dir='out' AND state IN ('SENDING','UNCONFIRMED')`` 且(``fingerprint`` 相同 或 同 ``session_id`` + ``norm(text)`` 相等 + 两侧非空 + ``|ts 差| ≤ out_merge_window_s``)→ 合并进那一行;
   多候选取 ``|读到的行 ts − 出向行 ts|`` 最小、并列取更早写入;一条读到的行只合并一次。
 - QQ ``message_id`` 复用:同键且 ``|ts 差| > 1h`` 判新消息,``ext_msg_id`` 追加 ``#n``。
-- 并发:单写连接;事务整体互斥(``_tx_lock``);应用层按账号分片排队在 ``AsyncStore``。
+- 并发:单写连接;事务整体互斥(``_tx_lock``)。只读查询可以使用独立的 WAL 快照。
 """
 from __future__ import annotations
 import asyncio
@@ -91,6 +91,10 @@ class Store(AccountLifecycle, MessageBatches, EventRecords, CommandRecords, JobR
         self.retention_critical_cap = None
         self._con: Optional[sqlite3.Connection] = None
         self._tx_lock = threading.RLock()
+        self._read_local = threading.local()
+        self._read_lock = threading.Lock()
+        self._read_slots = threading.BoundedSemaphore(4)
+        self._read_pool: list[sqlite3.Connection] = []
         #: `jobs.expires_ms` 的保留期(天)。缺省 = `[retention] export_jobs_days` 的已登记缺省值 7
         #: (docs/07 [retention];R4-13「jobs 随产物 7 天」),装配方按配置覆盖(见 `api/app.py` 的 `create_api`)。
         #: 🔴 此前 `expires_ms` **全程没有写点** ⇒ #52 `GET /exports/{job_id}` 的 `expires_at` 恒 null。
@@ -142,11 +146,50 @@ class Store(AccountLifecycle, MessageBatches, EventRecords, CommandRecords, JobR
                 self._con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             self._con.close()
             self._con = None
+        with self._read_lock:
+            for reader in self._read_pool:
+                reader.close()
+            self._read_pool.clear()
 
     @property
     def con(self) -> sqlite3.Connection:
         assert self._con is not None, "store not opened"
-        return self._con
+        return getattr(self._read_local, "connection", self._con)
+
+    def _read_connection(self) -> sqlite3.Connection:
+        uri = "file:" + urllib.parse.quote(os.path.abspath(self.path)) + "?mode=ro"
+        source = sqlite3.connect(uri, uri=True, check_same_thread=False, isolation_level=None)
+        source.row_factory = sqlite3.Row
+        return source
+
+    def read_snapshot(self, fn: Callable, /, *args, **kwargs):
+        """Run a synchronous read on a bounded, separate WAL connection."""
+        if self.path == ":memory:" or hasattr(self._read_local, "connection"):
+            return fn(*args, **kwargs)
+        with self._read_slots:
+            with self._read_lock:
+                assert self._con is not None, "store not opened"
+                reader = self._read_pool.pop() if self._read_pool else self._read_connection()
+            self._read_local.connection = reader
+            try:
+                reader.execute("BEGIN")
+                return fn(*args, **kwargs)
+            finally:
+                del self._read_local.connection
+                reader.rollback()
+                with self._read_lock:
+                    if self._con is not None:
+                        self._read_pool.append(reader)
+                    else:
+                        reader.close()
+
+    def backup_to(self, target: sqlite3.Connection) -> None:
+        if self.path == ":memory:":
+            self.con.backup(target)
+        else:
+            # A writer's transaction guard must never cover the online copy.
+            with closing(self._read_connection()) as source:
+                source.backup(target, pages=256)
 
     def _quick_check(self, con: sqlite3.Connection) -> None:
         """02 §2.6:损坏 ⇒ 拒绝启动、日志指向最近备份。``quick_check(1)`` 见到第一处错误即停(不做全量 integrity_check)。"""

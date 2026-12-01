@@ -9,6 +9,8 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import threading
+import time
 from typing import Any, Optional
 
 from ..backends import Adapter, ProxyInfo
@@ -19,6 +21,16 @@ PS = ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
 WSL_DESC = "Hyper-V Virtual Ethernet Adapter"
 WSL_NAME_PREFIX = "vEthernet (WSL"
 WSL_FALLBACK_NET = "172.16.0.0/12"
+ADAPTER_SAMPLE_TTL_S = 5.0
+ADAPTER_SAMPLE = """& {
+    $ErrorActionPreference = 'Stop'
+    [pscustomobject]@{
+        adapters = @(Get-NetAdapter | Select-Object Name,InterfaceDescription,Status,ifIndex)
+        ips = @(Get-NetIPAddress -AddressFamily IPv4 | Select-Object ifIndex,IPAddress,PrefixLength)
+        mtus = @(Get-NetIPInterface -AddressFamily IPv4 | Select-Object ifIndex,NlMtu)
+        routes = @(Get-NetRoute -AddressFamily IPv4 | Select-Object ifIndex,DestinationPrefix)
+    }
+}"""
 
 
 def _ps_json(script: str, timeout: int = 15) -> Any:
@@ -28,18 +40,29 @@ def _ps_json(script: str, timeout: int = 15) -> Any:
 
 
 class WinNet:
+    def __init__(self):
+        self._adapter_lock = threading.Lock()
+        self._adapter_cache: tuple[Adapter, ...] = ()
+        self._adapter_expiry = 0.0
+
     def adapters(self) -> list[Adapter]:
         require_windows("Get-NetAdapter")
-        rows = _ps_json("Get-NetAdapter | Select-Object Name,InterfaceDescription,Status,ifIndex")
-        ips = {r["ifIndex"]: r for r in _ps_json(
-            "Get-NetIPAddress -AddressFamily IPv4 | Select-Object ifIndex,IPAddress,PrefixLength")}
-        mtus = {r["ifIndex"]: r.get("NlMtu") for r in _ps_json(
-            "Get-NetIPInterface -AddressFamily IPv4 | Select-Object ifIndex,NlMtu")}
+        with self._adapter_lock:
+            if time.monotonic() >= self._adapter_expiry:
+                self._adapter_cache = tuple(self._sample_adapters())
+                self._adapter_expiry = time.monotonic() + ADAPTER_SAMPLE_TTL_S
+            return list(self._adapter_cache)
+
+    @staticmethod
+    def _sample_adapters() -> list[Adapter]:
+        snapshot, = _ps_json(ADAPTER_SAMPLE)
+        ips = {r["ifIndex"]: r for r in snapshot["ips"]}
+        mtus = {r["ifIndex"]: r.get("NlMtu") for r in snapshot["mtus"]}
         routes: dict[int, list[str]] = {}
-        for r in _ps_json("Get-NetRoute -AddressFamily IPv4 | Select-Object ifIndex,DestinationPrefix"):
+        for r in snapshot["routes"]:
             routes.setdefault(r["ifIndex"], []).append(r["DestinationPrefix"])
         out: list[Adapter] = []
-        for r in rows:
+        for r in snapshot["adapters"]:
             idx = r["ifIndex"]
             ip = ips.get(idx, {})
             prefixes = tuple(routes.get(idx, ()))

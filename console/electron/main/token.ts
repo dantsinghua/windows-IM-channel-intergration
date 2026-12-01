@@ -24,8 +24,12 @@ export class TokenHolder {
               private readonly cancel: (t: ReturnType<typeof setTimeout>) => void = clearTimeout,
               private readonly options: { refreshIntervalMs?: number; onRefreshed?: () => void } = {}) {}
 
+  private get validBundle(): TokenBundle | null {
+    return this.bundle && this.bundle.expires_at > this.now() ? this.bundle : null
+  }
+
   get authState(): AuthState {
-    if (this.bundle && this.bundle.expires_at > this.now()) return 'ok'
+    if (this.validBundle) return 'ok'
     return this.state === 'ok' ? 'no_token' : this.state
   }
 
@@ -39,12 +43,12 @@ export class TokenHolder {
    * 成功取到令牌后按 `expires_at` 预约续签:到期时间的 80% 处(至少留 60 s);失败 30 s 后再试。
    * 不预约 ⇒ 任何一次运行超过令牌寿命都会弹「控制台令牌失效」,生产命名管道同样带 `expires_at`。
    */
-  private armRenewal(): void {
+  private armRenewal(retry = false): void {
     if (this.renewTimer) this.cancel(this.renewTimer)
     this.renewTimer = null
     const life = this.bundle ? this.bundle.expires_at - this.now() : 0
     const lead = Math.max(RENEW_MIN_LEAD_MS, life * (1 - RENEW_AT_FRACTION))
-    const renewDelay = life > 0 ? Math.max(1_000, life - lead) : RENEW_RETRY_MS
+    const renewDelay = !retry && life > 0 ? Math.max(1_000, life - lead) : RENEW_RETRY_MS
     const delay = Math.min(renewDelay, this.options.refreshIntervalMs ?? renewDelay)
     this.renewTimer = this.schedule(() => {
       this.renewTimer = null
@@ -53,11 +57,11 @@ export class TokenHolder {
     ;(this.renewTimer as { unref?: () => void }).unref?.()
   }
 
-  get agentToken(): string | null { return this.bundle?.agent_token ?? null }
+  get agentToken(): string | null { return this.validBundle?.agent_token ?? null }
 
-  get winagentToken(): string | null { return this.bundle?.winagent_token ?? null }
+  get winagentToken(): string | null { return this.validBundle?.winagent_token ?? null }
 
-  get agentBaseUrl(): string | null { return this.bundle?.agent_base_url ?? null }
+  get agentBaseUrl(): string | null { return this.validBundle?.agent_base_url ?? null }
 
   describe(): string { return this.pipe.describe() }
 
@@ -79,10 +83,10 @@ export class TokenHolder {
         this.options.onRefreshed?.()
         return true
       } catch {
-        this.bundle = null
-        // 管道连不上 = WinAgent 服务没起来(§5.3)
+        // 管道暂时不可达期间，已交接的令牌仍沿用原到期时间(§5.3)。
+        this.bundle = this.validBundle
         this.state = 'winagent_offline'
-        this.armRenewal()
+        this.armRenewal(true)
         return false
       } finally {
         this.inflight = null
@@ -92,7 +96,13 @@ export class TokenHolder {
   }
 
   async refreshForReplay(): Promise<number | false> {
-    return await this.refresh() && this.agentToken ? this.revision : false
+    const revision = this.revision
+    // 显式 401 与计划续签分开处理。认证已被拒绝时不得继续使用同一令牌。
+    if (!await this.refresh()) {
+      this.rejectReplay(revision)
+      return false
+    }
+    return this.agentToken ? this.revision : false
   }
 
   rejectReplay(revision: number): AuthState {

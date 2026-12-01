@@ -4,7 +4,7 @@
 - **ACL**:内部管道只允许 **服务账号 + 该会话用户 SID**;控制台令牌管道的 ACL = 交互用户 SID 读写、Everyone 拒绝(C-04)。
 - 🔴 **对端 SID 校验(R3-12)**:``GetNamedPipeClientProcessId`` → ``OpenProcessToken`` 取 SID,
   与安装期记录的安装用户 SID 比对 —— 仲裁之前先做这一步。
-- 服务端用可取消的 OVERLAPPED I/O;用户端同步 I/O 在线程执行,不阻塞事件循环。
+- 服务端和会话代理使用可取消的 OVERLAPPED I/O,避免同步句柄上的读写与 Peek 互相等待。
 """
 from __future__ import annotations
 import asyncio
@@ -81,6 +81,10 @@ class WinPipeConn:
     @property
     def peer_sid(self) -> Optional[str]:
         return self._peer_sid
+
+    @property
+    def async_reads(self) -> bool:
+        return self._overlapped
 
     @property
     def peer_process_identity(self) -> Optional[dict[str, Any]]:
@@ -217,9 +221,9 @@ class WinPipeBackend:
 
         def go():
             return win32file.CreateFile(name, win32file.GENERIC_READ | win32file.GENERIC_WRITE, 0, None,
-                                        win32file.OPEN_EXISTING, 0, None)
+                                        win32file.OPEN_EXISTING, win32file.FILE_FLAG_OVERLAPPED, None)
         h = await asyncio.to_thread(go)
-        return WinPipeConn(h, peer_sid=None, max_frame_kb=self._max_frame_kb)
+        return WinPipeConn(h, peer_sid=None, max_frame_kb=self._max_frame_kb, overlapped=True)
 
 
 def _client_sid(handle: object) -> Optional[str]:

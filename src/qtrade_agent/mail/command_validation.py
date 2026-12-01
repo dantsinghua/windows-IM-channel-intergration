@@ -1,4 +1,5 @@
 from __future__ import annotations
+import json
 from datetime import datetime
 from typing import Any, Optional
 from ..bus.validate import canonical_args_hash as _args_hash
@@ -6,7 +7,7 @@ from ..models import Command, CommandError, CommandOrigin
 from .codes import (
     CONFIRM_REQUIRED, DUPLICATE, DUPLICATE_NONCE, EXPIRED, MAIL_PARSE_FAILED, PARSE_FAILED, SIG_INVALID,
 )
-from .parser import ParsedCommand, ParsedMail, parse_command_body
+from .parser import Attachment, ParsedCommand, ParsedMail, parse_command_body, pick_image_attachment
 from .routes import MailRoute
 from .sign import command_canonical, verify
 from .command_receipts import IngestResult
@@ -20,22 +21,46 @@ def stored_command_args(row, template, catalog, ingest, parse):
     if capability is None:
         return None
     args, error = ingest._coerce_args(capability, command)
+    if error is None:
+        apply_image_attachment(capability, args, stored_mail(row).attachments)
     return (command, capability, args) if error is None else None
+
+
+def stored_mail(row):
+    attachments = [Attachment(a["name"], b"", a["mime_sniffed"], a["sha256"])
+                   for a in json.loads(row.get("attach_json") or "[]")]
+    message_id = row.get("rfc_message_id")
+    if message_id == "sha256-" + (row.get("body_sha256") or ""):
+        message_id = None
+    return ParsedMail(rfc_message_id=message_id, from_addr=row.get("from_addr") or "",
+                      to_addrs=row.get("to_addrs") or "", subject=row.get("subject") or "",
+                      date_ms=row.get("date_ms"), body_text=row.get("body_text") or "", attachments=attachments)
+
+
+def apply_image_attachment(cap, args, attachments):
+    if cap.op.startswith("send_") and attachments:
+        wanted = args.get("image")
+        att = pick_image_attachment(attachments, wanted if isinstance(wanted, str) else None)
+        if att is not None:
+            args["image"] = {"media_ref": att.name, "sha256": att.sha256}   # §2.8:总线只传引用
 
 
 class CommandValidation:
 
     # ------------------------------------------------------------------ 验签
+    def _signature_denied(self, inbox_id: int, reason: str) -> IngestResult:
+        self._finish(inbox_id, SIG_INVALID, "sig_invalid:" + reason, sig_ok=0)
+        self._alert(MAIL_PARSE_FAILED, subject=f"inbox:{inbox_id}", evidence={"reason": "sig_invalid"})
+        return IngestResult(status=SIG_INVALID, inbox_id=inbox_id)
+
     def _verify_signature(self, inbox_id: int, route: MailRoute, parsed: ParsedMail, pc: ParsedCommand,
                           short: Optional[str]) -> Optional[IngestResult]:
         inb = route.inbound
         if not (pc.signature and pc.timestamp and pc.nonce):
-            self._finish(inbox_id, SIG_INVALID, "sig_invalid:缺少签名/时间戳/随机数", sig_ok=0)
-            return IngestResult(status=SIG_INVALID, inbox_id=inbox_id)
+            return self._signature_denied(inbox_id, "缺少签名/时间戳/随机数")
         key = inb.hmac.get(short or "")
-        if key is None:
-            self._finish(inbox_id, SIG_INVALID, "sig_invalid:该发件人没有登记指令密钥", sig_ok=0)
-            return IngestResult(status=SIG_INVALID, inbox_id=inbox_id)
+        if key is None or not key.secret_ref:
+            return self._signature_denied(inbox_id, "该发件人没有登记指令密钥")
         # 时间容差(§2.3.4):邮件是异步的,默认 600 s
         try:
             ts = datetime.fromisoformat(pc.timestamp.replace("Z", "+00:00"))
@@ -59,9 +84,7 @@ class CommandValidation:
             timestamp=pc.timestamp, nonce=pc.nonce,
             attachments=[{"name": a.name, "bytes": a.data} for a in parsed.attachments])
         if not verify(canonical, self.secret_of(key.secret_ref), pc.signature):
-            self._finish(inbox_id, SIG_INVALID, "sig_invalid:签名不符", sig_ok=0)
-            self._alert(MAIL_PARSE_FAILED, subject=f"inbox:{inbox_id}", evidence={"reason": "sig_invalid"})
-            return IngestResult(status=SIG_INVALID, inbox_id=inbox_id)
+            return self._signature_denied(inbox_id, "签名不符")
         return None
 
     # ------------------------------------------------------------------ 参数校验(同一份 args_schema,与 HTTP 入口同一条路)

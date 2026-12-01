@@ -47,9 +47,15 @@ class ConsoleTokenPipe:
                 endpoint = await asyncio.wait_for(self._endpoint(), timeout=5)
             except Exception:
                 endpoint = None
+            now = self._clock()
+            winagent_token, expires_at = self._tokens.console, now + 3600000
+            # This operator token is accepted only by WinAgent. The Agent
+            # bearer must continue to match its existing persistent hash.
+            if getattr(conn, "peer_elevated", False) is True:
+                winagent_token, expires_at = self._tokens.issue_elevated_console(now)
             await conn.send_json({"agent_token": self._tokens.console if endpoint else None,
-                                  "winagent_token": self._tokens.console,
-                                  "expires_at": self._clock() + 3600000,
+                                  "winagent_token": winagent_token,
+                                  "expires_at": expires_at,
                                   "agent_base_url": endpoint or None})
         except (ValueError, TimeoutError):
             await conn.send_json({"error": "INVALID_ARGS"})

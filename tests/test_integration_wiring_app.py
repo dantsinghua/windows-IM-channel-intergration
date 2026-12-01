@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import sqlite3
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -12,6 +13,7 @@ from qtrade_agent.adapters.base import Account
 from qtrade_agent.app import daily_at
 from qtrade_agent.maintenance import DiskFullError
 from qtrade_agent.models import Message, Session
+from qtrade_agent.timesync import SystemAligner
 from qtrade_agent.webhook import HttpResponse
 from tests.test_integration_wiring_common import close_rig, make_rig
 
@@ -62,7 +64,12 @@ def test_store_write_guard_is_maintenance_guard(rig):
 
 
 # ---------------------------------------------------------------- 起停对称
-async def test_start_then_stop_is_symmetric(tmp_path):
+@pytest.fixture
+def fake_clock_alignment(monkeypatch):
+    monkeypatch.setattr(SystemAligner, "align", AsyncMock(return_value=False))
+
+
+async def test_start_then_stop_is_symmetric(tmp_path, fake_clock_alignment):
     """``start`` 起计时循环、``stop`` 依次收:scheduler → webhook 投递器 → 适配器连接 → 总线 → 库。"""
     r = make_rig(tmp_path)
     try:
@@ -81,7 +88,7 @@ async def test_start_then_stop_is_symmetric(tmp_path):
         r.client.__exit__(None, None, None)
 
 
-async def test_stop_survives_a_failing_shutdown_step(tmp_path, monkeypatch):
+async def test_stop_survives_a_failing_shutdown_step(tmp_path, monkeypatch, fake_clock_alignment):
     """收尾的任一步失败都不许挡住后面的收尾(webhook 投递器抛了,总线与库照样关)。"""
     r = make_rig(tmp_path)
     r.client.__exit__(None, None, None)

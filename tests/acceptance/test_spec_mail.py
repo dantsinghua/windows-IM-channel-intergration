@@ -1785,7 +1785,7 @@ def test_M142_route_mismatch_status(tmp_path, clock):
     r = Rig(tmp_path=tmp_path, clock=clock, cfg=cfg)
     r.ms.route_upsert(channel="wechat", account_id=None,
                       inbound_json={"host": IMAP_HOST, "user": BOT, "allowed_senders": [SENDER],
-                                    "hmac": {SHORT: {"from": SENDER}}},
+                                    "hmac": {SHORT: {"from": SENDER, "secret_ref": cfg.inbound.hmac[SHORT].secret_ref}}},
                       outbound_json={"host": SMTP_HOST, "user": BOT, "from": BOT, "to": [SENDER]})
     r.store.con.execute("update mail_routes set enabled=0 where channel is null")
     r.store.con.commit()

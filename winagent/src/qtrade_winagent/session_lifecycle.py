@@ -46,6 +46,9 @@ class SessionLifecycle:
 
     async def run(self) -> None:
         from . import user
+        connection = self.link.conn
+        if connection is None:
+            return
         try:
             await self.link.run()
         except Exception as e:
@@ -56,7 +59,7 @@ class SessionLifecycle:
         finally:
             try:
                 # 暂时断线只收口旧管道请求,不释放发行版持有者或覆盖运行意图。
-                await self.link.stop()
+                await self.link.stop(expected_connection=connection)
             except Exception as e:
                 if not user._pipe_disconnected(e):
                     raise

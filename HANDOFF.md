@@ -1,5 +1,18 @@
 # 交接入口 / HANDOFF
 
+## 2026-12-01 R6-126 全量回归与 1.0.10 内部候选
+
+安琳，本轮覆盖全部 21 项 HIGH，正式合同、验证入口及逐项反例见 [交付验收对照](docs/reviews/2026-12-01-delivery-acceptance.md)。根目录 Agent 单进程全量 4,948 项通过，零跳过，历史约 97% 处的 SIGSEGV 未复现，原生根因仍未确证。Windows 原生 WinAgent 2,286 项通过。控制台 750 项单测、44 项浏览器端到端、类型检查及构建通过，另以实际控制台 API 客户端向隔离 Agent 验证 CSV 授权与时间边界。安装器 Windows Python 342 项通过，22 个 Linux 条件用例已用同一份载荷在 WSL 覆盖。Pester 全量 1,337 项通过，实际内嵌归档另通过四种 Windows 代码页。历史版未记实际账号清单的全局导出，受限令牌需重新导出。
+
+Windows 签名候选与验收说明位于以下路径。
+
+```text
+C:\Users\anlin\qtrade-build\qtrade-high-candidate-20261201.BT8ebwqr\assembly\QTrade-Setup-1.0.10.exe
+C:\Users\anlin\qtrade-build\qtrade-high-candidate-20261201.BT8ebwqr\DELIVERY-VERIFICATION.md
+```
+
+EXE SHA-256 为 `8d10bd1fb3635c46ede5b2d343ec0fadfc99f1b98f0e15c13203a8692535a8a3`，体积 2,598,201,680 字节。最终制品解包 3,410 项载荷逐项通过，冻结源码清单 SHA-256 为 `3bdcc6e8c09ca38b2d5e88bd1f9c1df1a90ec00e60a68eb782ddb7ff5f5281f6`。候选含 schema 6，已在隔离副本核实 schema 5 数据迁移。本机 Windows 未信任内部签名根，Authenticode 显示 `UnknownError`。候选供内部受控验收，现役仍用原部署。独立 Windows 干净安装、现场续跑、升级/回滚及真实账号链路均待验。
+
 ## 2026-11-28 至 29 日 Windows IM 采集端五文件上游交付
 
 安琳，五个入口按原导入路径完成拆分。QTrade 本地基线 `8c31e92392b0fbf5c2676ab8844da96284658ab5` 的直接子提交 `375f4abb27698dd4ddb3443a3d21de72adc881f3` 包含 18 份生产源码，9 份新增。含新增模块共净减 34 个严格有效行、1 个物理行。采集端 4,718/4,718，积压 48/48，恢复 31/31，Windows 原生 WinAgent 1,697/1,697。Windows 回读 519 个核心路径及 234 项依赖与资源，哈希吻合；主树应用入口 49/49。工作从 11 月 28 日开始，源码跨零点提交。询价侧前端、参考清单和现场运行版本均保留原状。下游维护方可按[上游交付说明](outputs/core-simplification-review-20261127/collector-upstream-five-20261128/REPORT.md)所列基线、补丁和清单复核。

@@ -47,7 +47,7 @@ class MessageBatches(MessageMerging, MessageReadback, StoreQueries):
         with self.write_guard("store.ingest"), self._tx() as c:
             return self._ingest_one(c, msg, now_ms or self._clock())
 
-    def ingest_batch(self, msgs: list[Message], cursor_update: Optional[CursorUpdate] = None,
+    def ingest_batch(self, msgs: list[Message], cursor_update: CursorUpdate | tuple[CursorUpdate, ...] | None = None,
                      *, now_ms: Optional[int] = None) -> list[tuple[bool, bool, Message]]:
         """一个事务:sessions → messages → cursors;空批只推游标,不早退(R6-41)。"""
         now = now_ms or self._clock()
@@ -55,8 +55,9 @@ class MessageBatches(MessageMerging, MessageReadback, StoreQueries):
             return self._ingest_with_cursor(c, msgs, cursor_update, now)
 
     def _ingest_with_cursor(self, c, msgs, cursor, now, plan=None):
-        if cursor is not None:
-            self._verify_native_uid(c, cursor.owner, cursor.native_account_uid)
+        updates = (cursor,) if isinstance(cursor, CursorUpdate) else (cursor or ())
+        for update in updates:
+            self._verify_native_uid(c, update.owner, update.native_account_uid)
         results = []
         for msg in msgs:
             if (plan is not None and plan.cfg is not None and (msg.dir == 'in' or msg.state == 'DELIVERED')
@@ -65,8 +66,8 @@ class MessageBatches(MessageMerging, MessageReadback, StoreQueries):
             result = self._ingest_one(c, msg, now)
             msg.id = result.id
             results.append((result.inserted, result.changed, msg))
-        if cursor is not None:
-            self._cursor_set(c, cursor.owner, cursor.kind, cursor.value_int, cursor.value, now)
+        for update in updates:
+            self._cursor_set(c, update.owner, update.kind, update.value_int, update.value, now)
         return results
 
     # -- 内部:同一事务内的各步
@@ -81,9 +82,18 @@ class MessageBatches(MessageMerging, MessageReadback, StoreQueries):
         obligation_in_tx(self, c, mid, plan, now, fact=fact)
         return frame
 
-    def ingest_delivery_batch(self, msgs, cursor_update=None, *, plan, now_ms):
+    def ingest_delivery_batch(self, msgs, cursor_update=None, *, plan, now_ms, native_scope=None):
         from ..mail.delivery import verify_plan
         with self.write_guard('store.ingest_delivery_batch'), self._tx() as c:
+            if native_scope is not None:
+                account, uid, epoch = native_scope
+                actor = c.execute("SELECT enabled,deleted_ms,state FROM accounts WHERE id=?", (account,)).fetchone()
+                if (actor is None or not actor["enabled"] or actor["deleted_ms"] is not None
+                        or actor["state"] not in ("running", "degraded")):
+                    raise ValueError("Account no longer eligible for native delivery")
+                self._verify_native_uid(c, account, uid)
+                if self._identity_epoch(account) != epoch:
+                    raise ValueError("Delivery identity changed before commit")
             verify_plan(c, plan)
             results = self._ingest_with_cursor(c, msgs, cursor_update, now_ms, plan)
             frames = [self._delivery_message_in_tx(c, msg.id, plan, now_ms)

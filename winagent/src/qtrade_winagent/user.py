@@ -99,6 +99,9 @@ class UserAgent(SessionLifecycle):
             if not self.cfg.wechat.enabled:
                 continue
             try:
+                # Cold startup shares the existing maintenance worker, never an IPC deadline.
+                if self.link.conn is not None:
+                    await wx.ensure_server(check_recycle=False)
                 await wx.maintain()
             except asyncio.CancelledError:
                 raise
@@ -260,7 +263,7 @@ class UserAgent(SessionLifecycle):
         # 放到线程里,管道读循环与心跳不受影响(deadline 仍由服务侧 via_pipe 掌握)。
         wx = self._wx()
         if p.get("advance") is True:
-            await wx.ensure_server()
+            wx.request_server_check()
         out = await wx.read_status(screen_locked=await self._screen_locked())
         # Slow UI probes are shared; their old lock snapshot must not overwrite
         # this request's current session fact after a lock/unlock transition.

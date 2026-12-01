@@ -8,7 +8,7 @@ import { useJobsStore } from '@/stores/jobs'
 import { JOB_STATE_TEXT } from '@/i18n/zh-CN/codes'
 import type { Job } from '@/api/types'
 
-const props = defineProps<{ jobId: string | null; testid?: string; cancelTestid?: string }>()
+const props = defineProps<{ jobId: string | null; testid?: string; cancelTestid?: string; retainOnUnmount?: boolean }>()
 const emit = defineEmits<{ (e: 'done', job: Job): void }>()
 
 const jobs = useJobsStore()
@@ -21,11 +21,12 @@ watch(
 )
 
 watch(
-  () => job.value?.state,
-  (s) => { if (s && jobs.isTerminal(job.value) && job.value) emit('done', job.value) },
+  [() => props.jobId, () => job.value?.state],
+  () => { if (job.value && jobs.isTerminal(job.value)) emit('done', job.value) },
+  { immediate: props.retainOnUnmount === true },
 )
 
-onUnmounted(() => { if (props.jobId) jobs.clear(props.jobId) })
+onUnmounted(() => { if (props.jobId && !props.retainOnUnmount) jobs.clear(props.jobId) })
 
 const status = computed(() => {
   const s = job.value?.state

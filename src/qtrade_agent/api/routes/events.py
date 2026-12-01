@@ -37,7 +37,7 @@ def register(app, prefix, agent):
                 return await _ws_reject(ws, 4401, "HMAC 签名校验未过")
         if p is None:
             token = websocket_bearer(ws) or q.get("token", "")
-            row = agent.store.api_client_by_token(token) if token else None
+            row = await agent.run_blocking(agent.store.read_snapshot, agent.store.api_client_by_token, token) if token else None
             if row is None:
                 return await _ws_reject(ws, 4401, "缺少或无效的令牌")
             try:
@@ -61,7 +61,7 @@ def register(app, prefix, agent):
         accounts_f = set(sub.get("accounts") or ["*"])
         channels_f = set(sub.get("channels") or [])
         since_seq = sub.get("since_seq")
-        mn, mx = agent.store.outbox_seq_bounds()
+        mn, mx = await agent.run_blocking(agent.store.read_snapshot, agent.store.outbox_seq_bounds)
         subscribed_after = mx or 0
         if since_seq is not None:
             if mn is not None and int(since_seq) + 1 < mn:
@@ -83,7 +83,7 @@ def register(app, prefix, agent):
         last_ping = time.monotonic()
         try:
             while True:
-                rows = agent.store.replay_outbox(last_seq, 500)
+                rows = await agent.run_blocking(agent.store.read_snapshot, agent.store.replay_outbox, last_seq, 500)
                 for r in rows:
                     last_seq = r["seq"]
                     frame = {"event": r["event"], "seq": r["seq"], "ts": iso8601(r["ts_ms"]), "trace_id": r["trace_id"], "account_id": r["account_id"],

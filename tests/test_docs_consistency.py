@@ -1,6 +1,7 @@
 """代码 ↔ 文档对账:配置默认值与 02 §7.1 同值;schema 文件与 02 §3.1 的 sql 块逐字一致;能力目录会话参数一律叫 session。"""
 from __future__ import annotations
 
+import ast
 import glob
 import json
 import os
@@ -207,13 +208,18 @@ def test_c42_limit_default_matches_doc_02():
     m = re.search(r"`limit` \*\*缺省 (\d+)、合法区间 (\d+)~(\d+)\*\*", _doc(DOC02))
     assert m, "02 §3.4 通用段找不到 C-42 的 limit 缺省值/合法区间"
     want = tuple(int(x) for x in m.groups())
-    src = _doc(API_APP)
+    handlers = {node.name: node.args for node in ast.walk(ast.parse(_doc(API_APP)))
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.decorator_list}
     for fn in ("list_accounts", "list_sessions", "list_messages", "mail_inbox", "mail_outbox"):
-        sig = re.search(rf"async def {fn}\((.*?)\):", src, re.S)
-        assert sig, f"api/app.py 找不到 {fn}"
-        q = re.search(r"limit: int = Query\((\d+), ge=(\d+), le=(\d+)\)", sig.group(1))
-        assert q, f"{fn} 的 limit 不是 Query(缺省, ge, le) 形态"
-        assert tuple(int(x) for x in q.groups()) == want, f"{fn} 的 limit {q.groups()} ≠ 02 §3.4 C-42 {want}"
+        assert fn in handlers, f"api/app.py 找不到 {fn} 路由"
+        sig = handlers[fn]
+        params = {arg.arg: (arg.annotation, value) for arg, value in zip(reversed(sig.args), reversed(sig.defaults))}
+        annotation, query = params.get("limit", (None, None))
+        assert isinstance(annotation, ast.Name) and annotation.id == "int", f"{fn} 的 limit 不是整数"
+        assert isinstance(query, ast.Call) and isinstance(query.func, ast.Name) and query.func.id == "Query", fn
+        bounds = {kw.arg: kw.value for kw in query.keywords}
+        actual = tuple(ast.literal_eval(value) for value in (query.args[0], bounds["ge"], bounds["le"]))
+        assert actual == want, f"{fn} 的 limit {actual} ≠ 02 §3.4 C-42 {want}"
 
 
 def test_qidian_face_table_and_pic_fields_match_doc_06():

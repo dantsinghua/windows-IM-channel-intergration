@@ -143,10 +143,13 @@ async def test_native_card_waits_and_relocates_candidates(rig, choices, delay, r
     device.page = "search"
     device.choices, device.card_delay, device.reorder = choices, delay, reorder
     device.connect()
+    initial_native_seconds = device.native_seconds
+    lab.clock.now += 2  # Start the command after the fixture's initial native timestamp.
     state = await device.send(lab.command("navigation"))
     if PEER in choices and delay < 2:
         assert device.taps == [(PEER, BODY)]
         assert state["status"] == "sent"
+        assert state["executed_at"] == device.native_seconds >= initial_native_seconds + 2
         assert device.proofs[-2:] == [PEER, PEER]
     else:
         assert device.taps == [] and state["status"] != "sent"

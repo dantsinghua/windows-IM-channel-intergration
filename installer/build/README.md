@@ -39,6 +39,8 @@
 
 WinAgent 包括 svc/user 两个 onedir 程序及嵌入式 Python 内的当前 `qtrade_winagent` 模块，不能只替换 EXE 而携带旧 site-packages。控制台须从 ext4 独占副本构建目录产物，不在 `/mnt/c` 安装 node_modules。
 
+从冻结源码执行 `python winagent/build/embedded-runtime.py prepare <载荷根>/winagent/dist/python`，向已备好依赖的独占嵌入式 Python 目录安装当前 WinAgent 源码和 SQL。完整载荷收集用暂存目录内的 `python.exe` 导入两个入口，并逐文件对照同一冻结源码。复制构建脚本到独立构建树时，一并保留 `installer/`、`winagent/build/embedded-runtime.py` 和 `winagent/src/qtrade_winagent/` 的相对布局。
+
 r8 svc/user 两 spec 另只移除 `.dist-info/direct_url.json` 构建来源，保留其它 metadata、入口点与 license；双平台各 874 项和实际 r8 组件通过，最终包无该来源记录。用户 EXE 不带构建机生成的 `comtypes.gen.*` 包装或绝对 typelib 路径；保留基包，运行时按目标 Windows 类型库仅在内存生成。运行钩子保留默认 MTA 和外部显式 COM 设置，导入后恢复原先不存在的标志；不能以清除构建缓存为由改变线程模型或豁免新警告。r6 的 STA 警告曾被独立门拦截，最终 r7 自检 stderr 空、包和缓存无新增写入，详见 [COM 独立报告](../../.codex/package-final-20261013/comtypes-test-report.md)。
 
 scrcpy 附带的 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll` 须与主 platform-tools 及 rootfs 的 37.0.1 对齐。本轮只在新私有载荷根覆盖三件套，旧 37.0.0 来源与其余 scrcpy 文件保持不变；旧/新摘要和来源见 [ADB 覆盖记录](../../.codex/package-final-20261013/payload-adb-override.json)，没有执行 ADB。

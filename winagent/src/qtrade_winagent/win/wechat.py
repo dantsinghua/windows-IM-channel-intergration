@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from .. import tempvol
 from ..errors import BUSY, NOT_READY, TARGET_NOT_FOUND, TIMEOUT, WaError
 from ..logfmt import get_logger
+from ..wechat import CHATLOG_SERVER_START_TIMEOUT_S
 from . import require_windows, run_text
 
 log = get_logger("wechat")
@@ -43,7 +44,6 @@ WX_KEY_REL = os.path.join("lib", "windows_x64", "wx_key.dll")
 
 CHATLOG_READ_DAYS = 1                     # 增量读的日期窗:仅最近一天(time 参数只支持日期粒度);会话级用 nOrder 精确过滤降请求量(R6-111)
 CHATLOG_STOP_POLLS = 20                   # chatlog 优雅退出(卸载 hook)的等待轮数(×0.3 s ≈ 6 s),超时才兜底强杀
-CHATLOG_SERVER_START_TIMEOUT_S = 5.0      # Port check, launch, and health confirmation share this budget.
 
 
 async def _blocking(fn, *args):
@@ -1317,13 +1317,13 @@ class WinWeChat:
                 if last_state == "unknown":
                     raise WaError(BUSY, "无法核实本次微信读取服务的监听状态",
                                   reason="wechat_server_owner_unverified")
-                raise WaError(TIMEOUT, "微信读取服务未能在 5 秒内确认属于本次进程并就绪",
+                raise WaError(TIMEOUT, "微信读取服务未能在启动时限内确认属于本次进程并就绪",
                               reason="wechat_server_start_timeout")
         except TimeoutError as exc:
             if last_state == "unknown":
                 raise WaError(BUSY, "无法核实本次微信读取服务的监听状态",
                               reason="wechat_server_owner_unverified") from exc
-            raise WaError(TIMEOUT, "微信读取服务启动与健康确认超过 5 秒",
+            raise WaError(TIMEOUT, "微信读取服务启动与健康确认超时",
                           reason="wechat_server_start_timeout") from exc
 
     def _prepare_server(self) -> str:

@@ -296,7 +296,7 @@ class RetentionCleanup:
         path = maintenance.os.path.join(self.backup_cfg.backup_dir, f"agent-{stamp}.db")
         dest = maintenance.sqlite3.connect(path)
         with closing(dest):
-            self._store.con.backup(dest)          # 在线备份:WAL 下不阻塞读,也不需要自己开事务
+            self._store.backup_to(dest)           # 在线备份走独立只读连接，避免挂住共享写连接
         kept = self.prune_backups()
         self._store.insert_audit(kind="system", transport="local", actor="system:maintenance", action="db.backup",
                                  detail={"path": path, "kept": kept}, now_ms=now)

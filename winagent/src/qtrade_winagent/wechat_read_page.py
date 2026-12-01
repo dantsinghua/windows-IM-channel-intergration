@@ -105,116 +105,131 @@ def _page_digest(rows: list[Row]) -> bytes:
                                      separators=(",", ":")).encode("utf-8")).digest()
 
 
-def _scan(*, time_range: str, talker: str | None, since: int, limit: int, not_before: float | None = None) -> Scan:
-    session_pages: list[tuple[Query, bytes]] = []
-    if talker:
-        names = [talker]
-    else:
-        names = []
-        seen: set[str] = set()
-        offset = 0
-        last = None
-        start = datetime.fromisoformat(time_range.split("~", 1)[0]).timestamp()
-        if not_before is not None:
-            start = max(start, not_before)
-        while True:
-            query = ("/api/v1/session", {"limit": FETCH_ROWS, "offset": offset})
-            batch = yield query
-            session_pages.append((query, _page_digest(batch)))
-            identity = tuple(r.get("userName") or r.get("UserName") or r.get("talker") for r in batch)
-            if batch and identity == last:
+def _session_snapshot(start: float) -> Generator[Query, list[Row], tuple[dict[str, bytes], bool]]:
+    active: dict[str, bytes] = {}
+    seen: set[str] = set()
+    offset = 0
+    while True:
+        batch = yield ("/api/v1/session", {"limit": FETCH_ROWS, "offset": offset})
+        for row in batch:
+            name = row.get("userName") or row.get("UserName") or row.get("talker")
+            if not name:
+                continue
+            if not isinstance(name, str):
+                raise WaError(NOT_READY, "Invalid session identity", reason="wechat_read_invalid_response")
+            if name in seen:
                 raise WaError(NOT_READY, "Session pagination did not advance", reason="wechat_read_pagination_unavailable")
-            last = identity
-            for row, name in zip(batch, identity):
-                if not name:
-                    continue
-                if not isinstance(name, str):
-                    raise WaError(NOT_READY, "Invalid session identity", reason="wechat_read_invalid_response")
-                if name in seen:
-                    continue
-                seen.add(name)
-                stamp = chatlog_timestamp(row.get("nOrder"))
-                if stamp is None:
-                    stamp = chatlog_timestamp(row.get("nTime"))
-                if stamp is not None and 0 < stamp < start:
-                    continue
-                names.append(name)
-            offset += len(batch)
-            if len(batch) < FETCH_ROWS:
-                break
-            if offset >= MAX_SESSIONS:
-                raise WaError(RESOURCE_EXHAUSTED, "Session scan budget exceeded", reason="wechat_read_session_limit")
-    best: list[Row] = []
+            seen.add(name)
+            stamp = chatlog_timestamp(row.get("nOrder")) or chatlog_timestamp(row.get("nTime"))
+            if stamp is None or stamp >= start:
+                # Order and display names are irrelevant. Keep the preview because
+                # activity timestamps have only second resolution.
+                active[name] = _page_digest([{k: v for k, v in row.items() if k not in ("nickName", "NickName")}])
+        if len(batch) < FETCH_ROWS:
+            return active, offset > 0
+        offset += len(batch)
+        if offset >= MAX_SESSIONS:
+            raise WaError(RESOURCE_EXHAUSTED, "Session scan budget exceeded", reason="wechat_read_session_limit")
+
+
+def _scan_messages(name: str, time_range: str, since: int, limit: int,
+                   not_before: float | None) -> Generator[Query, list[Row], tuple[list[Row], int | None]]:
     appended_min: int | None = None
-    for name in names:
-        offset = 0
-        previous: Row | None = None
-        collected: list[Row] = []
-        pages: list[tuple[Query, bytes, int, int]] = []
-        while True:
-            query = ("/api/v1/chatlog", {"time": time_range, "talker": name, "limit": FETCH_ROWS, "offset": offset})
-            batch = yield query
-            count = len(batch)
-            seqs = [sequence(row) for row in batch]
-            last_seq = seqs[-1] if seqs else sequence(previous) if previous is not None else -1
-            pages.append((query, _page_digest(batch), count, last_seq))
-            if any(right <= left for left, right in zip(seqs, seqs[1:])):
+    offset = 0
+    previous: Row | None = None
+    collected: list[Row] = []
+    pages: list[tuple[Query, bytes, int, int]] = []
+    while True:
+        query = ("/api/v1/chatlog", {"time": time_range, "talker": name, "limit": FETCH_ROWS, "offset": offset})
+        batch = yield query
+        count = len(batch)
+        seqs = [sequence(row) for row in batch]
+        last_seq = seqs[-1] if seqs else sequence(previous) if previous is not None else -1
+        pages.append((query, _page_digest(batch), count, last_seq))
+        if any(right <= left for left, right in zip(seqs, seqs[1:])):
+            raise WaError(NOT_READY, "Message order is not monotonic", reason="wechat_read_pagination_unavailable")
+        if seqs and previous is not None:
+            if seqs[0] < sequence(previous):
                 raise WaError(NOT_READY, "Message order is not monotonic", reason="wechat_read_pagination_unavailable")
-            if seqs and previous is not None:
-                if seqs[0] < sequence(previous):
-                    raise WaError(NOT_READY, "Message order is not monotonic", reason="wechat_read_pagination_unavailable")
-                if seqs[0] == sequence(previous):
-                    first = wire_row({**batch[0], "talker": batch[0].get("talker") or name})
-                    if _page_digest([first]) != _page_digest([previous]):
-                        raise WaError(NOT_READY, "Conflicting Chatlog boundary message", reason="wechat_read_pagination_unavailable")
-                    if count == 1:
-                        raise WaError(NOT_READY, "Message pagination did not advance", reason="wechat_read_pagination_unavailable")
-                    # Chatlog can repeat exactly the preceding page's last row.
-                    # The offset still counts raw rows, including that boundary.
-                    batch, seqs = batch[1:], seqs[1:]
-            if batch:
-                previous = wire_row({**batch[-1], "talker": batch[-1].get("talker") or name})
-            for raw, seq in zip(batch, seqs):
-                stamp = chatlog_timestamp(raw.get("time"))
-                if stamp is None:
-                    stamp = chatlog_timestamp(raw.get("createTime"))
-                if seq > since and (not_before is None or stamp is None or stamp >= not_before):
-                    collected.append(wire_row({**raw, "talker": raw.get("talker") or name}))
-            offset += count
-            collected = frontier(collected, limit)
-            # A response limit is not evidence that later source pages are safe.
-            if count < FETCH_ROWS:
-                break
-            if offset >= MAX_SCANNED_ROWS:
-                raise WaError(RESOURCE_EXHAUSTED, "History scan budget exceeded", reason="wechat_read_history_limit")
-        if len(pages) > 1:
-            # Preserve every old row, but allow a short tail page to grow.
-            # Added rows must also clear the final global watermark below.
-            # These resumable drift checks are not a database snapshot.
-            for query, expected, count, last_seq in pages:
-                checked = yield query
-                if len(checked) < count or _page_digest(checked[:count]) != expected:
-                    raise WaError(NOT_READY, "Chatlog pages changed during scan", reason="wechat_read_pagination_unavailable")
-                extra = checked[count:]
-                if extra:
-                    seqs = [sequence(row) for row in extra]
-                    if (count >= FETCH_ROWS or len(checked) > FETCH_ROWS
-                            or seqs[0] <= last_seq
-                            or any(right <= left for left, right in zip(seqs, seqs[1:]))
-                            or any((row.get("talker") or name) != name for row in extra)):
-                        raise WaError(NOT_READY, "Invalid Chatlog tail append", reason="wechat_read_pagination_unavailable")
-                    appended_min = seqs[0] if appended_min is None else min(appended_min, seqs[0])
-        best = frontier(best + collected, limit)
-    if len(session_pages) > 1:
-        for query, expected in session_pages:
+            if seqs[0] == sequence(previous):
+                first = wire_row({**batch[0], "talker": batch[0].get("talker") or name})
+                if _page_digest([first]) != _page_digest([previous]):
+                    raise WaError(NOT_READY, "Conflicting Chatlog boundary message", reason="wechat_read_pagination_unavailable")
+                if count == 1:
+                    raise WaError(NOT_READY, "Message pagination did not advance", reason="wechat_read_pagination_unavailable")
+                # Chatlog can repeat exactly the preceding page's last row.
+                # The offset still counts raw rows, including that boundary.
+                batch, seqs = batch[1:], seqs[1:]
+        if batch:
+            previous = wire_row({**batch[-1], "talker": batch[-1].get("talker") or name})
+        for raw, seq in zip(batch, seqs):
+            stamp = chatlog_timestamp(raw.get("time"))
+            if stamp is None:
+                stamp = chatlog_timestamp(raw.get("createTime"))
+            if seq > since and (not_before is None or stamp is None or stamp >= not_before):
+                collected.append(wire_row({**raw, "talker": raw.get("talker") or name}))
+        offset += count
+        collected = frontier(collected, limit)
+        # A response limit is not evidence that later source pages are safe.
+        if count < FETCH_ROWS:
+            break
+        if offset >= MAX_SCANNED_ROWS:
+            raise WaError(RESOURCE_EXHAUSTED, "History scan budget exceeded", reason="wechat_read_history_limit")
+    if len(pages) > 1:
+        # Preserve every old row, but allow a short tail page to grow.
+        # Added rows must also clear the final global watermark below.
+        # These resumable drift checks are not a database snapshot.
+        for query, expected, count, last_seq in pages:
             checked = yield query
-            if _page_digest(checked) != expected:
+            if len(checked) < count or _page_digest(checked[:count]) != expected:
+                raise WaError(NOT_READY, "Chatlog pages changed during scan", reason="wechat_read_pagination_unavailable")
+            extra = checked[count:]
+            if extra:
+                seqs = [sequence(row) for row in extra]
+                if (count >= FETCH_ROWS or len(checked) > FETCH_ROWS
+                        or seqs[0] <= last_seq
+                        or any(right <= left for left, right in zip(seqs, seqs[1:]))
+                        or any((row.get("talker") or name) != name for row in extra)):
+                    raise WaError(NOT_READY, "Invalid Chatlog tail append", reason="wechat_read_pagination_unavailable")
+                appended_min = seqs[0] if appended_min is None else min(appended_min, seqs[0])
+    return collected, appended_min
+
+
+def _scan(*, time_range: str, talker: str | None, since: int, limit: int, not_before: float | None = None) -> Scan:
+    floor = datetime.fromisoformat(time_range.split("~", 1)[0]).timestamp() if not talker else 0.0
+    floor = max(floor, not_before) if not_before is not None else floor
+    sessions, multipage = (yield from _session_snapshot(floor)) if not talker else ({talker: b""}, False)
+    best: list[Row] = []
+    evidence: dict[str, tuple[int, bytes, int | None]] = {}
+    for name in sessions:
+        collected, tail = yield from _scan_messages(name, time_range, since, limit, not_before)
+        best = frontier(best + collected, limit)
+        evidence[name] = len(collected), _page_digest(collected), tail
+    if multipage:
+        for attempt in range(3):
+            latest, _ = yield from _session_snapshot(floor)
+            if latest == sessions:
+                break
+            if latest.keys() != sessions.keys() or attempt == 2:
                 raise WaError(NOT_READY, "Session pages changed during scan", reason="wechat_read_pagination_unavailable")
+            for name, activity in latest.items():
+                if activity == sessions[name]:
+                    continue
+                collected, tail = yield from _scan_messages(name, time_range, since, limit, not_before)
+                count, digest, _ = evidence[name]
+                # A bounded per-session prefix includes the first deferred row.
+                # Extending that prefix cannot hide an already scanned message.
+                if len(collected) < count or _page_digest(collected[:count]) != digest:
+                    raise WaError(NOT_READY, "Chatlog pages changed during scan", reason="wechat_read_pagination_unavailable")
+                best = frontier(best + collected[count:], limit)
+                evidence[name] = len(collected), _page_digest(collected), tail
+            sessions = latest
     result = message_page(best, limit)
     watermark = sequence(result[-1]) if result else since
-    if appended_min is not None and appended_min <= watermark:
+    if any(tail is not None and tail <= watermark for _, _, tail in evidence.values()):
         raise WaError(NOT_READY, "Chatlog tail changed the global prefix", reason="wechat_read_pagination_unavailable")
     return result
+
 
 @dataclass
 class _Checkpoint:
@@ -275,6 +290,7 @@ class ResumableReads:
             self._scans.move_to_end(key)
             checkpoint.touched = now
             deadline = now + seconds
+            completed_at_start = checkpoint.completed_requests
             while True:
                 if epoch != self._epoch:
                     raise WaError(NOT_READY, "Read context changed", reason="wechat_read_context_changed")
@@ -284,7 +300,15 @@ class ResumableReads:
                                   reason="wechat_read_catching_up", retryable=True,
                                   extra={"completed_requests": checkpoint.completed_requests, "cursor_unchanged": True})
                 path, query = checkpoint.query
-                batch = fetch(path, query, timeout_s=min(2.0, remaining))
+                message_page = path == "/api/v1/chatlog"
+                try:
+                    batch = fetch(path, query, timeout_s=remaining if message_page else min(2.0, remaining))
+                except WaError as error:
+                    if (message_page and error.reason == "wechat_read_timeout"
+                            and checkpoint.completed_requests > completed_at_start and time.monotonic() >= deadline):
+                        # Finish this slice with the same pending page and a valid checkpoint.
+                        continue
+                    raise
                 if not isinstance(batch, list) or any(not isinstance(row, dict) for row in batch):
                     raise WaError(NOT_READY, "Invalid Chatlog page", reason="wechat_read_invalid_response")
                 checkpoint.completed_requests += 1

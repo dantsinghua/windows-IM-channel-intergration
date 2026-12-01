@@ -7,7 +7,6 @@ import { env as T } from '@/testids'
 import { useEnvStore } from '@/stores/env'
 import { useSessionStore } from '@/stores/session'
 import { useAccountsStore } from '@/stores/accounts'
-import { useSettingsStore } from '@/stores/settings'
 import { systemApi } from '@/api/client'
 import ProbeTable from '@/components/ProbeTable.vue'
 import PageState from '@/components/PageState.vue'
@@ -16,7 +15,6 @@ import { KERNEL_STATE_TEXT, NET_STATE_TEXT, WSL_STATE_TEXT } from '@/i18n/zh-CN/
 const store = useEnvStore()
 const session = useSessionStore()
 const accounts = useAccountsStore()
-const settings = useSettingsStore()
 const route = useRoute()
 const router = useRouter()
 const pending = reactive({ selftest: '', probe: '', maintenance: '' })
@@ -42,26 +40,6 @@ const userAgentText = computed(() => {
   return online == null ? '状态未知' : online ? '已连接' : '未连接'
 })
 const dockerText = computed(() => store.health?.dockerd == null ? '状态未知' : store.health.dockerd ? '运行中' : '未运行')
-const linkTargets = computed(() => {
-  const rows: { name: string; target: string }[] = []
-  let mode = ''
-  let endpoint = ''
-  try {
-    const saved = JSON.parse(localStorage.getItem('qtrade.ossbox') || '{}') as { endpoint?: string; transport?: string }
-    mode = saved.transport === 'oss' || saved.transport === 'imap' ? saved.transport : ''
-    endpoint = saved.endpoint || ''
-  } catch { /* 本机还没有选定接收方式 */ }
-  const mail = settings.mailScopes.wechat
-  if (mode === 'imap' && mail?.host) rows.push({ name: '邮件中转', target: `${mail.host}:${mail.port || 993}` })
-  if (mode === 'oss' && endpoint) {
-    try {
-      const url = new URL(endpoint)
-      const port = url.port || (url.protocol === 'https:' ? '443' : '80')
-      rows.push({ name: '公网上报', target: `${url.hostname}:${port}` })
-    } catch { /* 上报地址还不是完整网址 */ }
-  }
-  return rows
-})
 const sectionTargets: Record<string, string> = {
   ws: 'network', network: 'network',
   agent: 'wsl', sqlite: 'wsl', kernel: 'wsl', wsl: 'wsl', docker: 'wsl', redroid: 'wsl', napcat: 'wsl',
@@ -95,7 +73,7 @@ async function runFlag(
   try {
     await fn()
     message.success(success)
-    await store.loadAll()
+    if (group !== 'probe') await store.loadAll()
   } catch (error) { message.error(errorMessage(error)) }
   finally {
     pending[group] = ''
@@ -128,15 +106,7 @@ function confirmFirewall(): void {
   })
 }
 async function runProbe(): Promise<void> {
-  const targets = linkTargets.value.map((row) => row.target)
-  if (!targets.length) {
-    message.info('还没有可检查的连接，请先到网络联通里配置')
-    return
-  }
-  await runFlag('probe', async () => {
-    const result = await systemApi.probe(targets)
-    store.probes = result.results
-  }, '网络检查完成')
+  await runFlag('probe', () => store.runProbe(), '网络检查完成')
 }
 async function rerunTarget(target: string): Promise<void> {
   await runFlag('probe', async () => {
@@ -148,7 +118,6 @@ async function rerunTarget(target: string): Promise<void> {
 }
 onMounted(async () => {
   await store.loadAll()
-  await settings.loadAll().catch(() => undefined)
   await focusSection()
   // 重新取最近一轮自检。一次性安装容器没有实测耗时，selftestRows 不会把它放进这张表。
   await store.loadSelftest().catch(() => undefined)
@@ -181,11 +150,12 @@ onMounted(async () => {
           <p :data-testid="T.version('winagent')">WinAgent · {{ winagentText }}</p>
           <div class="environment-state" :data-testid="T.version('winagent-user')">用户会话代理 · {{ userAgentText }}</div>
           <p data-testid="qt-local-api-state">采集 API · {{ session.apiStateText }}</p>
-          <a-button v-if="session.canStartLocalService" data-testid="qt-env-start-winagent" :loading="session.localServiceBusy" :disabled="session.localServiceBusy" @click="session.startLocalService()">启动 WinAgent 服务及会话代理</a-button>
-          <a-button data-testid="qt-local-service-refresh" :disabled="session.localServiceBusy" @click="session.refreshLocalStatus()">检查本机服务状态</a-button>
+          <a-button v-if="session.canStartLocalService" data-testid="qt-env-start-winagent" :loading="session.localServiceBusy" :disabled="session.localServiceBusy || session.localServiceChecking" @click="session.startLocalService()">启动 WinAgent 服务及会话代理</a-button>
+          <a-button data-testid="qt-local-service-refresh" :loading="session.localServiceChecking" :disabled="session.localServiceBusy || session.localServiceChecking" @click="session.checkLocalService()">检查本机服务状态</a-button>
           <p v-if="session.localServiceMessage" role="status">{{ session.localServiceMessage }}</p>
           <a-button :loading="!!pending.selftest" :data-testid="T.selfcheckRun" @click="runFlag('selftest', () => store.runSelftest(), '系统检查完成')">检查系统环境</a-button>
           <p class="qt-small qt-muted">服务、会话代理和采集 API 分别检查；未知状态不代表 Windows 用户未登录。</p>
+          <p class="qt-small qt-muted">微信消息读取异常时，请在微信账号详情重试读取。</p>
         </section>
         <section id="network" class="environment-card qt-glass">
           <span class="environment-symbol">◎</span><div class="qt-eyebrow">NETWORK / CONNECTIVITY</div><h2>网络连接</h2>
@@ -196,7 +166,6 @@ onMounted(async () => {
             <a-button :loading="pending.maintenance === 'firewall'" :disabled="!bridgeAvailable || !session.winagentOnline || !!pending.maintenance" :data-testid="T.firewallFix" @click="confirmFirewall">修复网络访问</a-button>
           </div>
           <a-button type="link" class="link-jump" @click="router.push('/mail')">去网络联通配置</a-button>
-          <p class="qt-small qt-muted">{{ linkTargets.length ? '当前检查：' + linkTargets.map((row) => row.name + ' ' + row.target).join('、') : '还没有选定接收方式。请先到「网络联通」选择公网上报或邮件中转。' }}</p>
         </section>
       </div>
       <div v-if="store.snapshot?.windows?.docker_conflict?.state === 'conflict'" class="environment-notice warning-note" :data-testid="T.dockerConflict">

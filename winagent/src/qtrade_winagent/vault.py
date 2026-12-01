@@ -19,9 +19,11 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
+from urllib.parse import unquote
 
 from .audit import Audit
 from .backends import CryptoBackend
@@ -40,6 +42,24 @@ VAULT_ENTROPY_MISSING = "VAULT_ENTROPY_MISSING"     # 02 §3.7
 def entry_name(ref: str) -> str:
     """``vault://account/qd01`` → ``account/qd01``;已是裸名则原样(与 Agent 侧 ``vault_client.vault_name`` 同语义)。"""
     return ref[8:] if ref.startswith("vault://") else ref
+
+
+def _reserved_key(ref: str) -> str:
+    """保留名比对用的归一形:反复解码百分号、去 ``vault:/`` 前缀、合并斜杠、不分大小写。只用于比对,不用于存取。"""
+    n = ref
+    for _ in range(4):
+        u = unquote(n)
+        if u == n:
+            break
+        n = u
+    n = re.sub(r"^vault:/+", "", n.strip().replace("\\", "/"), flags=re.IGNORECASE)
+    return re.sub(r"/+", "/", n).strip("/").casefold()
+
+
+def is_reserved_entry(name: str, reserved: Iterable[str]) -> bool:
+    """WinAgent 自身令牌条目(05 §2.2.2 ``winagent`` 类):经 HTTP 只许安装器写,谁都不许读、删(服务内部直调不受限)。"""
+    key = _reserved_key(name)
+    return any(key == _reserved_key(r) for r in reserved)
 
 
 def blob_relpath(name: str) -> str:

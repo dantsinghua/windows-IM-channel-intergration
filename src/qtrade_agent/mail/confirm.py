@@ -13,14 +13,14 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from .catalog import Catalog
-from .command_validation import stored_command_args
-from .codes import (ACCEPTED, AUDIT_CONFIRM_APPROVED, AUDIT_CONFIRM_ARGS_MISMATCH, AUDIT_CONFIRM_EXPIRED,
+from .command_validation import stored_command_args, stored_mail
+from .codes import (AUDIT_CONFIRM_APPROVED, AUDIT_CONFIRM_ARGS_MISMATCH, AUDIT_CONFIRM_EXPIRED,
                     AUDIT_CONFIRM_REJECTED, CONFIRM_EXPIRED, CONFIRM_REQUIRED, OP_DENIED,
                     REASON_ARGS_TAMPERED, REASON_REJECTED)
 from .config import MailConfig
 from .ingest import MailIngest, PendingCommand
 from .mail_store import MailStore
-from .parser import ParsedMail, parse_command_body
+from .parser import parse_command_body
 from .routes import RouteTable
 from .sign import args_digest
 
@@ -68,22 +68,25 @@ class PendingConfirms:
         if transport not in CONFIRM_TRANSPORTS:
             return ConfirmOutcome(False, 403, "FORBIDDEN", "confirm_transport_denied", inbox_id)   # 承重墙
         now = self.clock()
-        if not self.ms.confirm_claim(inbox_id, new_status=ACCEPTED, reason=None, now_ms=now):
-            return self._expired_or_gone(inbox_id, actor=actor, now=now)
         row = self.ms.inbox_get(inbox_id)
-        if row is None:
-            return ConfirmOutcome(False, 404, "TARGET_NOT_FOUND", "inbox_gone", inbox_id)
+        if row is None or row["status"] != CONFIRM_REQUIRED or (row["confirm_expires_ms"] or 0) <= now:
+            return self._expired_or_gone(inbox_id, actor=actor, now=now)
         # 🔴 R6-22:approve 执行时的参数来源 = **重解析已验签的 body_text**;执行前复算 digest 必须与落库值相等(防库被改)
-        item, digest = self._rebuild(row)
+        try:
+            item, digest = self._rebuild(row)
+        except (KeyError, TypeError, ValueError):
+            item, digest = None, ""
         if item is None or digest != (row.get("args_digest") or ""):
-            self.ms.inbox_update(inbox_id, status=OP_DENIED,
-                                 reason=REASON_ARGS_TAMPERED + "approve 前复算 args_digest 与落库值不等")
+            if not self.ms.confirm_claim(inbox_id, new_status=OP_DENIED, now_ms=self.clock(),
+                                         reason=REASON_ARGS_TAMPERED + "approve 前复算 args_digest 与落库值不等"):
+                return self._expired_or_gone(inbox_id, actor=actor, now=self.clock())
             self.store.insert_audit(kind="system", transport=_AUDIT_TRANSPORT[transport], actor=actor,
                                     action=AUDIT_CONFIRM_ARGS_MISMATCH, account_id=row.get("account_id"),
                                     result_code="INTERNAL",
                                     detail={"inbox_id": inbox_id, "args_digest": row.get("args_digest")}, now_ms=now)
             return ConfirmOutcome(False, 500, "INTERNAL", "args_digest_mismatch", inbox_id)
-        self.ingest.pending.append(item)
+        if not self.ingest.admit_command(item, approved=row):
+            return self._expired_or_gone(inbox_id, actor=actor, now=self.clock())
         self.store.insert_audit(kind="system", transport=_AUDIT_TRANSPORT[transport], actor=actor, action=AUDIT_CONFIRM_APPROVED,
                                 account_id=row.get("account_id"), result_code="OK",
                                 detail={"inbox_id": inbox_id, "op": row.get("op")}, now_ms=now)
@@ -135,16 +138,13 @@ class PendingConfirms:
             return None, ""
         pc, cap, args = rebuilt
         digest = args_digest(args)
-        route = next((r for r in self.routes.routes if r.id == row.get("route_id")), None) \
-            or self.routes.lookup(None, None)
+        route = next((r for r in self.routes.routes if r.id == row.get("route_id")), None)
         if route is None:
             return None, digest
-        parsed_stub = ParsedMail(rfc_message_id=row.get("rfc_message_id"), from_addr=row.get("from_addr") or "",
-                                 to_addrs="", subject=row.get("subject") or "", date_ms=row.get("date_ms"),
-                                 body_text=row.get("body_text") or "")
-        cmd = self.ingest._build_command(pc, args, str(row.get("idempotency_key") or ""), parsed_stub, cap)
+        original = stored_mail(row)
+        cmd = self.ingest._build_command(pc, args, str(row.get("idempotency_key") or ""), original, cap)
         item = PendingCommand(inbox_id=int(row["id"]), command=cmd, route=route, parsed=pc,
-                              reply_to=row.get("from_addr") or "", in_reply_to=row.get("rfc_message_id"))
+                              reply_to=original.from_addr, in_reply_to=original.rfc_message_id)
         return item, digest
 
 

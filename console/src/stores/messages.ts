@@ -39,6 +39,7 @@ export const useMessagesStore = defineStore('messages', () => {
   const eventFlags = ref<Record<string, EventFlags>>({})
   const mediaUrls = ref<Record<string, string>>({})
   const exportJobId = ref<string | null>(null)
+  const exportBusy = ref(false)
   const messageSeq = new Map<string, number>()
   const messageRevision = new Map<string, number>()
   const refreshRequests = new Map<string, number>()
@@ -53,7 +54,7 @@ export const useMessagesStore = defineStore('messages', () => {
   let sessionGeneration = 0
   let sessionPending = false
   let sessionPage: Promise<void> | undefined
-  let eventsBound = false
+  let unbindEvents: (() => void) | undefined
 
   function queryKey(): string {
     return JSON.stringify([filter.value, selectedSessionId.value])
@@ -296,18 +297,54 @@ export const useMessagesStore = defineStore('messages', () => {
     }
   }
 
-  function bindEvents(): void {
-    if (eventsBound) return
-    eventsBound = true
+  function releaseView(): void {
+    searchRequest += 1
+    queryGeneration += 1
+    sessionGeneration += 1
+    sessionPending = false
+    sessionPage = undefined
+    sessionsCursor.value = null
+    sessions.value = []
+    nextCursor.value = null
+    cursorContext = undefined
+    items.value = []
+    selectedId.value = null
+    newCount.value = 0
+    eventFlags.value = {}
+    mediaUrls.value = {}
+    error.value = null
+    loading.value = false
+    messageSeq.clear()
+    messageRevision.clear()
+    refreshRequests.clear()
+    completedTraces.clear()
+    canonicalMessages.clear()
+    clearResults()
+  }
+
+  function bindEvents(): () => void {
+    if (unbindEvents) return unbindEvents
     const events = useEventsStore()
-    events.on('message', (ev) => applyMessageEvent(ev as QtEvent<Message>))
-    events.on('command_done', (ev) => applyCommandDone(ev as QtEvent<{ trace_id?: string }>))
-    watch(() => events.connected, (connected, wasConnected) => {
+    const offMessage = events.on('message', (ev) => applyMessageEvent(ev as QtEvent<Message>))
+    const offDone = events.on('command_done', (ev) => applyCommandDone(ev as QtEvent<{ trace_id?: string }>))
+    const offConnected = watch(() => events.connected, (connected, wasConnected) => {
       if (connected && !wasConnected) {
         for (const key of new Set(items.value.map(traceKey))) invalidateResult(key)
         for (const m of items.value) refreshReceipt(m)
       }
     })
+    events.setMessagesSubscribed(true)
+    const dispose = () => {
+      if (unbindEvents !== dispose) return
+      unbindEvents = undefined
+      offConnected()
+      offMessage()
+      offDone()
+      events.setMessagesSubscribed(false)
+      releaseView()
+    }
+    unbindEvents = dispose
+    return dispose
   }
 
   function flagsOf(id: string): EventFlags {
@@ -327,7 +364,7 @@ export const useMessagesStore = defineStore('messages', () => {
 
   return {
     sessions, sessionsCursor, sessionKeyword, selectedSessionId, filter, items, nextCursor, loading, error,
-    newCount, selectedId, eventFlags, mediaUrls, exportJobId, messageResults,
+    newCount, selectedId, eventFlags, mediaUrls, exportJobId, exportBusy, messageResults,
     selected, qTooShort, filteredSessions,
     loadSessions, search, applyMessageEvent, applyCommandDone, refreshMessage, loadResult, bindEvents, flagsOf, lateText, isExternal, matchesFilter,
   }

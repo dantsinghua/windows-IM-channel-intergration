@@ -6,8 +6,8 @@ import { message } from 'ant-design-vue'
 import { msg as T } from '@/testids'
 import { useMessagesStore } from '@/stores/messages'
 import { useAccountsStore } from '@/stores/accounts'
-import { useEventsStore } from '@/stores/events'
-import { messagesApi } from '@/api/client'
+import { useJobsStore } from '@/stores/jobs'
+import { exportsApi, messagesApi } from '@/api/client'
 import PageState from '@/components/PageState.vue'
 import ChannelTag from '@/components/ChannelTag.vue'
 import JobProgress from '@/components/JobProgress.vue'
@@ -18,17 +18,20 @@ import type { Account, Job, Message } from '@/api/types'
 import { displaySender } from './senderLabel'
 const store = useMessagesStore()
 const accounts = useAccountsStore()
-const events = useEventsStore()
+const jobs = useJobsStore()
 const route = useRoute()
 const detailOpen = ref(false)
 const datesOpen = ref(false)
-const exportJob = ref<string | null>(null)
+const EXPORT_FORMAT = 'csv'
+const exportJob = computed(() => store.exportJobId ? jobs.byId[store.exportJobId] : undefined)
+const exportDisabled = computed(() => store.exportBusy || (!!store.exportJobId && !jobs.isTerminal(exportJob.value)))
 const mediaUrl = ref('')
 const mediaKind = ref('')
 let previewGeneration = 0
 let previewController: AbortController | undefined
 let detailController: AbortController | undefined
 let unmounted = false
+let unbindEvents: (() => void) | undefined
 const selected = computed(() => store.selected)
 const types = [{value:'text',label:'文字'},{value:'image',label:'图片'},{value:'voice',label:'语音'},{value:'file',label:'文件'},{value:'video',label:'视频'},{value:'system',label:'系统通知'}]
 const selectedAccount = computed(() => accounts.items.find(a => a.id === store.filter.account_id))
@@ -117,15 +120,46 @@ watch(() => JSON.stringify([detailOpen.value, selected.value?.account_id, select
 async function selectSession(id: string | null): Promise<void> { store.selectedSessionId = id; await search() }
 async function changeAccount(id?: string): Promise<void> { store.filter.account_id=id; store.selectedSessionId=null; await Promise.all([store.loadSessions(),search()]) }
 async function startExport(): Promise<void> {
-  try { const r=await messagesApi.export({fmt:'csv',with_media:'none',filter:{...store.filter,...(store.selectedSessionId ? {session_id:store.selectedSessionId} : {})}}); exportJob.value=r.job_id }
-  catch(e) { message.error(errorMessage(e)) }
+  if (exportDisabled.value) return
+  store.exportBusy = true
+  try {
+    const previousJob = store.exportJobId
+    const filter = { ...store.filter, ...(store.selectedSessionId ? { session_id: store.selectedSessionId } : {}) }
+    const { job_id: id } = await messagesApi.export({ fmt: EXPORT_FORMAT, with_media: 'none', filter })
+    store.exportJobId = id
+    if (previousJob && previousJob !== id) jobs.clear(previousJob)
+    jobs.track(id)
+  } catch (e) { message.error(errorMessage(e)) }
+  finally { store.exportBusy = false }
 }
-async function onExportDone(job: Job): Promise<void> {
-  exportJob.value=null
-  if(job.state!=='succeeded'){message.error('导出未完成，请重试');return}
-  if(!window.qt){message.info('导出已完成，请在机器人采集终端保存文件');return}
-  try { await window.qt.files.saveAs(`messages-${Date.now()}.zip`,'application/zip',String(job.result?.download_url ?? '')) }
-  catch (e) { message.error(e instanceof Error ? e.message : '文件保存未完成，请重新导出') }
+function clearExport(id: string): void {
+  if (store.exportJobId !== id) return
+  store.exportJobId = null
+  jobs.clear(id)
+}
+async function saveExport(id: string): Promise<void> {
+  if (unmounted || store.exportBusy || store.exportJobId !== id) return
+  const files = window.qt?.files
+  if (!files) { message.info('导出已完成，请在机器人采集终端保存文件'); return }
+  store.exportBusy = true
+  try {
+    const { blob } = await exportsApi.file(id)
+    if (!blob) throw new Error('导出文件尚未就绪，请稍后保存。')
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    if (unmounted || store.exportJobId !== id) return
+    const result = await files.saveAs(`messages-${Date.now()}.${EXPORT_FORMAT}`, 'text/csv', bytes)
+    if (result.saved) clearExport(id)
+  } catch (e) { if (!unmounted) message.error(errorMessage(e)) }
+  finally { store.exportBusy = false }
+}
+function onExportDone(job: Job): void {
+  if (store.exportJobId !== job.job_id) return
+  if (job.state === 'succeeded') {
+    void saveExport(job.job_id)
+  } else {
+    clearExport(job.job_id)
+    message.error('导出未完成，请重试')
+  }
 }
 async function openMedia(sha: string,kind: string): Promise<void> {
   cancelPreview()
@@ -156,19 +190,32 @@ async function downloadMedia(sha: string): Promise<void> {
 }
 function applyRoute(): void { if(typeof route.query.account_id==='string'){store.filter.account_id=route.query.account_id;store.selectedSessionId=null} }
 watch(()=>route.query.account_id,async()=>{applyRoute();await Promise.all([store.loadSessions(),search()])})
-onMounted(async()=>{applyRoute();if(!accounts.items.length)await accounts.load();await store.loadSessions().catch(()=>undefined);await store.search(true)})
-onUnmounted(()=>{unmounted=true;events.narrowMessages([]);cancelDetail();clearTimeout(highlightTimer)})
+onMounted(async () => {
+  unbindEvents = store.bindEvents()
+  applyRoute()
+  if (!accounts.items.length) await accounts.load()
+  if (unmounted) return
+  await store.loadSessions().catch(() => undefined)
+  if (!unmounted) await store.search(true)
+})
+onUnmounted(() => {
+  unmounted = true
+  unbindEvents?.()
+  cancelDetail()
+  clearTimeout(highlightTimer)
+})
 </script>
 <template>
   <div class="qt-page messages-page">
-    <header class="qt-page-heading"><div><span class="qt-eyebrow">MESSAGE ARCHIVE</span><h1>历史消息</h1><p>{{ selectedAccount ? `${loggedInName(selectedAccount)} 的消息记录` : '按账号或关键词，找到每一段对话。' }}</p></div><a-button :data-testid="T.export" @click="startExport">导出查询结果</a-button></header>
+    <header class="qt-page-heading"><div><span class="qt-eyebrow">MESSAGE ARCHIVE</span><h1>历史消息</h1><p>{{ selectedAccount ? `${loggedInName(selectedAccount)} 的消息记录` : '按账号或关键词，找到每一段对话。' }}</p></div><a-button :data-testid="T.export" :disabled="exportDisabled" @click="startExport">导出查询结果</a-button></header>
     <div class="message-workspace">
       <aside class="sessions qt-glass"><div class="session-title">会话 <span>{{ store.sessions.length }}</span></div><a-input v-model:value="store.sessionKeyword" :data-testid="T.sessionSearch" placeholder="搜索已加载会话" allow-clear><template #prefix><QtIcon name="search" :size="15" /></template></a-input><div class="slist" :data-testid="T.sessionList"><button class="sitem all" :class="{active:!store.selectedSessionId}" :data-testid="T.sessionAll" @click="selectSession(null)"><QtIcon name="msg" :size="18" /><span>全部会话</span></button><button v-for="s in store.filteredSessions" :key="s.id" class="sitem" :class="{active:store.selectedSessionId===s.id}" :data-testid="T.session(s.id)" @click="selectSession(s.id)"><span class="session-avatar">{{ s.name.slice(0,1) }}</span><span class="session-info"><strong>{{ s.name }}</strong><small>{{ accountName(s.account_id) }}</small></span><span v-if="s.unread" class="unread">{{ s.unread }}</span></button></div><a-button v-if="store.sessionsCursor" block size="small" @click="store.loadSessions(true)">更多会话</a-button><span class="session-note">搜索范围为已加载的会话</span></aside>
       <main class="message-main qt-surface">
         <div class="search-row"><a-input v-model:value="store.filter.q" :data-testid="T.filter('q')" placeholder="搜索消息内容，至少 3 个字" allow-clear @press-enter="search"><template #prefix><QtIcon name="search" :size="17" /></template></a-input><a-button type="primary" :data-testid="T.search" :loading="store.loading" @click="search">查询</a-button></div>
         <div class="filter-row"><a-select class="account-filter" :value="store.filter.account_id" :data-testid="T.filter('account')" allow-clear placeholder="全部账号" :options="accountOptions" @change="(v:any)=>changeAccount(v)"/><a-select v-model:value="store.filter.dir" :data-testid="T.filter('dir')" allow-clear placeholder="全部方向" :options="[{value:'in',label:'收到的消息'},{value:'out',label:'发出的消息'}]"/><a-select v-model:value="store.filter.type" :data-testid="T.filter('type')" allow-clear placeholder="全部类型" :options="types"/><button class="time-toggle" :aria-expanded="datesOpen" @click="datesOpen=!datesOpen"><QtIcon name="clock" :size="15" />时间范围</button></div>
         <div v-if="datesOpen" class="date-row"><a-input :value="isoToLocalDateTime(store.filter.since)" @update:value="store.filter.since = localDateTimeToIso($event)" :data-testid="T.filter('since')" type="datetime-local" aria-label="开始时间"/><span>至</span><a-input :value="isoToLocalDateTime(store.filter.until)" @update:value="store.filter.until = localDateTimeToIso($event)" :data-testid="T.filter('until')" type="datetime-local" aria-label="结束时间"/></div>
-        <p v-if="store.qTooShort" class="qt-warn" :data-testid="T.qHint">请输入至少 3 个字后查询</p><JobProgress :job-id="exportJob" :testid="T.exportProgress" :cancel-testid="T.exportCancel" @done="onExportDone"/>
+        <p v-if="store.qTooShort" class="qt-warn" :data-testid="T.qHint">请输入至少 3 个字后查询</p><JobProgress :job-id="store.exportJobId" :testid="T.exportProgress" :cancel-testid="T.exportCancel" retain-on-unmount @done="onExportDone"/>
+        <a-button v-if="exportJob?.state === 'succeeded'" :loading="store.exportBusy" @click="saveExport(exportJob.job_id)">保存导出文件</a-button>
         <div class="list-heading"><span>消息记录</span><span>已加载 {{ store.items.length }} 条{{ store.nextCursor ? ' · 还有更多' : '' }}</span></div>
         <button v-if="store.newCount" class="new-messages" :data-testid="T.newBanner" @click="store.search(true)">{{ store.newCount }} 条新消息 · 刷新列表</button>
         <PageState :loading="store.loading&&!store.items.length" :error="store.error" :empty="!store.loading&&!store.items.length" empty-text="没有找到消息，试试其他关键词或时间范围" @retry="search"><div ref="listEl" class="msglist" :data-testid="T.list"><button v-for="m in store.items" :key="m.id" class="mrow" :class="{revoked:m.revoked,active:store.selectedId===m.id,'jump-highlight':highlightId===m.id}" :data-testid="T.row(m.id)" @click="openDetail(m)"><span class="message-avatar" :class="m.channel">{{ senderText(m).slice(0,1) }}</span><div class="message-body"><div class="message-title"><strong>{{ senderText(m) }}</strong><ChannelTag :channel="m.channel"/><span class="message-direction">{{ m.dir==='in' ? '接收' : '发送' }}</span><span class="message-state" :class="m.state.toLowerCase()">{{ stateText(m) }}</span><time>{{ time(m.ts) }}</time></div><div v-if="m.reply" class="msg-reply" :class="{unparsed:m.reply.state==='unparsed'}" :data-testid="T.rowReply(m.id)" :title="replyText(m)"><span v-if="replyTarget(m)" class="msg-reply-jump" role="button" tabindex="0" :data-testid="T.rowReplyJump(m.id)" @click.stop="jumpToReply(m)" @keydown.enter.stop.prevent="jumpToReply(m)" @keydown.space.stop.prevent="jumpToReply(m)"><span class="msg-reply-text">{{ replyText(m) }}</span></span><span v-else class="msg-reply-text">{{ replyText(m) }}</span><small v-if="m.reply.state==='ok'" class="msg-reply-note">摘要可能不完整</small></div><p>{{ m.revoked ? '此消息已撤回' : m.text || `[${types.find(t=>t.value===m.type)?.label||m.type}]` }}</p><div v-if="resultText(m)" class="message-error">{{ resultText(m) }}</div><div class="message-meta"><span>{{ m.session.name }}</span><span>·</span><span>{{ accountName(m.account_id) }}</span><span v-if="store.lateText(m.id)" :data-testid="T.rowLate(m.id)" class="meta-warning">{{ store.lateText(m.id) }}</span><span v-if="store.isExternal(m.id)" :data-testid="T.rowOriginExternal(m.id)">外部来源</span><span v-if="m.needs_review" :data-testid="T.rowOcrReview(m.id)" class="meta-warning">需复核</span></div></div><QtIcon name="chevron" :size="15"/></button></div><div class="list-footer"><span>按消息时间排序</span><a-button v-if="store.nextCursor" :loading="store.loading" @click="store.search(false)">加载更多消息</a-button><span v-else>已显示全部查询结果</span></div></PageState>

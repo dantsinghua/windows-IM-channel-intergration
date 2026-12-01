@@ -14,7 +14,7 @@ from typing import Any, Callable, Optional
 
 from .backends import MailAuthError, SmtpPermanentError, SmtpTemporaryError
 from .codes import (
-    MAIL_ALERT_CODES, MAIL_AUTH_FAILED, MAIL_OUTBOX_DEAD, MAIL_SMTP_FAILING, RECEIPT_SENT,
+    MAIL_ALERT_CODES, MAIL_AUTH_FAILED, MAIL_OUTBOX_DEAD, MAIL_SMTP_FAILING,
 )
 from .config import MailConfig
 from .headers import build_headers
@@ -129,7 +129,7 @@ class MailSender(SendQueue):
             self.alerts.resolve(MAIL_SMTP_FAILING, subject=f"smtp:{host}")
         if row.get("kind") == "receipt" and row.get("ref_inbox_id"):
             # §2.3.5 状态流转:DONE → RECEIPT_SENT(回执真的发出去了才改)
-            self.ms.inbox_update(int(row["ref_inbox_id"]), status=RECEIPT_SENT)
+            self.ms.inbox_receipt_sent(int(row["ref_inbox_id"]), row["dedup_key"])
 
     def _retry(self, row: dict[str, Any], err: str, now: int, *, host: str = "") -> None:
         attempts = int(row.get("attempts") or 0) + 1

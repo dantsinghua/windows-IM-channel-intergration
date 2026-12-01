@@ -195,18 +195,25 @@ class QidianPoller:
             gated = 0
             n_unknown = 0
             gated_detail: dict[str, list[int]] = {}       # 表名 → [min_time, max_time, n](WARNING 用,R6-51)
+            requests = {}
             for t in todo:
+                cur = self.store.cursor_get(acct.id, "qidian_rowid:" + st.table_map[t])
+                if cur is not None:                  # 还没建水位的表留给全量轮的 ③
+                    requests[t] = cur.value_int or 0, cur.value_json().get("last_uniseq")
+            reader = getattr(db, "rows_for_poll", None)
+            if callable(reader):
+                batches = reader(requests)
+            else:
+                def local_batches():
+                    for table, (last, expected) in requests.items():
+                        # 水位行须仍存在并具有原 uniseq，库重建后从 0 重扫。
+                        if last > 0 and (expected is None or db.uniseq_at(table, last) != expected):
+                            last = 0
+                        yield table, db.rows_after(table, last)
+                batches = local_batches()
+            for t, rows in batches:
                 nid = st.table_map[t]
                 kind = "group" if nid.startswith("g_") else "private"
-                cur = self.store.cursor_get(acct.id, "qidian_rowid:" + nid)
-                if cur is None:
-                    continue                        # 还没建水位的表留给全量轮的 ③
-                last = cur.value_int or 0
-                if last > 0:
-                    u = db.uniseq_at(t, last)       # 水位自检:水位那一行还在、且还是同一条消息吗?
-                    if u is None or cur.value is None or u != cur.value_json().get("last_uniseq"):
-                        last = 0                    # 库被重建/该表被清/游标缺 last_uniseq → 本表从 0 重扫
-                rows = db.rows_after(t, last)
                 if not rows:
                     continue                        # 没有新行:水位不动
                 msgs = []
@@ -283,10 +290,12 @@ class QidianPoller:
         since = self.clock() // 1000 - self.cfg.qidian.gap_window_days * 86400
         gaps = []
         try:
-            for t, nid in st.table_map.items():
-                if not nid.startswith("g_"):
-                    continue                        # 只对群
-                s = db.group_gap_stats(t, since)
+            tables = [t for t, nid in st.table_map.items() if nid.startswith("g_")]
+            batch_stats = getattr(db, "gap_stats_for_tables", None)
+            stats = batch_stats(tables, since) if callable(batch_stats) else (
+                (t, db.group_gap_stats(t, since)) for t in tables)
+            for t, s in stats:
+                nid = st.table_map[t]
                 if s is None:
                     continue
                 missing = s.mx - s.mn + 1 - s.cnt

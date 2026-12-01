@@ -98,7 +98,7 @@ Describe 'INST-03 WSUS must only block when feature payload is needed' {
 Describe 'INST-05 desktop absence and failed identity query are distinct' {
     BeforeEach {
         Mock -ModuleName QTrade.Native Get-Process {
-            if ($Id) { return [pscustomobject]@{Id=$Id;SessionId=7;ProcessName='powershell'} }
+            if ($PesterBoundParameters.ContainsKey('Id')) { return [pscustomobject]@{Id=$PesterBoundParameters['Id'];SessionId=7;ProcessName='powershell'} }
             @([pscustomobject]@{Id=901;SessionId=7;ProcessName='explorer'})
         }
         Mock -ModuleName QTrade.Native Get-CimInstance { throw 'fixture CIM denied' }
@@ -108,13 +108,18 @@ Describe 'INST-05 desktop absence and failed identity query are distinct' {
         { Get-QtInteractiveUserSid } | Should -Throw '*INTERACTIVE_USER_SID_QUERY_FAILED*'
     }
     It 'rejects empty SID even with successful CIM transport' {
-        Mock -ModuleName QTrade.Native Get-CimInstance { [pscustomobject]@{ProcessId=901} }
+        Mock -ModuleName QTrade.Native Get-CimInstance {
+            # Invoke-CimMethod -InputObject only binds a real CimInstance; a client-side instance never touches WMI.
+            $owner = [Microsoft.Management.Infrastructure.CimInstance]::new('Win32_Process')
+            $owner.CimInstanceProperties.Add([Microsoft.Management.Infrastructure.CimProperty]::Create('ProcessId', [uint32]901, [Microsoft.Management.Infrastructure.CimFlags]::None))
+            $owner
+        }
         Mock -ModuleName QTrade.Native Invoke-CimMethod { [pscustomobject]@{ReturnValue=0;Sid=''} }
         { Get-QtInteractiveUserSid } | Should -Throw '*INTERACTIVE_USER_SID_QUERY_FAILED*'
     }
     It 'preserves confirmed unattended absence' {
         Mock -ModuleName QTrade.Native Get-Process {
-            if ($Id) { return [pscustomobject]@{Id=$Id;SessionId=7;ProcessName='powershell'} }
+            if ($PesterBoundParameters.ContainsKey('Id')) { return [pscustomobject]@{Id=$PesterBoundParameters['Id'];SessionId=7;ProcessName='powershell'} }
             @()
         }
         Get-QtInteractiveUserSid | Should -BeNullOrEmpty

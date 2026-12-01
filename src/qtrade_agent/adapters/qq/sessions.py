@@ -28,6 +28,7 @@ class QQSession:
     events_seen: dict[str, int] = field(default_factory=dict)
     native_identity: Optional[tuple[str, int]] = None
     generation: object = field(default_factory=object, repr=False)
+    closing: bool = False
 
 
 def default_transport_factory(acct: Account) -> OneBotTransport:
@@ -37,7 +38,8 @@ def default_transport_factory(acct: Account) -> OneBotTransport:
 class QQSessions:
     # ------------------------------------------------------------------ 生命周期
     def session_of(self, account_id: str) -> Optional[QQSession]:
-        return self._sessions.get(account_id)
+        session = self._sessions.get(account_id)
+        return session if session is not None and not session.closing else None
 
     def ws_url_for(self, acct: Account) -> str:
         """00 §3 / 02 §2.2.4 端口推导:``ws = 16100 + NN``(不查表、不随机)。"""
@@ -55,16 +57,29 @@ class QQSessions:
             sess = self._sessions.get(acct.id)
             if (sess is not None and (requested_generation is None or requested_generation is sess.generation)
                     and (acct.self_uid is None or acct.self_uid == sess.acct.self_uid)):
-                self._sessions.pop(acct.id)
-                await sess.client.close()
+                await self._close_session_locked(acct.id, sess)
+
+    async def _close_session_locked(self, aid: str, session: QQSession) -> None:
+        session.closing = True
+        await session.client.close()
+        self._sessions.pop(aid)
 
     async def close(self) -> None:
-        for aid in list(self._sessions):
-            await self._sessions.pop(aid).client.close()
+        async def close_session(aid, session):
+            async with self._session_locks.setdefault(aid, asyncio.Lock()):
+                if self._sessions.get(aid) is session:
+                    await self._close_session_locked(aid, session)
+
+        results = await asyncio.gather(
+            *(close_session(aid, session) for aid, session in self._sessions.items()),
+            return_exceptions=True,
+        )
+        if any(isinstance(result, BaseException) for result in results):
+            raise RuntimeError("QQ_SESSIONS_CLOSE_FAILED")
 
     def _session_identity(self, sess: QQSession, acct: Optional[Account] = None) -> Optional[tuple[str, int]]:
         """Only the current connection for the unique active native identity may read or write."""
-        if self._sessions.get(sess.acct.id) is not sess or sess.acct.extra.get("login_pending"):
+        if self.session_of(sess.acct.id) is not sess or sess.acct.extra.get("login_pending"):
             return None
         uid = sess.acct.self_uid
         if not uid or (acct is not None and (acct.id != sess.acct.id or acct.self_uid != uid)):
@@ -87,7 +102,7 @@ class QQSessions:
     # ------------------------------------------------------------------ get_state
     async def get_state(self, acct: Account) -> str:
         """00 §8.1 状态。连不上 / 查不到就**沿用库里的状态**——掉线判定归 04 H08(``health.py``),适配器不擅自改状态(D-2)。"""
-        sess = self._sessions.get(acct.id)
+        sess = self.session_of(acct.id)
         if sess is None:
             return acct.state
         identity = self._session_identity(sess, acct)
@@ -129,7 +144,7 @@ class QQSessions:
 
         补拉行的 ``received_ms`` 自然晚于 ``ts_ms``(02 §2.8.1 原话);撤回由后续 ``revoked`` 更新覆盖。
         """
-        sess = self._sessions.get(acct.id)
+        sess = self.session_of(acct.id)
         if sess is None or self._session_identity(sess, acct) is None:
             return 0
         return await self._backfill_session(sess)
@@ -186,7 +201,8 @@ class QQSessions:
                 if seq is not None and (top is None or seq > top):
                     top = seq
             cursor = CursorUpdate(acct.id, f"onebot_seq:{native}", top, native_account_uid=identity[0]) if top is not None else None
-            results = self.events.ingest_batch(messages, cursor, now_ms=self.clock(), late_after_s=self.cfg.messages.late_after_s)
+            results = await self.events.ingest_batch_async(messages, cursor, now_ms=self.clock(),
+                late_after_s=self.cfg.messages.late_after_s, native_scope=(acct.id, *identity))
             total += sum(1 for inserted, changed, _ in results if inserted or changed)
         sess.backfilled += total
         return total

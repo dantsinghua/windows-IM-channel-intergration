@@ -76,6 +76,47 @@ def private_ipv4(value: Any) -> Optional[str]:
     return None
 
 
+# lan_remote 里任何一处出现即拒:引号(含 PowerShell 认作引号的 U+2018~U+201F)、语句分隔、换行、展开、转义
+_LAN_REMOTE_BAD_CHARS = frozenset("'\";\r\n$`") | frozenset(chr(c) for c in range(0x2018, 0x2020))
+
+
+def lan_remote_cidrs(value: Any) -> str:
+    """#17 ``lan_remote`` = 01 L766 / 04 L398 的「CIDR 白名单」→ 逗号连接的规范串(各项保持原文)。
+
+    收单个字符串、逗号分隔字符串或字符串数组;每项须是 IPv4 地址或 IPv4 CIDR(``ipaddress`` 严格解析,主机位不得置位)。
+    拒:``/0``、``0.0.0.0``、``Any``/``LocalSubnet`` 等关键字、IPv6、空值与空项、非字符串、掩码写法、含 ``_LAN_REMOTE_BAD_CHARS``。
+    """
+    def bad(why: str) -> WaError:
+        return WaError(INVALID_ARGS, f"lan_remote 不合法:{why}", reason="bad_lan_remote")
+
+    if isinstance(value, str):
+        items: list[Any] = value.split(",")
+    elif isinstance(value, list) and value:
+        items = value
+    else:
+        raise bad("须为 CIDR 字符串或非空字符串数组")
+    out: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            raise bad("数组元素须为字符串")
+        if any(c in _LAN_REMOTE_BAD_CHARS for c in item):
+            raise bad("含引号、分号、换行、$ 或反引号")
+        text = item.strip(" ")
+        if not text or not text.isascii():
+            raise bad("含空项或非 ASCII 字符")
+        _, slash, prefix = text.partition("/")
+        if slash and not prefix.isdigit():
+            raise bad(f"{text} 的前缀须为 1~32 的整数")
+        try:
+            net = ipaddress.IPv4Network(text, strict=True)
+        except ValueError:
+            raise bad(f"{text} 不是 IPv4 地址或 CIDR") from None
+        if net.prefixlen == 0 or net.network_address.is_unspecified:
+            raise bad("不允许 /0 或 0.0.0.0(等同放行任意地址)")
+        out.append(text)
+    return ",".join(out)
+
+
 @dataclass
 class ProbeTargetSpec:
     target: str
@@ -276,18 +317,22 @@ class NetProbe(ProbeRecords):
         return FirewallRuleSpec(name=self._ncfg.firewall_rule_winagent, program=self._svc_exe, local_port=self._port,
                                 interface_alias=alias, remote_address=subnet)
 
-    def firewall_ensure(self, *, lan: bool = False, lan_remote: Optional[str] = None) -> dict[str, Any]:
+    def firewall_ensure(self, *, lan: bool = False, lan_remote: Any = None) -> dict[str, Any]:
         """#17:幂等建/更新 ``QTrade-WinAgent-17610-from-WSL``;``{lan:true}`` 时另建 ``QTrade-Agent-17600-LAN``。
 
         返回 ``{created|updated|unchanged|blocked_by_policy, rule_name, remote_address}``(04 §2.6.3 逐字)。
+        ``lan_remote`` 在动任何规则之前校验(``lan:false`` 时传了也校验);``lan:true`` 缺 ``lan_remote`` 不退回默认网段。
         """
+        remote = None if lan_remote is None else lan_remote_cidrs(lan_remote)
+        if lan and remote is None:
+            raise WaError(INVALID_ARGS, "开局域网访问必须给 lan_remote(CIDR 白名单)", reason="bad_lan_remote")
         spec = self._rule_spec()
         result = self._fw.put_rule(spec)
         out: dict[str, Any] = {"result": result, "rule_name": spec.name, "remote_address": spec.remote_address}
-        if lan:
+        if lan and remote:
             lan_spec = FirewallRuleSpec(name=self._ncfg.firewall_rule_agent_lan, program=self._svc_exe,
                                         local_port=self._agent_port, interface_alias=spec.interface_alias,
-                                        remote_address=lan_remote or self._ncfg.wsl_subnet_fallback)
+                                        remote_address=remote)
             out["lan"] = {"result": self._fw.put_rule(lan_spec), "rule_name": lan_spec.name,
                           "remote_address": lan_spec.remote_address}
         if result == "blocked_by_policy":

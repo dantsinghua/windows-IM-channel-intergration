@@ -42,19 +42,21 @@ class SendQueue:
             return None
         return route
 
-    def _enqueue(self, *, kind: str, route: MailRoute, rendered: RenderedMail, dedup_key: str,
-                 to: list[str], cc: list[str], in_reply_to: Optional[str] = None,
-                 ref_inbox_id: Optional[int] = None, ref_message_id: Optional[str] = None,
-                 ref_trace_id: Optional[str] = None, attachments: Optional[list[dict[str, Any]]] = None,
-                 now_ms: Optional[int] = None) -> Optional[int]:
-        return self.ms.outbox_enqueue(
+    def _prepare_mail(self, *, kind: str, route: MailRoute, rendered: RenderedMail, dedup_key: str,
+                      to: list[str], cc: list[str], in_reply_to: Optional[str] = None,
+                      ref_inbox_id: Optional[int] = None, ref_message_id: Optional[str] = None,
+                      ref_trace_id: Optional[str] = None, attachments: Optional[list[dict[str, Any]]] = None):
+        return dict(
             kind=kind, route_id=route.id, to_addrs=join_addrs(to), cc_addrs=join_addrs(cc),
             subject=rendered.subject, body_text=rendered.body_text, body_html=rendered.body_html,
             attachments_json=json.dumps(attachments or [], ensure_ascii=False),
             rfc_message_id=new_message_id(), in_reply_to=in_reply_to,
             references_hdr=in_reply_to, ref_inbox_id=ref_inbox_id, ref_message_id=ref_message_id,
             ref_trace_id=ref_trace_id, template_version=self.cfg.template_version,
-            template_profile=self.cfg.template_out.compat_profile, dedup_key=dedup_key, now_ms=now_ms)
+            template_profile=self.cfg.template_out.compat_profile, dedup_key=dedup_key)
+
+    def _enqueue(self, *, now_ms: Optional[int] = None, **mail) -> Optional[int]:
+        return self.ms.outbox_enqueue(**self._prepare_mail(**mail), now_ms=now_ms)
 
     def enqueue_message(self, ctx: dict[str, Any], *, channel: str, account_id: str,
                         session_id: Optional[str] = None, ref_message_id: Optional[str] = None,
@@ -82,11 +84,16 @@ class SendQueue:
 
         ``receipt_to_sender=true`` 时收件人 = 指令邮件的 ``From``(它已过白名单+验签,是配置认可的地址)。
         """
+        return self.ms.outbox_enqueue(**self.prepare_receipt(route=route, to_addr=to_addr, ctx=ctx, values=values,
+                                                           inbox_id=inbox_id, in_reply_to=in_reply_to, suffix=suffix),
+                                      now_ms=now_ms)
+
+    def prepare_receipt(self, *, route, to_addr, ctx, values, inbox_id, in_reply_to, suffix=""):
         rendered = render_receipt(self.cfg.template_out, ctx, values)
         to = [to_addr] if (self.cfg.outbound.receipt_to_sender and to_addr) else list(route.outbound_to)
         key = f"receipt:{inbox_id}{suffix}"
-        return self._enqueue(kind="receipt", route=route, rendered=rendered, dedup_key=key, to=to, cc=[],
-                             in_reply_to=in_reply_to, ref_inbox_id=inbox_id, now_ms=now_ms)
+        return self._prepare_mail(kind="receipt", route=route, rendered=rendered, dedup_key=key, to=to, cc=[],
+                                  in_reply_to=in_reply_to, ref_inbox_id=inbox_id)
 
     def enqueue_alert(self, *, ctx: dict[str, Any], lines: list[tuple[str, str]], dedup_key: str,
                       now_ms: Optional[int] = None) -> Optional[int]:

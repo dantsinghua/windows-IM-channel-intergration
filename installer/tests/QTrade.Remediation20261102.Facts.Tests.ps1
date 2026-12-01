@@ -106,9 +106,10 @@ Describe 'B3 actual resume facts from observed bytes and resources' {
         $script:GuestHashes=@{'/fixture/redroid.tar'=$redHash;'/fixture/napcat.tar'=$napHash;'/opt/qtrade/tool'=('d'*64)}
         $script:Manifest=[pscustomobject]@{package_version='1.0.7';files=@(
             [pscustomobject]@{path='kernel/bzImage-6.6';sha256=$kernelHash;version='6.6.123.2-binder'}
-            [pscustomobject]@{path='wsl/rootfs.tar';sha256=$rootfsHash;version='rootfs-fixture-1'}
+            [pscustomobject]@{path='wsl/rootfs.tar';sha256=$rootfsHash}
             [pscustomobject]@{path='winagent/app/qtrade-winagent-svc.exe';sha256=$svcHash}
         );rootfs_contents=[pscustomobject]@{
+            rootfs_version='rootfs-fixture-1'
             redroid_image=[pscustomobject]@{ref=$script:ImageRefs[0];tar='/fixture/redroid.tar';sha256=$redHash}
             napcat_image=[pscustomobject]@{ref=$script:ImageRefs[1];tar='/fixture/napcat.tar';sha256=$napHash}
             tool=[pscustomobject]@{path='/opt/qtrade/tool';sha256=('d'*64)}
@@ -384,5 +385,94 @@ Describe 'B3 actual resume facts from observed bytes and resources' {
         $script:FirewallRemote='172.16.0.0/12';$script:FirewallAlias='vEthernet (WSL)'
         $f=Read-Facts
         $f.winagent_complete | Should -BeTrue -Because 'Authenticated guest is reachable; the producer fallback is lawful under the existing contract.'
+    }
+
+    It 'accepts verified legacy rootfs version without treating a missing marker as complete' {
+        $script:Manifest.rootfs_contents.PSObject.Properties.Remove('rootfs_version')
+        $script:Manifest.files[1] | Add-Member -NotePropertyName version -NotePropertyValue 'rootfs-fixture-1'
+        Save-FactsManifest
+        (Read-Facts).firstboot_complete | Should -BeTrue
+        $script:Imported=''
+        (Read-Facts).firstboot_complete | Should -BeFalse
+    }
+    It 'compares the canonical version without accepting disagreement with a legacy version' {
+        $script:Manifest.files[1] | Add-Member -NotePropertyName version -NotePropertyValue 'another-image'
+        Save-FactsManifest
+        (Read-Facts).firstboot_complete | Should -BeFalse
+    }
+    It 'retries an unregistered failed import only with an exact unchanged directory' {
+        $script:State.wslconfig.switch.boot_id='2026-11-02T00:00:00.0000000Z'
+        $script:State.state='FAILED:DISTRO_IMPORTED:DISK_FULL'
+        $script:State.distro.imported_at=''
+        $script:State.distro.dir=''
+        $record=$script:State.resume.step_evidence.DISTRO_IMPORTED
+        $record.completed_at=''
+        $record.identity | Add-Member -NotePropertyName directory -NotePropertyValue $script:Paths.Distro -Force
+        $record.checks=@{import_failed='DISK_FULL'}
+        $null=Write-FactsFile (Join-Path $script:Paths.Distro 'ext4.vhdx') 'fixture'
+        Mock -ModuleName QTrade.State Get-QtRegisteredDistro { @() }
+        Mock -ModuleName QTrade.State Invoke-QtWsl {
+            if (($WslArgs -join ' ') -cne '--list --quiet') { throw 'UNEXPECTED_GUEST_PROBE' }
+            [pscustomobject]@{ExitCode=0;TimedOut=$false;StdOut='';StdErr=''}
+        }
+        $facts=Read-Facts
+        $facts.retryable_intent | Should -Be 'DISTRO_IMPORTED'
+        (Resolve-QtResumeAction -State $script:State -Facts $facts).step | Should -Be 'DISTRO_IMPORTED'
+        (Test-Path (Join-Path $script:Paths.Distro 'ext4.vhdx')) | Should -BeTrue
+        $null=Write-FactsFile (Join-Path $script:Paths.Distro 'foreign.bin') 'foreign'
+        (Resolve-QtResumeAction -State $script:State -Facts (Read-Facts)).reason | Should -Be 'SIDE_EFFECT_UNRESOLVED'
+    }
+    It 'retries bootstrap of the owned distro without treating an unverified import as committed' {
+        $script:State.state='FAILED:DISTRO_IMPORTED:INTERNAL'
+        $record=$script:State.resume.step_evidence.DISTRO_IMPORTED
+        $record.completed_at=''
+        $script:GuestEnv='NOT_LOCAL_YET'
+        $facts=Read-Facts
+        $facts.intent_proven | Should -BeFalse
+        $facts.retryable_intent | Should -Be 'DISTRO_IMPORTED'
+        $script:State.distro.imported_at=''
+        (Read-Facts).retryable_intent | Should -BeNullOrEmpty
+    }
+    It 'resumes bound WinAgent without accepting incomplete credential writes' {
+        $script:State.state='FAILED:WINAGENT_INSTALLED:FIRSTBOOT_FAILED'
+        $record=$script:State.resume.step_evidence.WINAGENT_INSTALLED
+        $record.completed_at=''
+        $script:Imported=''
+        $facts=Read-Facts
+        $facts.intent_proven | Should -BeFalse
+        $facts.token_bound | Should -BeTrue
+        $facts.retryable_intent | Should -Be 'WINAGENT_INSTALLED'
+        $record.checks.token_bound=$false
+        (Resolve-QtResumeAction -State $script:State -Facts (Read-Facts)).reason | Should -Be 'SIDE_EFFECT_UNRESOLVED'
+    }
+    It 'rechecks a legacy read-only images attempt after a transient read failure' {
+        $script:State.state='FAILED:IMAGES_LOADED:IMAGE_LOAD_FAILED'
+        $record=$script:State.resume.step_evidence.IMAGES_LOADED
+        $record.completed_at=''
+        $script:AgentExit=1
+        $facts=Read-Facts
+        $facts.intent_proven | Should -BeFalse
+        $facts.retryable_intent | Should -Be 'IMAGES_LOADED'
+        $script:Bound='UNKNOWN'
+        (Resolve-QtResumeAction -State $script:State -Facts (Read-Facts)).reason | Should -Be 'SIDE_EFFECT_UNRESOLVED'
+    }
+
+    It 'retries a verified WinAgent pre-binding attempt and rejects a foreign service' {
+        Import-Module (Join-Path $script:Engine 'modules\QTrade.Stage.psm1') -DisableNameChecking
+        $script:State.state='FAILED:WINAGENT_INSTALLED:VCREDIST_FAILED'
+        $record=$script:State.resume.step_evidence.WINAGENT_INSTALLED
+        $record.completed_at=''
+        $record.checks=@{phase='pre_binding'}
+        $userExe=Join-Path $script:Paths.WinAgent 'app\qtrade-winagent-user.exe'
+        $userHash=Write-FactsFile $userExe 'small-user-service-never-executed'
+        $script:Manifest.files+= [pscustomobject]@{path='winagent/app/qtrade-winagent-user.exe';sha256=$userHash}
+        Save-FactsManifest
+        Mock -ModuleName QTrade.State Invoke-QtSc { [pscustomobject]@{TimedOut=$false;ExitCode=0} }
+        Mock -ModuleName QTrade.State Get-QtCleanTask { [pscustomobject]@{present=$false} }
+        $facts=Read-Facts
+        $facts.retryable_intent | Should -Be 'WINAGENT_INSTALLED'
+        $facts.token_bound | Should -BeFalse
+        $script:Service.PathName='foreign'
+        (Resolve-QtResumeAction -State $script:State -Facts (Read-Facts)).reason | Should -Be 'SIDE_EFFECT_UNRESOLVED'
     }
 }

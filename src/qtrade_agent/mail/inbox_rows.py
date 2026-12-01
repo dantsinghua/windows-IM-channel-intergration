@@ -6,7 +6,7 @@ from ..events import iso8601
 from ..store.transactions import write_count
 from ..store.queries import _matching
 from ..store.rows import first_row, all_rows as _rows
-from .codes import NEVER_DELETE, TERMINAL, CONFIRM_EXPIRED, CONFIRM_REQUIRED
+from .codes import DONE, NEVER_DELETE, RECEIPT_SENT, TERMINAL, CONFIRM_EXPIRED, CONFIRM_REQUIRED
 
 _IN_TERMINAL = ",".join("?" * len(TERMINAL))
 _IN_NEVER = ",".join("?" * len(NEVER_DELETE))
@@ -32,6 +32,13 @@ class InboxRows:
 
     def inbox_update(self, inbox_id: int, **cols: Any) -> None:
         self._update_row("mail_inbox", inbox_id, cols)
+
+    def inbox_receipt_sent(self, inbox_id: int, dedup_key: str) -> None:
+        # A confirmation notice is independent of the approved command's result.
+        write_count(self._store,
+                    "UPDATE mail_inbox SET status=? WHERE id=? AND status=?"
+                    " AND (confirm_expires_ms IS NULL OR ?=?)",
+                    (RECEIPT_SENT, inbox_id, DONE, dedup_key, f"receipt:{inbox_id}:result"))
 
     def inbox_get(self, inbox_id: int) -> Optional[dict[str, Any]]:
         return first_row(self.con.execute("SELECT * FROM mail_inbox WHERE id=?", (inbox_id,)))

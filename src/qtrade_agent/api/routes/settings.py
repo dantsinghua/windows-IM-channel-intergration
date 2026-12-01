@@ -2,6 +2,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
+import tomllib
+from pathlib import Path
 from typing import Any, Optional
 
 from .. import app as api
@@ -108,20 +111,64 @@ def _write_agent_toml(agent, group: str, body: dict[str, Any]) -> bool:
     path = getattr(agent, "config_path", None)
     if not path:
         return False
+    path = Path(path)
+    tmp = None
     try:
+        try:
+            with path.open(encoding="utf-8", newline="") as saved:
+                existing = saved.read()
+            mode = path.stat().st_mode & 0o777
+        except FileNotFoundError:
+            existing, mode = "", 0o600
+        updated = _replace_toml_group(existing, group, body)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent,
+                                         prefix=f".{path.name}.", delete=False) as f:
+            tmp = Path(f.name)
+            f.write(updated)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
         merged = dict(agent.store.settings_get("config.__all__") or {})
         merged[group] = body
         agent.store.settings_set("config.__all__", merged, actor="system:settings")
-        tmp = f"{path}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(_toml_dump(merged))
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
         return True
-    except OSError as e:
-        api.log.error("写回 agent.toml 失败(%s):配置已落 settings,重启前不会生效", e)
+    except (OSError, ValueError) as e:
+        api.log.error("写回 agent.toml 失败(%s):配置已落 settings,重启前不会生效", type(e).__name__)
         return False
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
+_TOML_TABLE_LINE = re.compile(r"^[ \t]*\[(?:[^\r\n]*)\][ \t]*(?:#[^\r\n]*)?\r?$", re.MULTILINE)
+
+
+def _replace_toml_group(existing: str, group: str, body: dict[str, Any]) -> str:
+    expected = tomllib.loads(existing)
+    keep = []
+    offset, target = 0, False
+    for header in _TOML_TABLE_LINE.finditer(existing):
+        try:
+            root, = tomllib.loads(header.group().rstrip("\r"))
+            # A table-looking line inside a multiline value is not a boundary.
+            tomllib.loads(existing[:header.start()])
+        except ValueError:
+            continue
+        if not target:
+            keep.append(existing[offset:header.start()])
+        offset, target = header.start(), root == group
+    if not target:
+        keep.append(existing[offset:])
+    replacement = _toml_dump({group: body})
+    expected.update(tomllib.loads(replacement))
+    if "\r\n" in existing:
+        replacement = replacement.replace("\n", "\r\n")
+    updated = "".join(keep)
+    updated = updated + ("" if not updated or updated.endswith("\n") else "\n") + replacement
+    if tomllib.loads(updated) != expected:
+        raise ValueError("Cannot replace the settings group without changing other values")
+    return updated
 
 
 def _toml_dump(groups: dict[str, Any]) -> str:
@@ -133,13 +180,17 @@ def _toml_dump(groups: dict[str, Any]) -> str:
             return str(v)
         if isinstance(v, (list, tuple)):
             return "[" + ", ".join(val(x) for x in v) + "]"
+        if isinstance(v, dict):
+            return "{" + ", ".join(f"{key(k)} = {val(x)}" for k, x in v.items()) + "}"
         return json.dumps(str(v), ensure_ascii=False)
+    def key(name: str) -> str:
+        return name if re.fullmatch(r"[A-Za-z0-9_-]+", name) else json.dumps(name, ensure_ascii=False)
     lines = ["# 由 PUT /api/v1/settings/{group} 原子写回(02 §3.4.6 #89);手改后重启生效"]
     for name, blob in groups.items():
         if not isinstance(blob, dict):
             continue
         lines.append(f"\n[{name}]")
-        lines += [f"{k} = {val(v)}" for k, v in blob.items() if not isinstance(v, dict)]
+        lines += [f"{key(k)} = {val(v)}" for k, v in blob.items()]
     return "\n".join(lines) + "\n"
 
 # ------------------------------------------------------------------ #88 / #89 配置分组(02 §3.4.6)

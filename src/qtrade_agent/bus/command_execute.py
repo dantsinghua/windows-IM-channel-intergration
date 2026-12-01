@@ -243,7 +243,8 @@ class CommandExecution:
                                               cost_ms=self.clock() - started))
 
     # ------------------------------------------------------------------ 收尾:结果落库 + 幂等终态 + 事件
-    def _finalize(self, job: _Job, res: CommandResult, *, confirmed_by: Optional[str] = None, confirm_ms: Optional[int] = None) -> None:
+    def _finalize(self, job: _Job, res: CommandResult, *, confirmed_by: Optional[str] = None,
+                  confirm_ms: Optional[int] = None, release_claim: bool = False) -> None:
         if job.done.done():
             return
         cmd, acct = job.cmd, job.acct
@@ -262,7 +263,7 @@ class CommandExecution:
         if cmd.idempotency_key:
             self._inflight.pop((acct.id, cmd.idempotency_key), None)
             unknown = err is not None and err.reason == "send_outcome_unknown"
-            if not unknown and err is not None and err.needs_human:
+            if release_claim or (not unknown and err is not None and err.needs_human):
                 self.store.idem_delete(acct.id, cmd.idempotency_key)   # needs_human 不落 DONE(06 §9)
             # B-08:留 SENDING,下次同 key 先 confirm_probe
             elif unknown or res.code != "SEND_CALLED_BUT_UNCONFIRMED":

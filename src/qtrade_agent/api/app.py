@@ -78,7 +78,7 @@ def create_api(agent) -> FastAPI:
     _principal, _principal_async = make_authorizers(agent)
     system_health.register(app, API_PREFIX, agent, cfg, caps, caps_version, _principal)
     @app.get(f"{API_PREFIX}/accounts")
-    async def list_accounts(request: Request, channel: Optional[str] = None, state: Optional[str] = None, enabled: Optional[bool] = None,
+    def list_accounts(request: Request, channel: Optional[str] = None, state: Optional[str] = None, enabled: Optional[bool] = None,
                             include_stopped: bool = True, include_deleted: bool = False,
                             since: Optional[str] = None, until: Optional[str] = None,
                             limit: int = Query(100, ge=1, le=500), cursor: Optional[str] = None):
@@ -86,7 +86,7 @@ def create_api(agent) -> FastAPI:
         (排序 = ``created_ms`` 降序,游标 G-16;`limit` 真生效,不静默忽略)。"""
         p = _principal(request, "read")
         before, since_ms, until_ms = _page_window(cursor, since, until)
-        rows = agent.store.list_accounts_page(channel=channel, state=state, enabled=enabled, include_deleted=include_deleted,
+        rows = agent.store.read_snapshot(agent.store.list_accounts_page, channel=channel, state=state, enabled=enabled, include_deleted=include_deleted,
                                               since_ms=since_ms, until_ms=until_ms, limit=limit, before=before)
         nxt = _next_cursor(rows, limit, ts_key="created_ms")
         rows = [r for r in rows if p.allows_account(r["id"]) and (include_stopped or r["state"] != "stopped")]
@@ -201,7 +201,7 @@ def register_mail_folders(app, prefix, agent, _principal):
         row = require_found(mail.ms.inbox_get(inbox_id), "邮件不存在:", inbox_id)
         if row["status"] not in ("PARSE_FAILED", "SIG_INVALID", "UNSUPPORTED"):
             raise ApiError(409, "NOT_APPLICABLE", f"当前状态 {row['status']} 不可重新解析", reason="bad_status")
-        return {"ok": True, "status": mail.reparse(inbox_id)}
+        return {"ok": True, "status": await agent.run_blocking(mail.reparse, inbox_id)}
 
     @app.get(f"{API_PREFIX}/mail/outbox")
     async def mail_outbox(request: Request, status: Optional[str] = None, kind: Optional[str] = None,
@@ -266,27 +266,27 @@ def register_message_queries(app, _principal, agent):
     from .routes.messages import visible_message
 
     @app.get(f"{API_PREFIX}/sessions")
-    async def list_sessions(request: Request, account_id: Optional[str] = None, keyword: Optional[str] = None, kind: Optional[str] = None,
+    def list_sessions(request: Request, account_id: Optional[str] = None, keyword: Optional[str] = None, kind: Optional[str] = None,
                             since: Optional[str] = None, until: Optional[str] = None,
                             limit: int = Query(100, ge=1, le=500), cursor: Optional[str] = None):
         """#26,级别 R。**C-42 统一分页**:排序 = ``last_msg_ms`` 降序(空值按 0),游标 G-16。"""
         p = _principal(request, "read")
         before, since_ms, until_ms = _page_window(cursor, since, until)
-        rows = agent.store.list_sessions_page(account_id=account_id, keyword=keyword, kind=kind,
+        rows = agent.store.read_snapshot(agent.store.list_sessions_page, account_id=account_id, keyword=keyword, kind=kind,
                                               since_ms=since_ms, until_ms=until_ms, limit=limit, before=before,
                                               allowed_accounts=None if "*" in p.allow_accounts else p.allow_accounts)
         nxt = _next_cursor(rows, limit, ts_key="last_msg_ms")
         return {"ok": True, "data": [session_view(r) for r in rows if p.allows_account(r["account_id"])], "next_cursor": nxt}
 
     @app.get(f"{API_PREFIX}/messages")
-    async def list_messages(request: Request, account_id: Optional[str] = None, session_id: Optional[str] = None, dir: Optional[str] = None,
+    def list_messages(request: Request, account_id: Optional[str] = None, session_id: Optional[str] = None, dir: Optional[str] = None,
                             type: Optional[str] = None, state: Optional[str] = None, since: Optional[str] = None, until: Optional[str] = None,
                             sender: Optional[str] = None, q: Optional[str] = None, limit: int = Query(100, ge=1, le=500), cursor: Optional[str] = None):
         p = _principal(request, "read")
         if account_id:
             require_account(p, account_id)
         before, since_ms, until_ms = _page_window(cursor, since, until)
-        rows, slow = agent.store.query_messages(account_id=account_id, session_id=session_id, dir=dir, type=type, state=state, since_ms=since_ms,
+        rows, slow = agent.store.read_snapshot(agent.store.query_messages, account_id=account_id, session_id=session_id, dir=dir, type=type, state=state, since_ms=since_ms,
                                                 until_ms=until_ms, sender=sender, q=q, limit=limit, before=before,
                                                 allowed_accounts=None if "*" in p.allow_accounts else p.allow_accounts)
         rows = [r for r in rows if p.allows_account(r["account_id"])]
@@ -298,9 +298,9 @@ def register_message_queries(app, _principal, agent):
 
     # ------------------------------------------------------------------ sessions / messages
     @app.get(f"{API_PREFIX}/messages/{{message_id}}")
-    async def get_message(request: Request, message_id: str):
+    def get_message(request: Request, message_id: str):
         p = _principal(request, "read")
-        row = visible_message(agent, p, message_id)
+        row = agent.store.read_snapshot(visible_message, agent, p, message_id)
         return {"ok": True, "data": message_view(row)}
 
 

@@ -46,6 +46,7 @@ class OneBotClient(OneBotActions):
         self._echo = 0
         self._pending: dict[str, asyncio.Future] = {}
         self._task: Optional[asyncio.Task] = None
+        self._reconnect_task: Optional[asyncio.Task] = None
         self._closing = False
         self.connected = False
         self.connect_count = self.reconnects = 0
@@ -75,6 +76,7 @@ class OneBotClient(OneBotActions):
             except (asyncio.CancelledError, Exception):
                 pass
             self._task = None
+        await self._cancel_reconnect_callback()
         await self._transport.close()
         self.connected = False
         self._fail_pending(OneBotClosed("客户端已关闭"))
@@ -93,6 +95,7 @@ class OneBotClient(OneBotActions):
 
     async def reconnect(self) -> bool:
         """H08 的自愈动作:立刻断开重连一次(04 §2.3 H08「重连 WS」)。返回是否连上。"""
+        await self._cancel_reconnect_callback()
         await self._transport.close()
         self.connected = False
         self._fail_pending(OneBotClosed("主动重连"))
@@ -102,9 +105,31 @@ class OneBotClient(OneBotActions):
             log.warning("OneBot 主动重连失败 url=%s: %s", self.url, e)
             return False
         self.reconnects += 1
-        if self._on_reconnect is not None:
-            await self._on_reconnect()
+        task = self._schedule_reconnect_callback()
+        if task is not None and asyncio.current_task() is not self._task:
+            await task
         return True
+
+    def _schedule_reconnect_callback(self) -> Optional[asyncio.Task]:
+        callback = self._on_reconnect
+        if callback is None or self._closing or (self._reconnect_task is not None and not self._reconnect_task.done()):
+            return
+
+        async def run():
+            try:
+                await callback()
+            except Exception:
+                log.exception("OneBot 重连后的补发任务失败")
+
+        # The callback may call actions whose echoes need this connection's reader.
+        self._reconnect_task = asyncio.create_task(run(), name="onebot-reconnect-callback")
+        return self._reconnect_task
+
+    async def _cancel_reconnect_callback(self) -> None:
+        task, self._reconnect_task = self._reconnect_task, None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def _run(self) -> None:
         fails = 0
@@ -121,13 +146,16 @@ class OneBotClient(OneBotActions):
                     continue
                 self.reconnects += 1
                 fails = 0
-                if self._on_reconnect is not None:
-                    await self._on_reconnect()
+                self._schedule_reconnect_callback()
+            generation = self.connect_count
             try:
                 raw = await self._transport.recv()
             except OneBotClosed as e:
+                if generation != self.connect_count:
+                    continue
                 self.connected = False
                 self._fail_pending(OneBotClosed(str(e)))
+                await self._cancel_reconnect_callback()
                 log.warning("OneBot 连接断开 url=%s: %s", self.url, e)
                 continue
             except Exception as e:                              # 收帧异常不杀循环

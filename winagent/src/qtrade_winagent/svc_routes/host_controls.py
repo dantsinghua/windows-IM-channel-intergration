@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 
 from .. import alerts as A, svc
 from ..errors import INVALID_ARGS, WaError
-from ..netprobe import PROBE_KINDS, ProbeTargetSpec
+from ..netprobe import PROBE_KINDS, ProbeTargetSpec, lan_remote_cidrs
 from ..svc import (
     ACTOR_AGENT, ROLE_AGENT, ROLE_CONSOLE, ROLE_INSTALLER, TIMEOUT_S, accepted, authorized, fail,
     wa_response,
@@ -112,15 +112,19 @@ def register(app: FastAPI, d: svc.SvcDeps, auth, via_pipe, call_user) -> None:
     @app.post("/wa/v1/firewall/ensure")
     async def firewall_ensure(request: Request):                                  # type: ignore[no-untyped-def]
         try:
-            auth(request, (ROLE_CONSOLE, ROLE_INSTALLER), action="firewall.ensure")
+            role = auth(request, (ROLE_CONSOLE, ROLE_INSTALLER), action="firewall.ensure")
             body = await svc._json(request)
+            lan, remote = bool(body.get("lan")), body.get("lan_remote")
+            if lan and role == ROLE_CONSOLE:
+                lan_remote_cidrs(remote)
+                auth(request, (ROLE_CONSOLE,), action="firewall.ensure.lan", require_elevation=True)
+            return d.netprobe.firewall_ensure(lan=lan, lan_remote=remote)
         except WaError as e:
             return fail(e, request)
-        return d.netprobe.firewall_ensure(lan=bool(body.get("lan")), lan_remote=body.get("lan_remote"))
 
     @app.delete("/wa/v1/firewall")
-    @authorized(auth, (ROLE_CONSOLE, ROLE_INSTALLER), action="firewall.delete")
     async def firewall_delete(request: Request, lan: int = 0):                    # type: ignore[no-untyped-def]
+        auth(request, (ROLE_CONSOLE, ROLE_INSTALLER), action="firewall.delete", require_elevation=bool(lan))
         return d.netprobe.firewall_delete(lan=bool(lan))
 
     # ================================================================== #18 / #19 power
@@ -211,7 +215,7 @@ def register(app: FastAPI, d: svc.SvcDeps, auth, via_pipe, call_user) -> None:
     @wa_response(accepted)
     async def kernel_apply(request: Request):                                     # type: ignore[no-untyped-def]
         """#46:**必须带 ``{confirm_shutdown:true}``**,否则 400(00 §11.6 [NOSHUTDOWN])。"""
-        auth(request, (ROLE_CONSOLE, ROLE_INSTALLER), action="wsl.kernel.apply")
+        auth(request, (ROLE_CONSOLE, ROLE_INSTALLER), action="wsl.kernel.apply", require_elevation=True)
         body = await svc._json(request)
         return await d.installer.kernel_apply(confirm_shutdown=bool(body.get("confirm_shutdown")),
                                              kernel_src=body.get("kernel_src"),

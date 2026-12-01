@@ -14,6 +14,11 @@ from qtrade_agent.winagent_client import (VAULT_MAX_VALUE_BYTES, FakeWinAgent, W
 from tests.conftest import Clock, make_rig
 
 
+@pytest.fixture(autouse=True)
+def synthetic_nat_network(monkeypatch):
+    monkeypatch.setattr("qtrade_agent.winagent_client.wsl_networking_mode", lambda: "nat")
+
+
 # ---------------------------------------------------------------- 地址 / 令牌
 def test_resolve_base_url_order(tmp_path):
     """04 §2.6.3 的回退链:``url`` → ``host.json`` → **eth0 默认网关** → ``resolv.conf``(最后兜底)。

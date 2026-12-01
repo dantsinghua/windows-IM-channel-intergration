@@ -75,10 +75,9 @@ class WebsocketsTransport:
         return frame if isinstance(frame, str) else frame.decode("utf-8")
 
     async def close(self) -> None:
-        if self._ws is not None:
-            try:
-                await self._ws.close()
-            finally:
+        if (ws := self._ws) is not None:
+            await ws.close()
+            if self._ws is ws:
                 self._ws = None
 
 class OneBotActions:

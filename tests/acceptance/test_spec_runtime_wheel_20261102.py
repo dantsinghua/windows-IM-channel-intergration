@@ -29,7 +29,7 @@ from packaging.utils import canonicalize_name
 
 REPO = Path(__file__).resolve().parents[2]
 SOURCE = Path(os.environ.get("QT_COMPAT_SOURCE", REPO))
-SHARED = Path(os.environ.get("QT_B5_SHARED_SOURCE", "/home/anlin/work/xunjia-agent"))
+FROZEN_ACCEPTANCE = REPO / "tests" / "fixtures" / "runtime-2.2.22-acceptance.zip"
 VERSION = "2.2.22"
 WHEEL_NAME = f"xunjia_collector_runtime-{VERSION}-py3-none-any.whl"
 DIST_INFO = f"xunjia_collector_runtime-{VERSION}.dist-info"
@@ -190,10 +190,9 @@ def test_record_covers_and_authenticates_every_member():
 
 
 @pytest.mark.parametrize("name", sorted(SOURCE_HASHES))
-def test_packaged_source_matches_frozen_candidate_and_live_shared_bytes(name):
-    raw = (SHARED / name).read_bytes()
-    assert sha256(raw) == SOURCE_HASHES[name], f"Shared source drift: {name}"
-    assert _members(_wheel())[name] == raw, f"Wheel differs from frozen shared source: {name}"
+def test_packaged_source_matches_frozen_candidate(name):
+    raw = _members(_wheel())[name]
+    assert sha256(raw) == SOURCE_HASHES[name], f"Wheel differs from frozen shared source: {name}"
 
 
 @pytest.mark.parametrize("case", ["changed_payload", "missing_member", "extra_config", "missing_record", "wrong_build_version"])
@@ -271,6 +270,35 @@ def _staged_fixture_path(staged, name):
     relative = Path("conftest.py") if name == "tests/conftest.py" else Path(name).relative_to("tests/cutover")
     assert not relative.is_absolute() and ".." not in relative.parts
     return staged / relative
+
+
+def _acceptance_members(archive_path):
+    assert archive_path.is_file(), f"Missing frozen behavior test archive: {archive_path}"
+    with zipfile.ZipFile(archive_path) as archive:
+        names = archive.namelist()
+        assert len(names) == len(TEST_HASHES) and set(names) == set(TEST_HASHES), "Frozen behavior inventory mismatch"
+        members = {name: archive.read(name) for name in names}
+    for name, expected in TEST_HASHES.items():
+        assert sha256(members[name]) == expected, f"Frozen shared test/fixture drift: {name}"
+    return members
+
+
+@pytest.mark.parametrize("change", ["altered", "extra", "missing"])
+def test_frozen_behavior_archive_rejects_modified_inputs(tmp_path, change):
+    members = _acceptance_members(FROZEN_ACCEPTANCE)
+    name = next(iter(members))
+    if change == "altered":
+        members[name] += b"\n# altered\n"
+    elif change == "extra":
+        members["extra.py"] = b""
+    else:
+        del members[name]
+    candidate = tmp_path / "changed.zip"
+    with zipfile.ZipFile(candidate, "w") as archive:
+        for path, raw in members.items():
+            archive.writestr(path, raw)
+    with pytest.raises(AssertionError, match="Frozen "):
+        _acceptance_members(candidate)
 
 
 def _wheel_probe():
@@ -404,9 +432,7 @@ def _run_isolated_wheel_probe(tmp_path, mode, *extra):
     wheel = _wheel().resolve()
     staged = tmp_path / "frozen-tests"
     staged.mkdir()
-    for name, expected in TEST_HASHES.items():
-        raw = (SHARED / name).read_bytes()
-        assert sha256(raw) == expected, f"Frozen shared test/fixture drift: {name}"
+    for name, raw in _acceptance_members(FROZEN_ACCEPTANCE).items():
         target = _staged_fixture_path(staged, name)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(raw)
@@ -418,12 +444,13 @@ def _run_isolated_wheel_probe(tmp_path, mode, *extra):
         path.mkdir(parents=True)
         (path / "__init__.py").write_text("raise AssertionError('shadow runtime imported')\n")
     sites = [str(shadow), *[p for p in sys.path if p.endswith("site-packages")]]
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
+    env.pop("PYTHONPATH", None)
     process = subprocess.run(
         [sys.executable, "-I", "-S", str(Path(__file__).resolve()), mode,
          str(wheel), str(staged), json.dumps(sites), *extra],
         cwd=tmp_path, capture_output=True, text=True, timeout=180,
-        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1",
-             "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTHONPATH": str(SHARED)},
+        env=env,
     )
     print(process.stdout)
     assert process.returncode == 0, process.stdout[-6000:] + process.stderr[-6000:]

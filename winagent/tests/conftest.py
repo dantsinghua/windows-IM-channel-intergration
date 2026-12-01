@@ -6,8 +6,11 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
+import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Optional
 
 import httpx
@@ -36,6 +39,20 @@ AGENT_TOKEN = "agent-token-for-tests"
 CONSOLE_TOKEN = "console-token-for-tests"
 INSTALLER_TOKEN = "installer-token-for-tests"
 SVC_EXE = "C:\\ProgramData\\QTrade\\winagent\\qtrade-winagent-svc.exe"
+
+
+def pytest_configure(config):
+    name = "_qtrade_host_isolation"
+    module = sys.modules.get(name)
+    if module is None:
+        path = Path(__file__).resolve().parents[2] / "tests" / f"{name}.py"
+        if not path.is_file():
+            raise pytest.UsageError(f"Missing shared test host guard: {path}")
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    module.register(config)
 
 
 class Clock:

@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from ...store.message_merging import MESSAGE_TEXT_REDACTED_PREFIX, NATIVE_MESSAGE_REDACTED_PREFIX
 import asyncio
 import json
 import os
@@ -159,8 +161,10 @@ def register_messages(app, agent, P, principal, json_or_empty):
         params = [value for _, value in active]
         with extension._tx(agent.store) as c:
             rows = c.execute(f"SELECT id, media_json FROM messages{cond}", params).fetchall()
+            _scrub_message_copies(c, cond, params, remove=mode == "all", now=now)
             if mode == "text_only":
-                n = c.execute(f"UPDATE messages SET text=NULL, text_len=0{cond}", params).rowcount
+                n = c.execute(f"UPDATE messages SET text=NULL, text_len=0, reply_json=NULL, asr_text=NULL, raw_ref=NULL{cond}",
+                              params).rowcount
                 return {"mode": mode, "rows": n, "media_deref": 0}
             deref = dereference_media(c, rows, now)
             n = c.execute(f"DELETE FROM messages{cond}", params).rowcount
@@ -206,14 +210,57 @@ def dereference_media(connection, rows, now):
     return count
 
 
+def _scrub_message_copies(c, cond, params, *, remove, now, whole_account=None):
+    selected = f"SELECT id FROM messages{cond}"
+    capture_scope = f"message_id IN ({selected})" if whole_account is None else "account_id=?"
+    event_scope = f"json_extract(payload_json,'$.id') IN ({selected})" if whole_account is None else "account_id=?"
+    scope = params if whole_account is None else (whole_account,)
+    if remove:
+        exact_scope = f"id IN ({selected})"
+        c.execute(f"""INSERT OR IGNORE INTO settings(key,value_json,updated_ms,updated_by)
+            SELECT ? || json_array(account_id,identity_epoch,
+                CASE WHEN channel='qq' AND instr(ext_msg_id,'#')>0
+                     THEN substr(ext_msg_id,1,instr(ext_msg_id,'#')-1) ELSE ext_msg_id END,
+                CASE WHEN channel='qq' THEN ts_ms ELSE NULL END),
+                json_quote(id),?,'system:message-purge' FROM messages
+            WHERE ({exact_scope}) AND ext_msg_id IS NOT NULL""", (NATIVE_MESSAGE_REDACTED_PREFIX, now, *params))
+        c.execute(f"DELETE FROM settings WHERE key IN (SELECT ? || id FROM messages{cond})",
+                  (MESSAGE_TEXT_REDACTED_PREFIX, *params))
+        # Keep the journal sequence and expiry proof while scrubbing the native fact.
+        c.execute(f"""UPDATE native_capture_source
+            SET payload_json=json_object('expired',json('true'),'ts_ms',
+                COALESCE(json_extract(payload_json,'$.ts_ms'),created_ms)) WHERE {capture_scope}""", scope)
+        c.execute(f"""UPDATE events_outbox SET payload_json=json_object(
+            'id',json_extract(payload_json,'$.id'),'account_id',account_id,'redacted',json('true')),
+            status='delivered',delivered_ms=COALESCE(delivered_ms,?) WHERE event='message' AND ({event_scope})""",
+                  (now, *scope))
+    else:
+        c.execute(f"""INSERT OR IGNORE INTO settings(key,value_json,updated_ms,updated_by)
+            SELECT ? || id,'true',?,'system:message-purge' FROM messages{cond}""",
+                  (MESSAGE_TEXT_REDACTED_PREFIX, now, *params))
+        c.execute(f"""UPDATE native_capture_source SET payload_json=json_set(payload_json,
+            '$.text',NULL,'$.text_len',0,'$.reply_json',NULL,'$.asr_text',NULL)
+            WHERE ({capture_scope}) AND json_extract(payload_json,'$.expired') IS NOT 1""", scope)
+        c.execute(f"""UPDATE events_outbox SET payload_json=json_set(payload_json,
+            '$.text',NULL,'$.text_len',0,'$.reply',NULL,'$.asr_text',NULL,'$.raw_ref',NULL)
+            WHERE event='message' AND ({event_scope})""", scope)
+    # Message notification bodies can also contain the source text in template expansions.
+    c.execute(f"""UPDATE mail_outbox SET subject='',body_text='',body_html=NULL,
+        status=CASE WHEN status IN ('QUEUED','SENDING','RETRY') THEN 'DISCARDED' ELSE status END
+        WHERE kind='message' AND ref_message_id IN ({selected})""", params)
+
+
 def purge_account_rows(agent, account_id: str) -> dict[str, int]:
     """删该账号的 ``messages`` / ``sessions`` / ``cursors``;**媒体只减 refcount**(P-17),``device_profiles`` 行不动。"""
     now = agent.clock()
     deleted = {"messages": 0, "sessions": 0, "cursors": 0, "media_deref": 0}
     with extension._tx(agent.store) as c:
         rows = c.execute("SELECT id, media_json FROM messages WHERE account_id=?", (account_id,)).fetchall()
+        _scrub_message_copies(c, " WHERE account_id=?", (account_id,), remove=True, now=now, whole_account=account_id)
         deleted["media_deref"] = dereference_media(c, rows, now)
         deleted["messages"] = c.execute("DELETE FROM messages WHERE account_id=?", (account_id,)).rowcount
         deleted["sessions"] = c.execute("DELETE FROM sessions WHERE account_id=?", (account_id,)).rowcount
-        deleted["cursors"] = c.execute("DELETE FROM cursors WHERE owner=?", (account_id,)).rowcount
+        identity_prefix = account_id + ":identity:"
+        deleted["cursors"] = c.execute("DELETE FROM cursors WHERE owner=? OR substr(owner,1,?)=?",
+                                       (account_id, len(identity_prefix), identity_prefix)).rowcount
     return deleted

@@ -205,9 +205,9 @@ class MailService:
         return self.confirms.reaper() if self.confirms else 0
 
     async def poll_once(self, bus: Any) -> dict[str, Any]:
-        fetched = self.fetch_once()
+        fetched = await asyncio.to_thread(self.fetch_once)
         results = await self.dispatch(bus)
-        sent = self.send_once()
+        sent = await asyncio.to_thread(self.send_once)
         return {"fetched": fetched, "dispatched": len(results), "sent": sent}
 
     # ------------------------------------------------------------------ 02 #56 GET /mail/status
@@ -309,16 +309,16 @@ class ApplicationDelivery:
     async def mail_inbound_tick(self) -> None:
         """06 §2.1 取信一轮 + §2.2 派发进总线(``[mail] enabled=false`` 时 ``fetchers`` 为空,整轮是 no-op)。"""
         if self.cfg.mail.enabled:
-            await asyncio.to_thread(self.mail.fetch_once)
+            await self.run_blocking(self.mail.fetch_once)
             await self.mail.dispatch(self.bus)
 
     async def mail_outbound_tick(self) -> None:
         if self.cfg.mail.enabled:
-            await asyncio.to_thread(self.mail.send_once)
+            await self.run_blocking(self.mail.send_once)
 
     async def mail_confirm_tick(self) -> None:
         if self.cfg.mail.enabled:
-            await asyncio.to_thread(self.mail.reap_confirms)
+            await self.run_blocking(self.mail.reap_confirms)
 
     async def mail_secret_migrate_tick(self) -> None:
         """与 ``[mail] enabled`` 无关:关着邮件也不许库里躺着明文。没有明文的库只读一遍、一条语句不写。"""

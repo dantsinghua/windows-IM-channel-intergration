@@ -61,6 +61,8 @@ export const useEventsStore = defineStore('events', () => {
   const authLost = ref<{ reason: '4401' | 'handshake'; failures?: number; code?: number } | null>(null)
 
   let client: EventsClient | null = null
+  let messagesSubscribed = false
+  const backgroundEvents = ALL_EVENTS.filter(kind => kind !== 'message')
   const handlers = new Map<EventKind, ((ev: QtEvent) => void)[]>()
   let truncatedHandler: (() => void) | null = null
 
@@ -86,10 +88,15 @@ export const useEventsStore = defineStore('events', () => {
     return s === 'crit' ? 3 : s === 'warn' ? 2 : 1
   }
 
-  function on(kind: EventKind, fn: (ev: QtEvent) => void): void {
+  function on(kind: EventKind, fn: (ev: QtEvent) => void): () => void {
     const list = handlers.get(kind) ?? []
     list.push(fn)
     handlers.set(kind, list)
+    return () => {
+      const index = list.indexOf(fn)
+      if (index >= 0) list.splice(index, 1)
+      if (!list.length && handlers.get(kind) === list) handlers.delete(kind)
+    }
   }
 
   function onReplayTruncated(fn: () => void): void {
@@ -161,6 +168,7 @@ export const useEventsStore = defineStore('events', () => {
         truncatedHandler?.()
       },
     })
+    client.resubscribe({ events: messagesSubscribed ? ALL_EVENTS : backgroundEvents })
     client.connect()
   }
 
@@ -176,9 +184,11 @@ export const useEventsStore = defineStore('events', () => {
     else start()
   }
 
-  /** P-MSG 不在前台时把 message 收窄为当前筛选的账号(01 §2.8) */
-  function narrowMessages(accounts: string[]): void {
-    client?.resubscribe({ events: ALL_EVENTS, accounts: accounts.length ? accounts : ['*'] })
+  /** accounts 作用于所有事件。离页只停止 message，账号状态等事件仍覆盖全部账号。 */
+  function setMessagesSubscribed(value: boolean): void {
+    if (messagesSubscribed === value) return
+    messagesSubscribed = value
+    client?.resubscribe({ events: value ? ALL_EVENTS : backgroundEvents })
   }
 
   function markSynced(): void {
@@ -193,7 +203,7 @@ export const useEventsStore = defineStore('events', () => {
   return {
     status, lastSeq, ring, alerts, syncing, disconnectedAt, authLost,
     firing, unreadCount, connected, watermarkAlert,
-    on, onReplayTruncated, start, stop, retry, narrowMessages, markSynced, injectForTest,
+    on, onReplayTruncated, start, stop, retry, setMessagesSubscribed, markSynced, injectForTest,
     dismissResolved, pushAlert,
   }
 })

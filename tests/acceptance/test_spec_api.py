@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import csv
 import functools
 import hashlib
+import io
 import queue
 import re
 import threading
@@ -32,6 +34,7 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from qtrade_agent.adapters.qidian.maindb import LocalSqliteMainDb
+from qtrade_agent.api.routes_ext import EXPORT_PAGE
 from qtrade_agent.app import AgentApp
 from qtrade_agent.config import AgentConfig, ApiConfig, BusConfig, QidianAdapterConfig
 from qtrade_agent.models import Message, Session
@@ -978,6 +981,105 @@ def test_Q11_sent_message_visible_with_trace(rig, client):
     assert m["text"] == "读回视图"
 
 
+# ══════════════════════════════════════════════════════════════════════ 消息导出(02 #51/#52，R6-126 F-13)
+
+
+def seed_export_messages(rig, account, labels_and_times):
+    session, channel, source = (Session(QD, PEER, "private"), "qidian", "qidian_db") if account == QD else (
+        Session(QQ, QQ_GROUP, "group"), "qq", "onebot")
+    messages = [Message(account, channel, session, "in", "text", label, ts, source, ext_msg_id=label)
+                for label, ts in labels_and_times]
+    result = rig.store.ingest_batch(messages)
+    assert len(result) == len(messages) and all(inserted for inserted, _, _ in result)
+    return {msg.id for _, _, msg in result}
+
+
+def wait_export_csv(client, filters):
+    auth = H(TOK_LIM)
+    response = client.post(f"{P}/messages/export", headers=auth, json={"fmt": "csv", "with_media": "none", "filter": filters})
+    assert response.status_code == 202, response.text
+    status_url = f"{P}/exports/{response.json()['job_id']}"
+    status = {}
+
+    def finished():
+        response = client.get(status_url, headers=auth)
+        assert response.status_code == 200, response.text
+        status.update(response.json())
+        return status["status"] not in {"queued", "running"}
+
+    assert wait_until(finished, timeout=15), status
+    assert status["status"] == "succeeded", status
+    assert status["download_url"] == f"{status_url}/file"
+    return status
+
+
+def download_export_csv(client, status):
+    url = status["download_url"]
+    assert client.get(url, headers=H(TOK_R)).status_code == 403
+    result = client.get(url, headers=H(TOK_LIM))
+    assert result.status_code == 200 and result.headers["content-type"].startswith("text/csv")
+    assert len(result.content) == status["bytes"]
+    rows = list(csv.DictReader(io.StringIO(result.content.decode("utf-8-sig"))))
+    assert len(rows) == status["rows"]
+    return rows
+
+
+def test_export_csv_retains_all_authorized_rows_after_full_unrelated_page(rig, client):
+    """F-13:首整页在授权外，授权本身也超过一页，且页边界横跨同一时间戳。"""
+    now = BASE_MS - 2_000
+    allowed = seed_export_messages(rig, QD, ((f"fixture-allowed-{i}", now) for i in range(EXPORT_PAGE + 2)))
+    denied = seed_export_messages(rig, QQ, ((f"fixture-hidden-{i}", now + 1) for i in range(EXPORT_PAGE)))
+    response = client.post(f"{P}/messages/export", headers=H(TOK_LIM), json={"fmt": "csv", "filter": {"account_id": QQ}})
+    assert response.status_code == 403
+
+    rows = download_export_csv(client, wait_export_csv(client, {}))
+    actual = {row["id"] for row in rows}
+    assert not (actual & denied)
+    assert len(rows) == len(allowed), f"下载 {len(rows)} 行，期望完整的 {len(allowed)} 行授权记录"
+    assert actual == allowed
+    assert {row["account_id"] for row in rows} == {QD}
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["console-iso", "legacy-ms"])
+def test_export_csv_matches_inclusive_query_time_window(rig, client, legacy):
+    """F-13:下载使用列表的时间语义，包含两端并排除紧邻窗口外的 1ms。"""
+    lower, upper = BASE_MS - 9_877, BASE_MS - 8_877
+    seed_export_messages(rig, QD, [("fixture-before", lower - 1), ("fixture-lower", lower),
+                                   ("fixture-inside", lower + 1), ("fixture-upper", upper), ("fixture-after", upper + 1)])
+    if legacy:
+        filters = {"since_ms": lower, "until_ms": upper}
+    else:
+        since, until = [datetime.fromtimestamp(ts / 1000, tz=TZ8).isoformat(timespec="milliseconds") for ts in (lower, upper)]
+        filters = {"since": since, "until": until}
+
+    rows = download_export_csv(client, wait_export_csv(client, filters))
+    assert [row["text"] for row in rows] == ["fixture-upper", "fixture-inside", "fixture-lower"]
+
+
+@pytest.mark.parametrize("contains_removed", [False, True], ids=["only-still-allowed", "contains-revoked"])
+def test_export_csv_completed_global_job_respects_reduced_account_access(rig, client, contains_removed):
+    """F-13:同一非管理员发起的历史制品，按制品内容和当前授权判定下载。"""
+    config = {"app_id": "bot_lim", "name": "限账号机器人", "level": "write", "token": TOK_LIM}
+    rig.store.upsert_api_client(**config, allow_accounts=[QD, QQ])
+    seed_export_messages(rig, QD, [("fixture-retained", BASE_MS - 2_000)])
+    if contains_removed:
+        seed_export_messages(rig, QQ, [("fixture-removed", BASE_MS - 1_000)])
+    job = wait_export_csv(client, {})
+    original = download_export_csv(client, job)
+    assert {row["account_id"] for row in original} == ({QD, QQ} if contains_removed else {QD})
+
+    rig.store.upsert_api_client(**config, allow_accounts=[QD])
+    visible = client.get(f"{P}/messages", headers=H(TOK_LIM))
+    assert visible.status_code == 200 and {row["account_id"] for row in items_of(visible.json())} == {QD}
+
+    if contains_removed:
+        download = client.get(job["download_url"], headers=H(TOK_LIM))
+        assert download.status_code == 403, download.status_code
+        assert_error_envelope(download.json(), "FORBIDDEN")
+    else:
+        assert download_export_csv(client, job) == original
+
+
 # ══════════════════════════════════════════════════════════════════════ 八、GET /sessions(02 #26)
 
 
@@ -1240,20 +1342,34 @@ def test_W08_allow_accounts_second_narrowing(rig, client):
         assert f3["seq"] == s5 and f3["account_id"] == QD and s4 < s5
 
 
-def test_W09_live_events_without_since_seq(rig, client):
+def subscribe_live(ws, store, monkeypatch):
+    captured = threading.Event()
+    original = store.outbox_seq_bounds
+
+    def capture_bounds():
+        bounds = original()
+        captured.set()
+        return bounds
+
+    monkeypatch.setattr(store, "outbox_seq_bounds", capture_bounds)
+    ws.send_json({"subscribe": {"events": [], "accounts": ["*"]}})
+    assert captured.wait(5), "服务端尚未取得订阅水位"
+
+
+def test_W09_live_events_without_since_seq(rig, client, monkeypatch):
     """02 §3.4.7(R6-52 ③):不带 `since_seq` = 只收订阅之后的新事件(不重放);新事件实时推到。"""
     _emit_three(client, rig)
     with client.websocket_connect(f"{P}/events?token={TOK_R}") as ws:
-        ws.send_json({"subscribe": {"events": [], "accounts": ["*"]}})
+        subscribe_live(ws, rig.store, monkeypatch)
         s_new = emit(client, rig.agent, "alert", payload={"code": "NEW"}, account_id=QD, channel="qidian")
         f = ws_recv(ws)
-        assert f["seq"] == s_new and f["payload"]["code"] == "NEW"
+        assert f["seq"] == s_new and f["payload"]["code"] == "NEW" and f["replayed"] is False
 
 
-def test_W10_resubscribe_frame_narrows_filter(rig, client):
+def test_W10_resubscribe_frame_narrows_filter(rig, client, monkeypatch):
     """01 §2.8 首段 / 02 §3.4.7(R6-52 ③):客户端随时可重发订阅帧收窄过滤(P-MSG 不在前台时收窄 message)。"""
     with client.websocket_connect(f"{P}/events?token={TOK_R}") as ws:
-        ws.send_json({"subscribe": {"events": [], "accounts": ["*"]}})
+        subscribe_live(ws, rig.store, monkeypatch)
         s1 = _emit_stored_message(client,rig,"m1")
         assert ws_recv(ws)["seq"] == s1
         ws.send_json({"subscribe": {"events": ["alert"], "accounts": ["*"]}})

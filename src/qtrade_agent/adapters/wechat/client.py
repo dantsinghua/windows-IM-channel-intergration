@@ -62,6 +62,13 @@ class WeChatCallFailed(Exception):
         self.path = path
 
 
+class WeChatDirectoryInvalid(WeChatNotReady):
+    code = "WECHAT_DIRECTORY_INVALID"
+
+    def __init__(self):
+        super().__init__("wechat_directory_invalid")
+
+
 class WeChatWinAgent:
     """02 §3.6 #28~#43 的 Agent 侧调用封装。"""
 
@@ -132,7 +139,10 @@ class WeChatWinAgent:
         """#41:``ChatlogClient.list_chatrooms`` + 联系人。"""
         path = _query("/wa/v1/wechat/sessions", keyword=_q(keyword) if keyword else None, limit=limit)
         body = await self._call("GET", path, retry=True)
-        return list(body.get("data") or body.get("sessions") or [])
+        rows = body.get("data", body.get("sessions")) if isinstance(body, dict) else None
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise WeChatDirectoryInvalid()
+        return rows
 
     async def screenshot(self) -> bytes:
         """#42:微信主窗口截图 PNG(锁屏时 ``NOT_READY``)。"""

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import sys
 from types import SimpleNamespace
 
 import pytest
@@ -411,11 +410,13 @@ async def test_pump_drops_overlong_line_and_continues(tmp_path):
     assert b"after-long" in log.read_bytes()
 
 
-async def test_fake_chatlog_flood_is_not_blocked_by_rotation(tmp_path):
+async def test_fake_chatlog_flood_is_not_blocked_by_rotation(tmp_path, allow_synthetic_python_script):
     """真子进程(假 chatlog:python 打 2 MB 输出)经 spawn_redacted 落日志:进程按时退出、每份 ≤ 上限、份数受限。"""
     log = str(tmp_path / "chatlog-server.log")
     code = "import sys\nfor i in range(20000): sys.stdout.write('%06d ' % i + 'k' * 93 + '\\n')\nsys.stdout.flush()"
-    p = await native.spawn_redacted([sys.executable, "-c", code], cwd=str(tmp_path), log_path=log,
+    script = tmp_path / "chatlog_flood.py"
+    script.write_text(code, encoding="ascii")
+    p = await native.spawn_redacted(allow_synthetic_python_script(script), cwd=str(tmp_path), log_path=log,
                                     max_bytes=64 * 1024, backups=3)
     assert await asyncio.wait_for(p.wait(), 30) == 0
     for _ in range(100):
@@ -427,10 +428,12 @@ async def test_fake_chatlog_flood_is_not_blocked_by_rotation(tmp_path):
     assert b"019999" in open(log, "rb").read()
 
 
-async def test_fake_chatlog_flood_not_blocked_when_log_unwritable(tmp_path):
+async def test_fake_chatlog_flood_not_blocked_when_log_unwritable(tmp_path, allow_synthetic_python_script):
     log = tmp_path / "chatlog-server.log"
     log.mkdir()
     code = "import sys\nfor i in range(20000): sys.stdout.write('k' * 99 + '\\n')\nsys.stdout.flush()"
-    p = await native.spawn_redacted([sys.executable, "-c", code], cwd=str(tmp_path), log_path=str(log),
+    script = tmp_path / "chatlog_flood.py"
+    script.write_text(code, encoding="ascii")
+    p = await native.spawn_redacted(allow_synthetic_python_script(script), cwd=str(tmp_path), log_path=str(log),
                                     max_bytes=1024, backups=1)
     assert await asyncio.wait_for(p.wait(), 30) == 0

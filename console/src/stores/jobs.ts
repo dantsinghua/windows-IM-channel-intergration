@@ -45,7 +45,7 @@ export const useJobsStore = defineStore('jobs', () => {
 
   /** 开始跟踪一个 job:事件优先,轮询兜底(1.5s) */
   function track(jobId: string, intervalMs = 1500): void {
-    if (timers.has(jobId)) return
+    if (timers.has(jobId) || isTerminal(byId.value[jobId])) return
     byId.value[jobId] = byId.value[jobId] ?? { job_id: jobId, kind: '', state: 'queued', progress: 0 }
     void poll(jobId)
     timers.set(jobId, setInterval(() => void poll(jobId), intervalMs))

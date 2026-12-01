@@ -1,7 +1,7 @@
-"""邮件三表 + 邮件游标的读写 —— 规格:docs/06 §3.1(``mail_inbox``/``mail_outbox``/``mail_cleanup_log`` 列定案)、§2.9.3(``cursors`` 键)。
+"""邮件记录、待执行指令及邮件游标的读写 —— 规格:docs/06 §3.1(``mail_inbox``/``mail_outbox``/``mail_cleanup_log`` 列定案)、§2.9.3(``cursors`` 键)。
 
 **薄封装**:复用 ``store.Store`` 的单写连接与 ``_tx_lock``(02 §2.2.8「唯一读写 ``agent.db`` 的地方」),
-不另开连接、不改 ``store/`` 包。DDL 已在 ``store/schema_agent.sql``(逐字抽自 02 §3.1),本模块只写 SQL。
+邮件 DDL 由 ``store/schema_agent.sql`` 和顺序迁移管理。
 
 关键口径:
 - 🔴 R6-20 原子 claim:``approve``/``reject`` 一条 ``UPDATE … WHERE id=:id AND status='CONFIRM_REQUIRED' AND confirm_expires_ms > :now_ms``,``rowcount==1`` 才继续。
@@ -9,6 +9,7 @@
 - 🔴 R6-26:删 ``mail_inbox`` 行与把该行 ``uidl`` 写进 ``pop3_uidl_recent`` **必须同一事务**;LRU 挤出时 ``NEVER_DELETE`` 的 ``uidl`` 最后被挤。
 """
 from __future__ import annotations
+import asyncio
 import json
 import sqlite3
 from typing import Any, Optional, Iterable
@@ -19,6 +20,7 @@ from ..store.transactions import write_sql
 from .codes import NEVER_DELETE
 from .inbox_rows import _IN_TERMINAL, _IN_NEVER, _TERMINAL_ARGS, _NEVER_ARGS, InboxRows
 from .outbox_rows import OutboxRows
+from .pending_rows import PendingRows
 
 
 def _page(repository, table, timestamp, *, status=None, kind=None, since_ms=None, until_ms=None, q=None, limit, before=None):
@@ -42,11 +44,13 @@ CURSOR_POP3_UIDL_RECENT = "pop3_uidl_recent"
 CURSOR_PROTOCOL_STATE = "protocol_state"    # §2.1.1:每个 mailbox_key 一份回落状态
 
 
-class MailStore(InboxRows, OutboxRows):
+class MailStore(InboxRows, OutboxRows, PendingRows):
     """邮件侧的 store 门面;所有写走 ``Store._tx()``(单写连接 + 事务整体互斥)。"""
 
     def __init__(self, store: Any):
         self._store = store
+        # One Agent owns the database. Reloads share this repository and lock.
+        self.dispatch_lock = asyncio.Lock()
 
     @property
     def con(self) -> sqlite3.Connection:

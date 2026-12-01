@@ -64,9 +64,11 @@ H21 = "H21_WECHAT_HOSTS_BLOCK_FAILED"
 
 # R6-118(05 §2.4.10):chatlog server 回收
 RECYCLE_CRITERIA = {"copy_bytes": "a", "max_uptime": "b", "min_free": "c"}
-RECYCLE_BUDGET_S = 45.0                    # 停(优雅退出 ≈6 s + 兜底)+ 清扫 + 重拉(5 s)
+CHATLOG_SERVER_START_TIMEOUT_S = 45.0
+CHATLOG_ENSURE_BUDGET_S = CHATLOG_SERVER_START_TIMEOUT_S + 15.0  # Probes, sweep and ownership receipts.
+RECYCLE_BUDGET_S = CHATLOG_ENSURE_BUDGET_S + 30.0  # Also budget for the owned stop and recycle sweep.
 RECYCLE_SWEEP_BUDGET_S = 15.0
-STARTUP_SWEEP_BUDGET_S = 2.0               # 首次拉起前的清扫不得拖垮 ensure_server 的 5 s 预算
+STARTUP_SWEEP_BUDGET_S = 2.0               # Bound the first sweep independently of process readiness.
 RECYCLE_BUSY_RETRIES = 3
 RECYCLE_BUSY_WAIT_S = 10.0
 RECYCLE_COOLDOWN_CAP_S = 3600              # 附录 E:效果退避翻倍的封顶(基础间隔配得更大时以基础间隔为准)
@@ -330,6 +332,8 @@ class LoginSession:
     nickname: Optional[str] = None
     dll: Optional[str] = None
     key_error: Optional[str] = None
+    ready_report_pending: bool = False
+    ready_wechat_version: Optional[str] = None
     cancelled: bool = False
     events: list[str] = field(default_factory=list)
 
@@ -404,12 +408,11 @@ class WeChatSession:
     def _failure(self, error: WaError, owner: Optional[asyncio.Task] = None) -> None:
         if owner is not None and self._operation_task is not owner:
             return
-        if self._operation_name == "ensure_server" and not self._operation_claimed:
-            return
         s = self.session
         if s is not None and s is self._operation_session and not s.cancelled:
             s.key_error = f"{error.reason}: {error.message}"
-            self._set_phase(s, "key_failed", KEY_FAIL)
+            code = "WECHAT_READ_FAILED" if self._operation_name == "login_server_start" else KEY_FAIL
+            self._set_phase(s, "key_failed", code)
 
     async def _cleanup_chatlog(self) -> None:
         self._operation_claimed = True
@@ -563,12 +566,14 @@ class WeChatSession:
         self._operation_task, self._operation_name = task, name
         self._operation_login_session_id = login_session_id
         # 回收失败不是取钥失败:不能把登录会话打成 key_failed(R6-118 不判 KEY_FAIL)
-        self._operation_session = None if name in ("start", "recycle") else self.session
+        self._operation_session = None if name in ("start", "recycle", "ensure_server") else self.session
         self._operation_claimed = False
         task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
         try:
             return await asyncio.wait_for(asyncio.shield(task), timeout=budget)
         except asyncio.TimeoutError as exc:
+            if name == "poll" and not task.done() and self._operation_name == "login_server_start":
+                return self.login_status()
             error = WaError(TIMEOUT, "微信操作超时；前次操作正在收尾，请稍后重试", reason="wechat_operation_timeout")
             if self._operation_claimed or name in ("start", "retry"):
                 self._failure(error, task)
@@ -645,7 +650,7 @@ class WeChatSession:
                            # R6-58 (at):经 main_window() 探测到的主窗口类名(未识别/窗口不存在为 None);
                            # 落库走 WeChatStore.record_main_wnd_class(该 wxid, 本值)——服务侧持有 DB,本类只探测
                            "main_wnd_class": win.get("class_name")},
-                "chatlog": {"running": cl.get("running"), "port": self._cfg.chatlog_port,
+                "chatlog": {"running": bool(cl.get("running") and cl.get("http_ok")), "port": self._cfg.chatlog_port,
                             "key_ok": bool(keys.get("ok")), "dll": cl.get("dll")},
                 "ritual_done": ritual_done,
                 "screen_locked": screen_locked,
@@ -757,42 +762,52 @@ class WeChatSession:
 
     async def _serve(self, s: LoginSession) -> None:
         """R6-91:两钥落盘 ⇒ 停 ``key`` 进程、起 ``chatlog server``(:5030)再进 ready。此前取钥成了也没人起 server,
-        读消息 / H09 / 发送读回全部失败,账号恒 KEY_FAIL。起不来不假装 ready,判 key_failed 并给出原因。"""
-        await self._cleanup_chatlog()
-        await self._startup_sweep()
+        读消息 / H09 / 发送读回全部失败。起不来保留密钥并报告读取故障。"""
+        if self._operation_task is asyncio.current_task():
+            self._operation_name = "login_server_start"
         try:
-            self._operation_claimed = True
-            await self._acquire_chatlog(s)
+            async with asyncio.timeout(CHATLOG_ENSURE_BUDGET_S):
+                await self._cleanup_chatlog()
+                await self._startup_sweep()
+                self._operation_claimed = True
+                await self._acquire_chatlog(s)
+                s.ready_wechat_version = (await self._probe(self._wx.locate)).get("version")
         except Exception as e:                                          # noqa: BLE001 —— 原因透给向导,不吞
             await self._cleanup_chatlog()
-            s.key_error = f"已取到密钥,但 chatlog 读服务没起来:{e}"
-            self._set_phase(s, "key_failed", KEY_FAIL)
+            reason = e.reason if isinstance(e, WaError) else type(e).__name__
+            s.key_error = f"密钥有效，微信读取服务未就绪（{reason}）"
+            self._set_phase(s, "key_failed", "WECHAT_READ_FAILED")
             return
         self._serve_tried_ms = self._server_started_ms = self._clock()
         self._set_phase(s, "ready", None)
+        s.ready_report_pending = True
 
-    async def ensure_server(self) -> bool:
+    def request_server_check(self) -> None:
+        if not self._closing and self._cfg.enabled:
+            self._maintain_wakeup.set()
+
+    async def ensure_server(self, *, check_recycle: bool = True) -> bool:
         if self._operation_task is not None and not self._operation_task.done():
             return False
-        return bool(await self._operation("ensure_server", self._ensure_server, budget=5.0))
+        return bool(await self._operation("ensure_server", lambda: self._ensure_server(check_recycle=check_recycle),
+                                          budget=CHATLOG_ENSURE_BUDGET_S))
 
     def _login_flow_active(self) -> bool:
         s = self.session
         return s is not None and not s.cancelled and s.phase not in ("ready", "idle", "key_failed")
 
-    async def _ensure_server(self, *, force: bool = False) -> bool:
+    async def _ensure_server(self, *, force: bool = False, check_recycle: bool = True) -> bool:
         """自愈:模块启用 + 两钥在 + 微信已登录 + chatlog 没在跑 ⇒ 拉起 server(30 s 节流)。覆盖开机 / 会话代理重启 /
         chatlog 崩溃三种情形 —— 否则全新机器每次重启后账号都卡在 KEY_FAIL,只能人工重取钥。登录流进行中不插手。
 
-        R6-118:chatlog 在跑时顺带做回收判据检查(需回收就唤醒维护循环,回收本身不占本调用的 5 s 预算;
-        冷却期内不唤醒,附录 E);
+        R6-118:调用方还未检查回收判据时,可在 chatlog 在跑时检查并唤醒维护循环(冷却期内不唤醒,附录 E)。
         ``force`` 只给回收后的**首次**重拉用,不受 30 s 节流(T6),之后失败照常节流。"""
         if not self._cfg.enabled:
             return False
         if self._login_flow_active():
             return False
         if (await self._probe(self._wx.chatlog_status)).get("running"):
-            if not force:
+            if not force and check_recycle:
                 try:
                     if await self._recycle_check() is not None:
                         self._maintain_wakeup.set()
@@ -816,7 +831,9 @@ class WeChatSession:
             await self._acquire_chatlog(self.session)
         except Exception as e:                                          # noqa: BLE001
             await self._cleanup_chatlog()
-            log.warning("自愈拉起 chatlog server 失败", extra={"op": "wechat.serve", "code": "SERVE_FAILED", "error": repr(e)})
+            log.warning("自愈拉起 chatlog server 失败", extra={
+                "op": "wechat.serve", "code": "SERVE_FAILED",
+                "kv": {"err": type(e).__name__, "reason": e.reason if isinstance(e, WaError) else ""}})
             return False
         self._server_started_ms = self._clock()
         return True
@@ -1211,7 +1228,16 @@ class WeChatSession:
 
     # ---------------------------------------------------------------- 状态机推进(由会话代理的轮询驱动)
     async def poll(self) -> dict[str, Any]:
-        return await self._operation("poll", self._poll, budget=8.0, snapshot=True)
+        out = await self._operation("poll", self._poll, budget=8.0, snapshot=True)
+        s = self.session
+        # R6-58 (au): only the advancing caller reports a completed login to
+        # the service, including when readiness completed after the last IPC poll.
+        if s is not None and out.get("login_session_id") == s.login_session_id and not s.cancelled:
+            out["just_became_ready"] = out.get("phase") == "ready" and s.ready_report_pending
+            if out["just_became_ready"]:
+                out["wechat_version"] = s.ready_wechat_version
+                s.ready_report_pending = False
+        return out
 
     async def _poll(self) -> dict[str, Any]:
         """把相位往前推一格。每一步的判据都取自后端的**客观事实**,不靠计时器猜。"""
@@ -1220,7 +1246,6 @@ class WeChatSession:
             return self.login_status()
         self._key_snapshot = await self._probe(self._wx.key_state)
         self._narrator_snapshot = await self._probe(self._wx.narrator_running)
-        was_ready = s.phase == "ready"
         now = self._clock()
         if s.phase == "narrator":
             # 05 §2.4.3:**目标是「UI 树可见」,讲述人只是手段** —— R6-90(安琳 2026-10-10):每轮都探可见性,
@@ -1270,13 +1295,7 @@ class WeChatSession:
             elif keys.get("img_key") and s.state_code == WAIT_KEY_IMG:
                 # 图片钥已在手。前面的扫描已经把 30 秒花掉了,重新装 hook,倒计时从「请立刻退出重登」出现时再算。
                 await self._rearm_data_key_hook(s, None)
-        out = self.login_status()
-        # R6-58 (au) 跟进:record_login 只应在「本轮取钥刚成功、相位刚进 ready」那一次触发,不能每次轮询都记一遍
-        # login_count(轮询是高频的);服务侧看这个一次性标记决定要不要调 WeChatStore.record_login(05 §2.4.4 ⑤⑥)
-        out["just_became_ready"] = bool(s.phase == "ready" and not was_ready)
-        if out["just_became_ready"]:
-            out["wechat_version"] = (await self._probe(self._wx.locate)).get("version")
-        return out
+        return self.login_status()
 
     # ---------------------------------------------------------------- #33 login/status
     def login_status(self) -> dict[str, Any]:
@@ -1346,6 +1365,12 @@ class WeChatSession:
 
     # ---------------------------------------------------------------- #34 logout
     async def logout(self) -> dict[str, Any]:
+        startup = self._operation_task
+        if self._operation_name == "ensure_server" and startup is not None and not startup.done():
+            self._serve_tried_ms = self._clock()
+            if not startup.cancelling():
+                startup.cancel()
+            await asyncio.gather(startup, return_exceptions=True)
         return await self._operation("logout", self._logout, budget=28.0)
 
     async def _logout(self) -> dict[str, Any]:

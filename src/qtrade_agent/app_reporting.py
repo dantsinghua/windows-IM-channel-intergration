@@ -1,8 +1,10 @@
 """Identity checks and published views for the institution reporting host."""
 from __future__ import annotations
 
+import base64
 import json
 from .adapters.base import Account
+from .adapters.wechat.client import WeChatDirectoryInvalid
 
 class ReportingProviders:
     def _xunjia_org_config(self, uid):
@@ -114,9 +116,8 @@ def session_contacts(sessions, file_helper_name):
     contacts = []
     for item in sessions:
         native = item.get("userName") or item.get("talker") or item.get("native_id") or item.get("id")
-        if not isinstance(native, str) or not native:
+        if not isinstance(native, str) or not native.strip():
             continue
-        import base64
         peer = "wxpeer-" + base64.urlsafe_b64encode(native.encode()).decode("ascii").rstrip("=")
         name = item.get("display_name")
         if not isinstance(name, str) or not name.strip():
@@ -126,4 +127,6 @@ def session_contacts(sessions, file_helper_name):
             name = file_helper_name
         contacts.append({"peer_id": peer, "native_id": native, "name": name,
                          "kind": "group" if native.endswith("@chatroom") else "private"})
+    if sessions and not contacts:
+        raise WeChatDirectoryInvalid()
     return contacts

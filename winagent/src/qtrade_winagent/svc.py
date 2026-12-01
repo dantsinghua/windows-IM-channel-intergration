@@ -14,6 +14,7 @@ import asyncio
 import ipaddress
 import time
 from dataclasses import dataclass, field
+from secrets import compare_digest, token_urlsafe
 from typing import Any, Callable, Optional
 from functools import partial, wraps
 
@@ -60,13 +61,26 @@ class Tokens:
     agent: Optional[str] = None
     console: Optional[str] = None
     installer: Optional[str] = None
+    _operator: Optional[str] = field(default=None, init=False, repr=False)
+    _operator_expires_ms: int = field(default=0, init=False)
 
-    def role_of(self, token: Optional[str]) -> Optional[str]:
+    def issue_elevated_console(self, now_ms: int) -> tuple[str, int]:
+        if self._operator is None or now_ms >= self._operator_expires_ms:
+            self._operator = token_urlsafe(32)
+            self._operator_expires_ms = now_ms + 300_000
+        return self._operator, self._operator_expires_ms
+
+    def console_is_elevated(self, token: Optional[str], now_ms: int) -> bool:
+        return bool(token and self._operator and now_ms < self._operator_expires_ms
+                    and compare_digest(token.encode(), self._operator.encode()))
+
+    def role_of(self, token: Optional[str], *, now_ms: Optional[int] = None) -> Optional[str]:
         if not token:
             return None
         if self.agent and token == self.agent:
             return ROLE_AGENT
-        if self.console and token == self.console:
+        now = int(time.time() * 1000) if now_ms is None else now_ms
+        if (self.console and token == self.console) or self.console_is_elevated(token, now):
             return ROLE_CONSOLE
         if self.installer and token == self.installer:
             return ROLE_INSTALLER
@@ -124,11 +138,13 @@ def build_app(d: SvcDeps) -> FastAPI:                       # noqa: C901 —— 
         resp.headers["X-WA-Version"] = __version__
         return resp
 
-    def auth(request: Request, allow: tuple[str, ...], *, action: str, target: Optional[str] = None) -> str:
+    def auth(request: Request, allow: tuple[str, ...], *, action: str, target: Optional[str] = None,
+             require_elevation: bool = False) -> str:
         """按 §3.6「令牌」列校验;记一行 ``wa_audit_log``。返回 role。"""
         raw = request.headers.get("Authorization") or ""
         token = raw[7:].strip() if raw.lower().startswith("bearer ") else None
-        role = d.tokens.role_of(token)
+        now = d.clock()
+        role = d.tokens.role_of(token, now_ms=now)
         trace = getattr(request.state, "trace_id", None)
         if role is None:
             d.audit.record(actor="system", action=action, target=target, result=UNAUTHORIZED,
@@ -138,6 +154,11 @@ def build_app(d: SvcDeps) -> FastAPI:                       # noqa: C901 —— 
             d.audit.record(actor=ACTOR_BY_ROLE[role], action=action, target=target, result=FORBIDDEN,
                            ip=_client_host(request), trace_id=trace)
             raise WaError(FORBIDDEN, f"该端点只接受 {allow} 令牌", reason="token_role_not_allowed")
+        if require_elevation and role == ROLE_CONSOLE and not d.tokens.console_is_elevated(token, now):
+            d.audit.record(actor=ACTOR_CONSOLE, action=action, target=target, result=FORBIDDEN,
+                           ip=_client_host(request), trace_id=trace)
+            raise WaError(FORBIDDEN, "此操作需要管理员权限，请在提权控制台重试",
+                          reason="elevation_required")
         d.audit.record(actor=ACTOR_BY_ROLE[role], action=action, target=target, ip=_client_host(request), trace_id=trace)
         return role
 

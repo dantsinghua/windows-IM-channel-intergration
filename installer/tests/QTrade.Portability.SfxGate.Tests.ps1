@@ -3,16 +3,35 @@
 BeforeAll {
     $script:Installer = Split-Path -Parent $PSScriptRoot
     Import-Module (Join-Path $script:Installer 'sfx-stub\QTrade.SfxStub.psm1') -DisableNameChecking
-    $source = [IO.File]::ReadAllText((Join-Path $script:Installer 'build\build.ps1'))
+    $build = Join-Path $script:Installer 'build\build.ps1'
+    $tokens = $errors = $null
+    $ast = [Management.Automation.Language.Parser]::ParseFile($build, [ref]$tokens, [ref]$errors)
+    $reader = $ast.Find({
+        param($node)
+        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Read-QtSfxOptions'
+    }, $false)
+    if ($errors.Count -or -not $reader) { throw 'SFX configuration parser not found in a valid build script.' }
+    $source = $ast.Extent.Text
     $start = $source.IndexOf("Write-Section ('G5 ")
+    if ($start -lt 0) { throw 'SFX gate start not found.' }
     $end = $source.IndexOf("`nif (`$CheckOnly)", $start)
-    if ($start -lt 0 -or $end -lt $start) { throw 'SFX gate boundary not found.' }
-    $script:Gate = [scriptblock]::Create($source.Substring($start, $end - $start))
+    if ($end -le $start) { throw 'SFX gate boundary not found.' }
+    $script:Gate = [scriptblock]::Create($reader.Extent.Text + "`n" + $source.Substring($start, $end - $start))
     function script:Write-Section { param($Text) }
     function script:Write-Ok { param($Text) }
     function script:Write-Bad { param($Text) }
     $script:NewStub = $env:QTRADE_TEST_SFX_STUB
-    $script:OldStub = Join-Path $script:Installer 'build\QTradeSD.sfx'
+    $script:FixtureStub = $script:NewStub
+    if (-not $script:FixtureStub) { $script:FixtureStub = Join-Path $script:Installer 'build\QTradeSD.sfx' }
+    function script:New-LegacyStub {
+        (Test-QtSfxStubBinary -Path $script:FixtureStub).Ok | Should -BeTrue
+        $legacy = Join-Path $TestDrive 'legacy.sfx'
+        $bytes = [IO.File]::ReadAllBytes($script:FixtureStub)
+        $wide = [Text.Encoding]::Unicode.GetString($bytes)
+        foreach ($hit in [regex]::Matches($wide, 'QTRADE_UNIQUE_STAGE_V1')) { $bytes[2 * $hit.Index] = 0 }
+        [IO.File]::WriteAllBytes($legacy, $bytes)
+        return $legacy
+    }
 }
 
 Describe 'SFX configuration and binary jointly prove secure random staging' {
@@ -23,7 +42,7 @@ Describe 'SFX configuration and binary jointly prove secure random staging' {
         $script:StubKind = 'qtrade'
         $script:ChainHeadName = 'run-engine.cmd'
         $script:SfxAllowedKeys = @('Title','BeginPrompt','Progress','Directory','RunProgram','ExecuteFile','ExecuteParameters','InstallPath')
-        $script:SfxStub = $script:NewStub
+        $script:SfxStub = $script:FixtureStub
         $script:ConfigPath = Join-Path $TestDrive $script:SfxConfigName
         $script:Config = 'Title="Fixture"' + "`n" + 'InstallPath="%ProgramData%\\QTrade-Staging"' + "`n" + 'RunProgram="install\\engine\\run-engine.cmd"' + "`n"
     }
@@ -35,26 +54,20 @@ Describe 'SFX configuration and binary jointly prove secure random staging' {
     }
     It 'rejects a live-root extraction value even though InstallPath is a known key' {
         [IO.File]::WriteAllText($script:ConfigPath, $script:Config.Replace('QTrade-Staging', 'QTrade'))
-        { & $script:Gate } | Should -Throw
+        { & $script:Gate } | Should -Throw -ExpectedMessage 'QTrade SFX must use the exact %ProgramData%\QTrade-Staging token.'
     }
     It 'rejects duplicate InstallPath values rather than depending on parser winner order' {
         [IO.File]::WriteAllText($script:ConfigPath, $script:Config + 'InstallPath="%ProgramData%\\QTrade-Staging"')
-        { & $script:Gate } | Should -Throw
+        { & $script:Gate } | Should -Throw -ExpectedMessage 'Duplicate SFX configuration key: InstallPath'
     }
     It 'rejects an old patched binary that lacks the unique staging implementation' {
-        (Test-QtSfxStubBinary -Path $script:OldStub).Ok | Should -BeTrue
-        $legacy = Join-Path $TestDrive 'legacy.sfx'
-        $bytes = [IO.File]::ReadAllBytes($script:OldStub)
-        $wide = [Text.Encoding]::Unicode.GetString($bytes)
-        foreach ($hit in [regex]::Matches($wide, 'QTRADE_UNIQUE_STAGE_V1')) { $bytes[2 * $hit.Index] = 0 }
-        [IO.File]::WriteAllBytes($legacy, $bytes)
-        $r = Test-QtSfxStubBinary -Path $legacy
+        $r = Test-QtSfxStubBinary -Path (New-LegacyStub)
         $r.Ok | Should -BeFalse
         ($r.Problems -join ' ') | Should -Match 'QTRADE_UNIQUE_STAGE_V1'
     }
     It 'keeps old binary out of CheckOnly validation as well as final assembly' {
-        $script:SfxStub = $script:OldStub
+        $script:SfxStub = New-LegacyStub
         [IO.File]::WriteAllText($script:ConfigPath, $script:Config)
-        { & $script:Gate } | Should -Throw
+        { & $script:Gate } | Should -Throw -ExpectedMessage 'Unsafe QTrade SFX stub: Missing QTRADE_UNIQUE_STAGE_V1 secure staging behavior marker.'
     }
 }

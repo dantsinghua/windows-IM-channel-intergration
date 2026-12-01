@@ -1,20 +1,23 @@
 from __future__ import annotations
-import asyncio
+import csv
 import json
 import os
+from tempfile import TemporaryDirectory
 from typing import Any
+
+from fastapi.responses import FileResponse
 
 from .audit import record_api_audit
 from .. import routes_ext as extension, routes_ext2 as jobs_api
 from ...events import iso8601
 from ..auth import require_account
 from ..http import (
-    ApiError, Request, Response, accepted_job, invalid_field, read_authorized_json,
-    reject_invalid, require_found,
+    ApiError, Request, accepted_job, invalid_field, read_authorized_json,
+    reject_invalid, require_found, time_range,
 )
 from ..routes_ext import _audit
 from ..routes_ext2 import _audit as audit_downloads, job_is_irreversible
-from ..serialize import csv_rows, json_column, message_view
+from ..serialize import json_column, message_view
 
 
 def register(app, prefix, agent, _principal):
@@ -96,21 +99,11 @@ def register(app, prefix, agent, _principal):
 
 def register_export(app, agent, P, principal, json_or_empty):
     # ================================================================== #51 消息导出
-    def _export_write(job_id: str, fmt: str, rows: list[dict[str, Any]], out_path: str) -> dict[str, Any]:
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        views = [message_view(r) for r in rows]
-        if fmt == "jsonl":
-            with open(out_path, "w", encoding="utf-8") as f:
-                f.writelines(json.dumps(view, ensure_ascii=False) + "\n" for view in views)
-        else:
-            cols = ("id", "ext_msg_id", "account_id", "channel", "dir", "type", "state", "ts", "received_at",
-                    "sender", "session", "text", "source", "trace_id")
-            def cell(value):
-                return json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
-            text = csv_rows(cols, ([cell(view.get(column)) for column in cols] for view in views))
-            with open(out_path, "w", encoding="utf-8-sig", newline="") as f:
-                f.write(text)
-        return {"rows": len(views), "bytes": os.path.getsize(out_path), "file_path": out_path}
+    columns = ("id", "ext_msg_id", "account_id", "channel", "dir", "type", "state", "ts",
+               "received_at", "sender", "session", "text", "source", "trace_id")
+
+    def cell(value):
+        return json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
 
     @app.post(f"{P}/messages/export")
     async def messages_export(request: Request):
@@ -130,31 +123,57 @@ def register_export(app, agent, P, principal, json_or_empty):
         reject_invalid(with_media not in ("none", "zip"), "/with_media", "bad_with_media", "with_media 须为 none|zip")
         reject_invalid(with_media == "zip",
                        "/with_media", "with_media_not_implemented", "with_media='zip' 本期未实现(媒体打包执行体缺)")
-        flt = body.get("filter") or {}
+        flt = body.get("filter")
+        if flt is None:
+            flt = {}
         reject_invalid(not isinstance(flt, dict), "/filter", "bad_filter", "filter 须为对象")
-        aid = flt.get("account_id")
-        if isinstance(aid, str):
+        query = {key: flt.get(key) for key in ("account_id", "session_id", "dir", "type", "state", "sender", "q")}
+        for name, value in query.items():
+            reject_invalid(value is not None and not isinstance(value, str), f"/filter/{name}", "bad_filter", "筛选值须为字符串")
+        aid = query["account_id"]
+        if aid is not None:
             require_account(p, aid)
+        for key in ("since", "until"):
+            value = flt.get(key, flt.get(key + "_ms"))
+            reject_invalid(value is not None and type(value) not in (str, int), f"/filter/{key}", "bad_time", "时间须为 ISO 8601 或毫秒")
+            query[key + "_ms"] = value if type(value) is int else time_range(value, None)[0]
+        query["allowed_accounts"] = None if "*" in p.allow_accounts else p.allow_accounts
 
-        job_id = agent.store.job_create(kind="messages_export", actor=p.actor, account_id=aid if isinstance(aid, str) else None,
+        job_id = agent.store.job_create(kind="messages_export", actor=p.actor, account_id=aid,
                                         params={"fmt": fmt, "with_media": with_media, "filter": flt})
 
         async def job_body() -> dict[str, Any]:
-            rows: list[dict[str, Any]] = []
-            before = None
-            while True:
-                page, _slow = await agent.run_blocking(
-                    lambda: agent.store.query_messages(
-                        account_id=flt.get("account_id"), session_id=flt.get("session_id"), dir=flt.get("dir"),
-                        type=flt.get("type"), state=flt.get("state"), sender=flt.get("sender"), q=flt.get("q"),
-                        since_ms=flt.get("since_ms"), until_ms=flt.get("until_ms"), limit=extension.EXPORT_PAGE, before=before))
-                page = [r for r in page if p.allows_account(r["account_id"])]
-                rows += page
-                if len(page) < extension.EXPORT_PAGE:
-                    break
-                before = (page[-1]["ts_ms"], page[-1]["id"])
-            out_path = os.path.join(agent.data_dir, "exports", f"messages-{job_id}.{fmt}")
-            return await agent.run_blocking(_export_write, job_id, fmt, rows, out_path)
+            root = os.path.join(agent.data_dir, "exports")
+            os.makedirs(root, exist_ok=True)
+            out_path = os.path.join(root, f"messages-{job_id}.{fmt}")
+            before, count = None, 0
+            accounts = set()
+            with TemporaryDirectory(prefix=job_id + "-", dir=root) as stage:
+                path = os.path.join(stage, "export")
+                with open(path, "w", encoding="utf-8-sig" if fmt == "csv" else "utf-8", newline="") as output:
+                    writer = csv.writer(output) if fmt == "csv" else None
+                    if writer:
+                        writer.writerow(columns)
+
+                    def write_page():
+                        page, _ = agent.store.read_snapshot(agent.store.query_messages, **query,
+                                                            limit=extension.EXPORT_PAGE, before=before)
+                        accounts.update(row["account_id"] for row in page)
+                        views = map(message_view, page)
+                        if writer:
+                            writer.writerows([cell(view.get(key)) for key in columns] for view in views)
+                        else:
+                            output.writelines(json.dumps(view, ensure_ascii=False) + "\n" for view in views)
+                        return len(page), (page[-1]["ts_ms"], page[-1]["id"]) if page else None
+
+                    while True:
+                        size, before = await agent.run_blocking(write_page)
+                        count += size
+                        if size < extension.EXPORT_PAGE:
+                            break
+                os.replace(path, out_path)
+            return {"rows": count, "bytes": os.path.getsize(out_path), "file_path": out_path,
+                    "account_ids": sorted(accounts)}
 
         agent.spawn_job(job_id, "messages_export", job_body)
         _audit(agent, p, "messages.export", detail={"job_id": job_id, "fmt": fmt})
@@ -174,14 +193,19 @@ def register_downloads(app, agent, P, principal):
             raise ApiError(403, "FORBIDDEN", "当前令牌无权访问该账号的作业", reason="account_not_allowed")
         if not p.can("admin") and row.get("actor") != p.actor:
             raise ApiError(403, "FORBIDDEN", "只能取本人发起的作业产物", reason="job_not_owned")
-        return p, row
+        result = _job_result(row)
+        if (row["kind"] == "messages_export" and row["state"] == "succeeded"
+                and not row.get("account_id") and "*" not in p.allow_accounts):
+            accounts = result.get("account_ids")
+            if not isinstance(accounts, list) or any(not p.allows_account(aid) for aid in accounts):
+                raise ApiError(403, "FORBIDDEN", "当前令牌无权访问该消息导出范围", reason="export_scope_not_allowed")
+        return p, row, result
 
     @app.get(f"{P}/exports/{{job_id}}")
     async def get_export(request: Request, job_id: str):
         """#52,级别 R:作业状态 ``{status, rows, bytes, download_url, expires_at}``
         (00 §11.21 [JOB]:本端点 = ``GET /jobs/{job_id}`` 的**别名**,只是形状按 02 #52 逐字给导出视角的键)。"""
-        _, row = owned_job(request, job_id)
-        res = _job_result(row)
+        _, row, res = owned_job(request, job_id)
         has_file = bool(res.get("file_path"))
         return {"ok": True, "job_id": job_id, "kind": row["kind"], "status": row["state"],
                 "rows": res.get("rows"), "bytes": res.get("bytes"),
@@ -195,11 +219,10 @@ def register_downloads(app, agent, P, principal):
         🔴 **路径不得穿越**:只认 ``jobs.result_json.file_path``,且必须落在 ``<data_dir>/exports/`` 之内
         (``realpath`` 比对);不接受任何客户端传来的路径片段。
         """
-        p, row = owned_job(request, job_id)
+        p, row, res = owned_job(request, job_id)
         if row["state"] != "succeeded":
             raise ApiError(409, "NOT_APPLICABLE", f"作业尚未成功(当前 {row['state']}),没有产物可下载",
                            reason="job_not_succeeded")
-        res = _job_result(row)
         path = res.get("file_path")
         if not isinstance(path, str) or not path:
             raise ApiError(404, "TARGET_NOT_FOUND", "该作业没有产物文件", reason="no_artifact")
@@ -210,9 +233,7 @@ def register_downloads(app, agent, P, principal):
             raise ApiError(403, "FORBIDDEN", "产物路径不在导出目录内", reason="path_escape")
         if not os.path.isfile(real):
             raise ApiError(410, "TARGET_NOT_FOUND", "产物已按保留期删除(jobs 随产物 7 天)", reason="expired")
-        data = await asyncio.to_thread(lambda: open(real, "rb").read())
         mime = {".jsonl": "application/x-ndjson", ".csv": "text/csv; charset=utf-8", ".zip": "application/zip",
                 ".tar": "application/x-tar"}.get(os.path.splitext(real)[1], "application/octet-stream")
-        audit_downloads(agent, p, "export.download", detail={"job_id": job_id, "bytes": len(data)})
-        return Response(content=data, media_type=mime,
-                        headers={"Content-Disposition": f'attachment; filename="{os.path.basename(real)}"'})
+        audit_downloads(agent, p, "export.download", detail={"job_id": job_id, "bytes": os.path.getsize(real)})
+        return FileResponse(real, media_type=mime, filename=os.path.basename(real))

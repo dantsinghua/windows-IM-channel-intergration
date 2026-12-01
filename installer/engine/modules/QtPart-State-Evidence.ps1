@@ -91,11 +91,16 @@ function Resolve-QtResumeAction {
     }
     $completed = [string](Get-QtEvidenceValue $Facts 'completed_intent' '')
     if ($completed) {
-        if ((Get-QtEvidenceValue $Facts 'intent_proven' $false) -ne $true -or $completed -ne $result.step) {
+        $retryable = $completed -in @('DISTRO_IMPORTED','WINAGENT_INSTALLED','IMAGES_LOADED') -and
+            $completed -ceq (Get-QtEvidenceValue $Facts 'retryable_intent' '')
+        $proven = (Get-QtEvidenceValue $Facts 'intent_proven' $false) -eq $true
+        if ($completed -ne $result.step -or (-not $proven -and -not $retryable)) {
             $result.step = ''; $result.reason = 'SIDE_EFFECT_UNRESOLVED'; return $result
         }
-        $result.step = Get-QtResumeStep $completed
-        $name = $completed
+        if ($proven) {
+            $result.step = Get-QtResumeStep $completed
+            $name = $completed
+        }
     }
     if ($result.step -in @('DISTRO_IMPORTED','WINAGENT_INSTALLED','IMAGES_LOADED','CLIENTS_CHECKED','SELFTEST_OK','DONE') -and
         (Get-QtEvidenceValue $Facts 'kernel_verified' $false) -ne $true) {
@@ -128,13 +133,14 @@ function Resolve-QtResumeAction {
 }
 
 function Set-QtStepEvidence {
-    param([Parameter(Mandatory)] $State, [Parameter(Mandatory)][string] $Step, $Identity, $Checks, [switch] $Complete)
+    param([Parameter(Mandatory)] $State, [Parameter(Mandatory)][string] $Step, $Identity, $Checks,
+        [switch] $Complete, [switch] $NewAttempt)
     $resume = $State.resume
     Set-QtEvidenceValue $resume 'contract_version' 1
     Set-QtEvidenceValue $resume 'revision' (([int](Get-QtEvidenceValue $resume 'revision' 0)) + 1)
     if (-not (Get-QtEvidenceValue $resume 'step_evidence')) { Set-QtEvidenceValue $resume 'step_evidence' ([pscustomobject]@{}) }
     $record = Get-QtEvidenceValue $resume.step_evidence $Step
-    if (-not $record) {
+    if (-not $record -or $NewAttempt) {
         $record = [pscustomobject]@{ attempt_id = [guid]::NewGuid().ToString('N'); started_at = Get-QtIso8601; completed_at = ''
             package_hash = (Get-QtEvidenceValue $State.env 'package_manifest_sha256' (Get-QtEvidenceValue $State 'package_manifest_sha256' '')); identity = $Identity; checks = $Checks }
         Set-QtEvidenceValue $resume.step_evidence $Step $record

@@ -135,6 +135,12 @@ class WechatLoginFlow(WechatAccountMerge):
             idle_streak = 0
 
             if phase == "key_failed":
+                if (st.get("state_code") == "WECHAT_READ_FAILED" and (st.get("key") or {}).get("ok") is True
+                        and bound_to is not None):
+                    try:
+                        return await self._ready(bound_to, ls, st, existing=True, read_failed=True)
+                    except _BindRetry:
+                        return await self._fail_stopped(bound_to, ls, "原微信登录槽位已变化")
                 return await self._key_failed(aid, ls, st)
             if phase == "ready":
                 return await self._ready(bound_to or aid, ls, st)
@@ -280,7 +286,8 @@ class WechatLoginFlow(WechatAccountMerge):
         return final_id
 
     # ------------------------------------------------------------------ 终态
-    async def _ready(self, aid: str, ls: str, st: dict[str, Any], *, existing: bool = False) -> str:
+    async def _ready(self, aid: str, ls: str, st: dict[str, Any], *, existing: bool = False,
+                     read_failed: bool = False) -> str:
         """两钥同轮落盘 + bind 成功:`pending → holder`,再发 `logging_in → running`(不跳段)。"""
         wxid = st.get("wxid")
         row = self._store.get_account_full(aid) or {}
@@ -289,8 +296,11 @@ class WechatLoginFlow(WechatAccountMerge):
         promoted = self._slot.promote(aid)
         if existing and not promoted:
             raise _BindRetry("本次微信槽位登记已变化，未接管现有登录")
-        self._transition(aid, "running", state_code=None, login_session_id=ls, self_uid=str(wxid) if wxid else None)
-        return "running"
+        state = "degraded" if read_failed else "running"
+        detail = {"state_reason": "已确认原微信账号和密钥，消息读取服务尚未就绪"} if read_failed else {}
+        self._transition(aid, state, state_code="WECHAT_READ_FAILED" if read_failed else None,
+                         login_session_id=ls, self_uid=str(wxid) if wxid else None, **detail)
+        return state
 
     async def _key_failed(self, aid: str, ls: str, st: dict[str, Any]) -> str:
         """05 §2.4.7:只拿到一把 / 全 DLL 失败 ⇒ 整轮作废、`degraded(KEY_FAIL)`、**失败即同步释放 pending**、不进 bind。"""
@@ -298,9 +308,13 @@ class WechatLoginFlow(WechatAccountMerge):
         # 05 §2.4.3 ④:仪式轮次用尽仍不可见 ⇒ degraded(WAIT_UI_TREE)「再做一次仪式」,**不是**取钥失败;
         # 此前统一判 KEY_FAIL,向导引导用户去「重新取钥 / 重装微信」,方向全错。
         ui_tree = st.get("state_code") == "WAIT_UI_TREE"
-        cause, code = ("ui_tree", "WAIT_UI_TREE") if ui_tree else ("key_fail", "KEY_FAIL")
+        read_failed = st.get("state_code") == "WECHAT_READ_FAILED" and (st.get("key") or {}).get("ok") is True
+        cause, code = ("ui_tree", "WAIT_UI_TREE") if ui_tree else (
+            ("read_failed", "WECHAT_READ_FAILED") if read_failed else ("key_fail", "KEY_FAIL"))
         await self._slot.release_pending(aid, reason=cause, actor="system:wechat_login")
         message = "讲述人仪式后微信界面仍不可自动化,请再做一次仪式" if ui_tree else f"取钥失败({err or '两钥未同轮落盘'}),读写都拒"
+        if read_failed:
+            message = "密钥有效，微信消息读取服务未就绪"
         self._transition(aid, "degraded", state_code=code, state_reason=message, login_session_id=ls)
         return "degraded"
 

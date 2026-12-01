@@ -64,11 +64,12 @@ def test_posix_bind_uses_reuseaddr_only():
     assert made[0].opts == [(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)]
 
 
-def test_native_bind_does_not_allow_second_active_listener():
+def test_native_bind_does_not_allow_second_active_listener(allow_synthetic_bind):
     # 走本机默认分支(Windows=SO_EXCLUSIVEADDRUSE / POSIX=SO_REUSEADDR),两种语义下第二个活跃监听都应绑不上
     a = bind_listener("127.0.0.1", 0)
     try:
         port = a.getsockname()[1]
+        allow_synthetic_bind(a, LOOPBACK)
         with pytest.raises(OSError):
             bind_listener("127.0.0.1", port)
     finally:
@@ -117,7 +118,7 @@ async def _can_connect(host: str, port: int) -> bool:
     return True
 
 
-async def test_sync_rebinds_missing_address_then_unbinds_stale_one():
+async def test_sync_rebinds_missing_address_then_unbinds_stale_one(allow_synthetic_bind):
     wsl = "127.0.0.2"                                          # Linux 上整个 127/8 都是回环,拿它演 vEthernet 地址
     missing = {wsl}
 
@@ -126,20 +127,24 @@ async def test_sync_rebinds_missing_address_then_unbinds_stale_one():
             raise OSError(errno.EADDRNOTAVAIL, "还不存在")
         return bind_listener(host, port, windows=False)
 
-    probe = bind_listener(LOOPBACK, 0, windows=False)
-    port = probe.getsockname()[1]
-    probe.close()
-    lst = Listeners(port, bind=bind)
+    lst = Listeners(0, bind=bind)
     assert lst.open((LOOPBACK, wsl)) == (LOOPBACK,)            # 启动时 WSL 地址不存在 ⇒ 跳过
-    lst.server = _fake_uvicorn()
-    assert await lst.sync((LOOPBACK, wsl)) == (LOOPBACK,)      # 仍不存在 ⇒ 这轮补不上,不崩
-    missing.clear()                                            # WSL 起来了
-    assert set(await lst.sync((LOOPBACK, wsl))) == {LOOPBACK, wsl}
-    assert len(lst.server.servers) == 1 and await _can_connect(wsl, port)
-    assert await lst.sync((LOOPBACK,)) == (LOOPBACK,)          # 子网变了 ⇒ 旧地址解绑
-    assert lst.server.servers == [] and not await _can_connect(wsl, port)
-    for s in lst.sockets.values():
-        s.close()
+    try:
+        original = lst.sockets[LOOPBACK]
+        port = lst.port = original.getsockname()[1]
+        allow_synthetic_bind(original, wsl)
+        lst.server = _fake_uvicorn()
+        assert await lst.sync((LOOPBACK, wsl)) == (LOOPBACK,)  # 仍不存在 ⇒ 这轮补不上,不崩
+        missing.clear()                                        # WSL 起来了
+        assert set(await lst.sync((LOOPBACK, wsl))) == {LOOPBACK, wsl}
+        assert len(lst.server.servers) == 1 and await _can_connect(wsl, port)
+        removed = lst.sockets[wsl]
+        assert await lst.sync((LOOPBACK,)) == (LOOPBACK,)      # 子网变了 ⇒ 旧地址解绑
+        assert lst.server.servers == []
+        assert removed.fileno() == -1                         # 已关闭此实际监听，无需尝试连接释放后的端口
+    finally:
+        for s in lst.sockets.values():
+            s.close()
 
 
 async def test_sync_does_nothing_before_uvicorn_started():

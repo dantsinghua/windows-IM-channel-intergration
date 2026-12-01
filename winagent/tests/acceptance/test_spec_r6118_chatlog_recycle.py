@@ -696,7 +696,7 @@ def test_native_facts_and_sweep_use_only_temp_filecopy_dir(isolated_native):
 
 
 # ============================================================== ④ 日志轮转
-async def test_log_rotation_bounds_size_and_backups_without_blocking_chatlog(tmp_path):
+async def test_log_rotation_bounds_size_and_backups_without_blocking_chatlog(tmp_path, allow_synthetic_python_script):
     """stdout/stderr 写 chatlog-server.log 按大小轮转:单文件 ≤ max_bytes、保留 backups 份、最旧删除;不得卡住子进程。"""
     log = tmp_path / "work" / "chatlog-server.log"
     log.parent.mkdir()
@@ -706,7 +706,9 @@ async def test_log_rotation_bounds_size_and_backups_without_blocking_chatlog(tmp
             "    sys.stdout.write('line %06d %s\\n' % (i, 'x' * 88))\n"
             "    if i % 5000 == 0: sys.stderr.write('err %06d\\n' % i)\n"
             "sys.stdout.flush()\n")
-    proc = await native.spawn_redacted([sys.executable, "-c", code], cwd=str(tmp_path), log_path=str(log),
+    script = tmp_path / "chatlog_flood.py"
+    script.write_text(code, encoding="ascii")
+    proc = await native.spawn_redacted(allow_synthetic_python_script(script), cwd=str(tmp_path), log_path=str(log),
                                        max_bytes=max_bytes, backups=backups)
     rc = await asyncio.wait_for(proc.wait(), 90)
     assert rc == 0, "chatlog 输出被日志写入卡住或异常退出"

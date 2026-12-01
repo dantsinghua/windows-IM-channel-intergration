@@ -22,8 +22,8 @@ export const useSessionStore = defineStore('session', () => {
   const appVersion = ref<{ console: string; electron: string } | null>(null)
   const localStatus = ref<RecoveryStatus | null>(null)
   const localServiceBusy = ref(false)
+  const localServiceChecking = ref(false)
   const localServiceMessage = ref('')
-  let localServiceStartVerified = false
   const canStartLocalService = computed(() => !!window.qt?.localService)
   const localStateText = (state: string | undefined) => state === 'online' ? '在线' : state === 'offline' ? '离线' : '未知'
   const serviceStateText = computed(() => localStateText(localStatus.value?.service))
@@ -39,15 +39,27 @@ export const useSessionStore = defineStore('session', () => {
     })().finally(() => { localQuery = null })
     return localQuery
   }
+  async function checkLocalService(): Promise<void> {
+    if (localServiceBusy.value || localServiceChecking.value) return
+    localServiceChecking.value = true
+    localServiceMessage.value = '正在检查本机服务状态。'
+    try {
+      await refreshLocalStatus()
+      const status = localStatus.value
+      localServiceMessage.value = status?.code === 'OK'
+        ? '本机服务检查完成。'
+        : status ? `本机服务检查未完成（${status.code}），请查看各组件状态。`
+          : '当前窗口无法检查本机服务，请使用 Electron 桌面端。'
+      if (status?.code === 'QUERY_FAILED') localServiceMessage.value = '本机服务查询失败，请重试。'
+    } finally { localServiceChecking.value = false }
+  }
   async function startLocalService(): Promise<void> {
-    if (localServiceBusy.value || !window.qt?.localService) return
+    if (localServiceBusy.value || localServiceChecking.value || !window.qt?.localService) return
     localServiceBusy.value = true
-    localServiceStartVerified = false
     localServiceMessage.value = '正在启动 WinAgent；需要时 Windows 会请求管理员确认。'
     try {
       const result = await window.qt.localService.start()
       localStatus.value = result.status
-      localServiceStartVerified = result.ok
       const failure: Record<string, string> = {
         UAC_CANCELLED: '已取消管理员确认，未完成启动。',
         SERVICE_NOT_INSTALLED: '未找到已安装的 QTradeWinAgent 服务。',
@@ -55,11 +67,15 @@ export const useSessionStore = defineStore('session', () => {
         SESSION_IDENTITY_MISMATCH: '当前 Windows 用户与服务安装用户不一致，未启动会话代理。',
         STARTING: '启动请求已执行，但服务或会话代理尚未核验就绪，请检查状态。',
       }
-      localServiceMessage.value = result.ok
-        ? 'WinAgent 服务与会话代理已完成启动核验。'
-        : failure[result.code] ?? `启动未完成（${result.code}），请检查服务与安装状态。`
-      if (result.ok) await reconnect()
-    } catch { localServiceStartVerified = false; localServiceMessage.value = '启动操作失败，尚未确认服务已启动。' }
+      if (result.ok) {
+        await reconnect()
+        localServiceMessage.value = result.code === 'ALREADY_RUNNING'
+          ? 'WinAgent 服务与会话代理已在线。'
+          : 'WinAgent 服务与会话代理已完成启动核验。'
+      } else {
+        localServiceMessage.value = failure[result.code] ?? `启动未完成（${result.code}），请检查服务与安装状态。`
+      }
+    } catch { localServiceMessage.value = '启动操作失败，尚未确认服务已启动。' }
     finally { localServiceBusy.value = false }
   }
   /**
@@ -130,10 +146,6 @@ export const useSessionStore = defineStore('session', () => {
     try {
       const h = await systemApi.health()
       agentReachable.value = true
-      if (localServiceStartVerified) {
-        localServiceMessage.value = ''
-        localServiceStartVerified = false
-      }
       agentDownReason.value = null
       winagentOnline.value = typeof h.winagent === 'object' ? h.winagent.online : !!h.winagent
       userAgentOnline.value = typeof h.winagent === 'object' ? h.winagent.user_agent : h.user_agent ?? null
@@ -187,8 +199,8 @@ export const useSessionStore = defineStore('session', () => {
 
   return {
     authState, agentReachable, agentDownReason, winagentOnline, userAgentOnline, apiVersion, appVersion,
-    localStatus, localServiceBusy, localServiceMessage, canStartLocalService,
-    serviceStateText, sessionStateText, apiStateText, refreshLocalStatus, startLocalService,
+    localStatus, localServiceBusy, localServiceChecking, localServiceMessage, canStartLocalService,
+    serviceStateText, sessionStateText, apiStateText, refreshLocalStatus, checkLocalService, startLocalService,
     upgradeRequired, draining,
     gateVisible, gateTitle, gateDetail, GATE_LOGIN_HINT, wechatDisabled, vaultDisabled, wslGroupDisabled,
     refreshAuth, retryToken, pingAgent, startWsl, install, uninstall,

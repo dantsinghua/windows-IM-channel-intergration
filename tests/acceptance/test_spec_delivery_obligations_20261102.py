@@ -215,6 +215,10 @@ async def test_sql_failure_rolls_back_message_cursor_event_and_all_obligations(r
         await r.receive(channel)
     except sqlite3.IntegrityError as e:
         assert "b1_atomic_failure" in str(e)
+    if channel == "wechat":
+        read_state = r.app.wechat_poller.st("wx01")
+        assert read_state.last_error == "wechat_read_ingest_failed"
+        assert read_state.retry_attempts == 1
     after = {t: r.rows(t) for t in before}
     assert after == before, "故障后消息/会话/游标已推进：采集批没有同事务回滚"
     assert not r.rows("events_outbox", "event='message'")
@@ -223,7 +227,8 @@ async def test_sql_failure_rolls_back_message_cursor_event_and_all_obligations(r
     r.store.con.execute("DROP TRIGGER b1_fail")
     # 重读相同原生事实，必须恰好建立一次义务。
     if channel == "wechat":
-        await r.app.wechat_poller.poll(WechatAccountView("wx01", "running", "wxid_b1"))
+        r.clock.set_ms(read_state.next_retry_ms)
+        assert await r.app.wechat_poller.poll(WechatAccountView("wx01", "running", "wxid_b1")) == 1
     elif channel == "qidian":
         r.app.poller.poll_maindb(Account(id="qd01", channel="qidian", state="running", self_uid="900001"))
     else:
@@ -302,8 +307,10 @@ async def test_second_message_failure_rolls_back_entire_wechat_batch(rig_factory
     r.wa.add_row(talker="peer-b1", seq=2, content="second", ts_ms=r.clock())
     r.store.con.execute("CREATE TRIGGER b1_second_message BEFORE INSERT ON messages "
                         "WHEN NEW.ext_msg_id='peer-b1:2' BEGIN SELECT RAISE(ABORT,'b1_second'); END")
-    with pytest.raises(sqlite3.IntegrityError, match="b1_second"):
-        await r.app.wechat_poller.poll(WechatAccountView("wx01", "running", "wxid_b1"))
+    assert await r.app.wechat_poller.poll(WechatAccountView("wx01", "running", "wxid_b1")) == 0
+    read_state = r.app.wechat_poller.st("wx01")
+    assert read_state.last_error == "wechat_read_ingest_failed"
+    assert read_state.retry_attempts == 1
     assert not r.rows("messages") and not r.rows("sessions")
     assert not r.rows("cursors", "owner='wx01'")
     assert not r.rows("events_outbox", "event='message'")
@@ -721,7 +728,7 @@ async def test_initial_ready_attachment_set_does_not_get_a_duplicate_original(ri
     # 建立真实 QQ session 后，通过原生入口的共同 _ingest 接受已备齐媒体事实。
     await r.app.adapters["qq"].start(Account(id="qq01", channel="qq", state="running", self_uid="900001"))
     r.qq_started = True
-    r.app.adapters["qq"]._ingest(r.app.adapters["qq"]._sessions["qq01"], msg)
+    await r.app.adapters["qq"]._ingest(r.app.adapters["qq"]._sessions["qq01"], msg)
     await r.send()
     assert len(r.smtp.sent) == 1
     assert [p.get_payload(decode=True) for p in BytesParser(policy=policy.default).parsebytes(r.smtp.sent[0][2]).iter_attachments()] == [PNG]
