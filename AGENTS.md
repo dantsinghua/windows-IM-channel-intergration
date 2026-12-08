@@ -1,41 +1,43 @@
-# QTrade 项目协作约定
+# AGENTS.md —— QTrade 多实例控制台与统一 IM 采集端（`work` 仓库总纲）
 
-## 沟通与入口
+## 1. 头等语言与安全规范
+- **全程中文**：所有思考、进度说明、回复、代码注释与提交信息一律使用**中文**，每次回复称呼「安琳」。
+- **生产与系统红线**：
+  - 严禁未经明示许可执行 `wsl --shutdown`、重启 WSL、重启 Docker 容器或杀停现役采集服务。
+  - 严禁在自动化测试中运行真实安装的 `QTrade-WinAgent-*.exe`、安装包 EXE、真实微信进程或未经授权的真机 ADB 发送动作。
+  - 严禁在宿主机创建或写入 `C:\ProgramData\QTrade`（测试结束必须确认 `/mnt/c/ProgramData/QTrade` 不存在）。
+  - 保留 Windows 原生模块的既有 `CRLF` 换行符（如 `winagent/src/qtrade_winagent/win/wechat.py`、`src/qtrade_agent/adapters/wechat/poll.py`），禁止提交密钥、`.pytest_cache`、`node_modules` 或 `.omc` 中间状态。
 
-- 每次回复称呼「安琳」。交流、进度、派工、交接和提交说明使用中文；代码标识符、路径和错误原文保留原样。Windows 的 `.ps1`/`.psm1`/`.cmd`/`.bat`/`.reg` 及 inline 命令中的注释、字符串、输出全部使用 ASCII。既有文件保留 BOM/CRLF，不因迁移批量改写业务脚本；按子项目已有校验门验证。
-- 接手先核 cwd、分支、HEAD、工作区、`git worktree list` 和在途任务。先读 [HANDOFF 最新节](HANDOFF.md)和本次涉及的正式规格；本地续接技能和 `.codex/PROJECT_CONTEXT.md` 用于查阅操作入口和历史。不因旧说明自动拉取、启动服务或运行安装包。
-- 设计唯一真值为 `docs/00-共享基线与口径.md`（版本及裁决编号以文件当前内容为准）及 `docs/01`～`07`。先读本次涉及的条款；实现冲突时改实现，改变规格须先形成裁决，再同步产生方与承接方。
-- `.claude/`、旧交接、历史 README 和本地技能中的日期、进程、端口、版本及测试数字均按快照查阅。发现冲突时记下日期和实测证据，按最新用户裁决和正式规格处理。
+## 2. 仓库四大子系统与目录导航
+| 目录 | 子系统定位 | 详细指南 |
+|---|---|---|
+| `src/qtrade_agent/` | **WSL Python 核心采集与控制后端**：企点旁路主库直读与受核 UI 发送、微信 `chatlog` 采集与高清原图分级重试、邮件摆渡、`ITS-Relay` 机构采集宿主（`2.2.32`）及 HTTP/WS API | `src/qtrade_agent/AGENTS.md` |
+| `winagent/` | **Windows 原生双进程代理（`qtrade_winagent`）**：服务宿主与桌面会话代理、微信客户端自动化、活跃 `wxid_*` WAL 定位与 `.dat`/`_h.dat` 高清原图物理档位门禁、WSL 生命周期管理 | `winagent/AGENTS.md` |
+| `console/` | **Vue 3 + TypeScript + Pinia + Electron 桌面控制台前端**：账号管理、画面流、消息中心、邮件摆渡、资源遥测与校准 | `console/AGENTS.md` |
+| `installer/` | **Windows 离线一键安装包（PowerShell + C# SFX + WSL rootfs 归档）** | `installer/AGENTS.md` |
+| `deploy/` | **远端 `vm-lan` 企点独立采集站（`vm-lan-collector`）与受控远程屏幕服务（`vm-lan-screen`）** | `deploy/AGENTS.md` |
+| `docs/` | **唯一设计规格真值（`00`～`08` 分册）与 `check-truth-tables.py` 自动化校验门禁** | `docs/AGENTS.md` |
+| `tests/` | **独立验收套件（`acceptance/`）、主功能单测与故障恢复测试（`backlog_recovery/`、`recovery2/`）** | `tests/AGENTS.md` |
+| `vendor/` | 冻结的共享协议运行库 wheel（当前 `xunjia_collector_runtime-2.2.32-py3-none-any.whl`）及 `pytwofish` Windows/Linux 预编译轮子 | `vendor/README.md` |
 
-## 项目禁区
+## 3. 跨子系统关键数据流与最新契约
+1. **微信清晰原图/高清图全链路**：
+   - `winagent` 在 `account_root` 下校验真实物理档位（`.dat` → `"original"`、`_h.dat` → `"hd"`），剥离 `chatlog` 查询路径后缀避免钉死缩略图；仅有 `_t.dat` 时回可重试 `wechat_media_thumbnail_only`，`0` 字节或刚落盘写入中（`<=15s`）解码未竟回可重试 `wechat_media_write_incomplete`，经响应头 `X-WeChat-Image-Quality` 透传给 WSL Agent。
+   - `qtrade_agent` 将 `quality`（`thumb < hd < original` 单调升级）持久化于 `media.origin_json` 与 `messages.media_json`；`ITS-Relay` 仅在 `original|hd` 就绪时附带附件（`thumb` 保持 `media_state='pending'`），大原图（`>2MB`）自动走 `CHUNK_BYTES` 分片断点续传；重试耗尽后可通过定点 `backfill` 重置重拉自愈；单会话加速轮询与全量游标 `chatlog_seq_full` 严格隔离；邮件摆渡对首封未就绪纯图发 `图片类型：缩略图`，就绪补发 `高清图`/`原图`。
+2. **企点采集与受核私聊发送**：
+   - 入站消息一律走 Android 容器内 SQLite 主库旁路直读（`AdbMainDb`，`adb root` `UID 0`），严禁 attach 进程或 Frida 注入。
+   - 私聊出向在打开会话阶段核验对方号码身份，点击发送前核对草稿归属同一窗口，记录点击时间窗并由主库读回唯一 `qd:<uniseq>` 闭合确认 `SENT`；成交敏感词由红线闸硬拦截，绝不自动成交。
+3. **`ITS-Relay` 2.2.32 机构采集宿主**：
+   - 支持消费端账号独占认领（`account_claims.py`）与 `60 s` 无心跳且无 `data_ack` 自动释放过期席位，递增 `generation` 并通过目录快照广播。
 
-- 企点、微信是安琳自己的账号。询价回复由 Dify 生成后，经公网信箱交采集端发出，不再逐条等安琳确认。加好友、进退群、改资料仍只在安琳明确指令时做。成交词仍由红线闸拦截，不自动成交。邮件外发同样由已接通的发送链路直接发出。
-- 不自行 `wsl --shutdown`、重启 WSL、重启 Docker 或现有容器、启用 Hyper-V、重启主机。需要这些动作时先说明具体动作和影响，等安琳确认；已授权的具体范围无需重复询问。
-- 不改 `~/.config/frp`、frpc 或 FlClash 配置，不做 `docker system prune`，不碰其它工作负载。构建镜像/容器使用 `qtrade-build/` 前缀；真实 Docker/ADB/WinAgent 操作不由普通单测或开发流程隐式触发。
-- 企点读取走主库旁路读库，禁止 attach 主进程或使用 frida 读取。未经授权，不向真实 `qtrade-redroid` 发送任何 ADB 命令，包括截图、dump 与输入。内核配置改动先核 vsock 三项及现役内核依据。
-- 非真装期间不得创建或写入 `C:\ProgramData\QTrade`。Windows 测试、构建、出包前后只读检查该目录；若意外存在，停下调查，不擅删掩盖。使用明确的隔离测试根和假后端。
-- 未获具体授权不运行安装 EXE、引擎 EXE、WinAgent EXE；普通核验用哈希、签名、归档、manifest。获准打包冒烟时需验证产物实际可启动，不能以源码测试代替；最小执行也须处于获准的隔离环境。
-- 不 `cd` 到会被收集的产物目录：`installer/out/**`、`winagent/dist/**`、`console/release/**`、载荷产物根。使用绝对路径，防止工作状态文件混进包；校验 stage/包内零 `.omc` 等开发杂物。
-- 禁用 `rm -rf`、`pkill`、`killall`，禁止杀当前 agent、父进程或自己的会话；不迁移旧 hook 绕过办法。清理前核精确路径、`git ls-files`、在途进程和保留项，按已授权清单操作；终止任务用工具会话句柄或经核验的本次子进程。
-- 每条 shell 命令设置合理 `timeout`，长任务保留可恢复日志与状态；超时不等于可盲目重试。禁止输出、提交或写入交接中的真实令牌、密码、私钥、账户隐私；只留脱敏证据。
+## 4. 必跑回归门禁
+```bash
+# 1. 设计规格真值表门禁（必须 exit 0）
+cd /mnt/c/Users/anlin/Desktop/work/docs && python3 check-truth-tables.py
 
-## 分工、落盘与验证
+# 2. WinAgent 全量单测（Linux/WSL 兼容集 2,290+ 项）
+cd /mnt/c/Users/anlin/Desktop/work/winagent && env -u PYTHONPATH PYTHONPATH=src /home/anlin/.venvs/qtrade/bin/python -m pytest -o cache_dir=/tmp/wa_pytest -q tests
 
-- 实现、开发者测试、独立验收、文档回写、只读终审由独立角色承担；实现方不修改自己的测试，被质量门挡住的人不改或绕过该门。独立验收只读规格、不看实现方测试，总控不代改验收或文档角色的成果。
-- 额度有限时减少并行、分批串行交付，保留角色独立；一个 agent 只领一批边界明确的任务，结束前交接，新批次交给职责对口的新角色。接替前检查在途进程及产物，避免中断或重复构建。
-- 开工、关键结论、阻塞、交付时及时落盘：目标、权限、已改文件、证据、测试命令/结果、下一步。优先 `.codex/` 本轮进度/交接；旧 `.omc/handoffs/` 保持追溯。接手必需内容需进入可携带文档，不能只留聊天或忽略目录。
-- 共享文件按明确所有权修改；精确路径暂存，禁止夹带他人未完成修改，不自行提交、推送或合并。代码、测试、规格张力先登记位置和原句，不能各路自行改口径。
-- 文档改后在 `docs/` 运行带超时的 `python3 check-truth-tables.py`，须 exit 0；新增规则要在改前备份或定点篡改副本证明会红。其余按修改范围选择测试，入口见 `.codex/PROJECT_CONTEXT.md`；记录本轮实际执行结果，不搬历史绿灯。
-- 不在仓库的 `/mnt/c` 路径安装 `node_modules`；控制台同步到 WSL ext4 的独占构建副本。启动 Agent 会调度恢复账号、连接后端及执行任务，浏览器联调前先只读核副作用；开发验证优先假后端。
-
-## 当前基线与交付验证
-
-- 项目主体位于 `src/qtrade_agent/`、`winagent/`、`console/` 和 `installer/`。R6-126 的产品合同、21 项 HIGH 验收断言与回归顺序见 [2026-12-01 交付对照](docs/reviews/2026-12-01-delivery-acceptance.md)。运行身份、候选包 SHA-256 和待验边界见 [HANDOFF](HANDOFF.md)。
-- Agent 在冻结源码根目录去掉外部 `PYTHONPATH`，用项目解释器执行 `python -m pytest -q tests`。排查原生崩溃时加 `PYTHONFAULTHANDLER=1`，保留首失败日志和单进程全量结果。WinAgent 分别执行 WSL 和 Windows 原生回归。控制台执行 Vitest、类型检查、renderer/Electron 构建和浏览器端到端。
-- 安装器用 Windows PowerShell 5.1 进行 Parser 和 Pester 检查；Bash 归档用例经已有 WSL 测试入口执行。W1 保留历史脚本的 BOM 校验，新脚本按 ASCII 校验。完整构建使用冻结源与隔离产物根，验收实际归档、包内清单、签名、时间戳与最终 SHA-256。
-- 当前候选含 Agent schema 6。启动前正常核查现役库版本；迁移与回滚先在副本验收。源码回归、构建产物、现役服务、干净安装/升级回滚及真实业务各自记录证据和授权。
-- 提交及清理前按路径区分源码、回归夹具、正式文档和生成物。附加 worktree 必须确认独有改动已有可恢复的 Git 引用或核验过的归档，并检查在途任务、现役引用和未跟踪内容。保留可交付候选及验收证据，清理仅覆盖已核实的生成副本。
-
-## 配置变更强制入口（2026-10-20）
-
-采集端及相关配置变更、测试与交接必须引用并遵循 [配置变更保护机制](.codex/CONFIG_CHANGE_GUARD.md)，先完成用户原要求与旧行为矩阵，保留对端所有权、独立验收及待对齐边界。
+# 3. WSL Agent 验收与核心套件
+cd /mnt/c/Users/anlin/Desktop/work && env -u PYTHONPATH PYTHONPATH=src /home/anlin/.venvs/qtrade/bin/python -m pytest -o cache_dir=/tmp/qt_pytest -q tests/acceptance tests/test_wechat_original_image_e2e_20261208.py
+```
