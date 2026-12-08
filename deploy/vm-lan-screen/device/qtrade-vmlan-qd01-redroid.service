@@ -1,0 +1,18 @@
+[Unit]
+Description=VM-LAN Qidian Android device
+Requires=docker.service
+After=docker.service
+Wants=qtrade-vmlan-qd01-adb.service
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/docker start -a qtrade-vmlan-qd01
+ExecStop=/usr/bin/docker stop -t 25 qtrade-vmlan-qd01
+TimeoutStopSec=45
+Restart=on-failure
+RestartSec=8
+
+[Install]
+WantedBy=multi-user.target

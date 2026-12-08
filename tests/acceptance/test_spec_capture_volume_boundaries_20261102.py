@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from qtrade_agent.ossbox.capture import WechatCaptureCoordinator
+from _capture_test_host import open_capture_coordinator
 from qtrade_agent.store import Store
 from relay.file_gateway import GatewayAuth
 from relay.gateway_paths import InstitutionKeys
@@ -34,13 +34,14 @@ def local(tmp_path):
     host = SimpleNamespace(root=tmp_path / "owned", keys=keys, workbench=g.workbench_id,
         store=store, client=queues.client, clock=lambda: clock[0], media_provider=None,
         online=lambda *args: True)
-    host.rows = lambda: host.store.list_accounts(channel="wechat")
+    host.rows = lambda: state.store.list_accounts(channel="wechat")
     state = SimpleNamespace(clock=clock, store=store, store_path=store_path, host=host,
         grant=g, grant_path=grant_path, queues=queues, tmp=tmp_path,
         key="capture.retained_owner." + g.grant_id,
         root=host.root / "wechat-capture" / g.grant_id)
     state.db_path = state.root / "capture.sqlite3"
-    state.coordinator = WechatCaptureCoordinator(host, grant_path=str(grant_path))
+    state.coordinator = open_capture_coordinator(host, grant_path=str(grant_path))
+    del host  # The fixture must let daily-maintenance discard the live owner.
     yield state
     state.store.close()
 
@@ -82,7 +83,7 @@ def reconstruct(local, *, reopen=False):
         local.store.close()
         local.store = Store(str(local.store_path), clock=lambda: int(local.clock[0] * 1000)).open()
         local.host.store = local.store
-    local.coordinator = WechatCaptureCoordinator(local.host, grant_path=str(local.grant_path))
+    local.coordinator = open_capture_coordinator(local.host, grant_path=str(local.grant_path))
 
 
 def retire(local):

@@ -4,6 +4,9 @@ import time
 
 _SAVE_CURSOR = 'INSERT INTO host_meta VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value'
 
+class MediaIntegrityError(ValueError):
+    """Media advertised by the local host disagrees with its recorded identity."""
+
 def _cursor_page(db, key, query):
     cursor = db.execute('SELECT value FROM host_meta WHERE key=?', (key,)).fetchone()
     position = int(cursor[0]) if cursor else 0
@@ -34,17 +37,21 @@ class MediaPublication:
                 from relay.gateway_paths import CHUNK_BYTES, MAX_FILE_BYTES
                 # Validate bytes before registering them or touching a spool.
                 for item in facts.get('attachments', []):
-                    sha = item['sha256']
+                    sha = item.get('sha256') if isinstance(item, dict) else None
                     if (not isinstance(sha, str) or len(sha) != 64 or set(sha) - set('0123456789abcdef')
                             or type(item.get('size')) is not int or not 0 < item['size'] <= MAX_FILE_BYTES):
-                        raise ValueError('NATIVE_MEDIA_SOURCE_INVALID')
-                    raw = (base64.b64decode(item['content_base64'], validate=True)
-                           if 'content_base64' in item else facts.get('_media_blobs', {}).get(sha))
-                    if raw is not None and (hashlib.sha256(raw).hexdigest() != sha or len(raw) != item['size']):
-                        raise ValueError('NATIVE_MEDIA_HASH_MISMATCH')
+                        raise MediaIntegrityError('NATIVE_MEDIA_SOURCE_INVALID')
+                    try:
+                        raw = (base64.b64decode(item['content_base64'], validate=True)
+                               if 'content_base64' in item else facts.get('_media_blobs', {}).get(sha))
+                    except (ValueError, TypeError) as exc:
+                        raise MediaIntegrityError('NATIVE_MEDIA_SOURCE_INVALID') from exc
+                    if raw is not None and (not isinstance(raw, bytes) or len(raw) != item['size']
+                                            or hashlib.sha256(raw).hexdigest() != sha):
+                        raise MediaIntegrityError('NATIVE_MEDIA_HASH_MISMATCH')
                     path = self.state_path.parent / 'native-media' / sha
                     if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() != sha:
-                        raise ValueError('NATIVE_MEDIA_SPOOL_CORRUPT')
+                        raise MediaIntegrityError('NATIVE_MEDIA_SPOOL_CORRUPT')
                 inline = [item for item in facts.get('attachments', []) if 'content_base64' in item]
                 with self._db() as db:
                     original = db.execute('SELECT published,body FROM host_event WHERE event_id=?', (event['event_id'],)).fetchone()
@@ -67,12 +74,12 @@ class MediaPublication:
         root = self.state_path.parent / 'native-media'
         for sha, raw in blobs.items():
             if not isinstance(raw, bytes) or hashlib.sha256(raw).hexdigest() != sha:
-                raise ValueError('NATIVE_MEDIA_HASH_MISMATCH')
+                raise MediaIntegrityError('NATIVE_MEDIA_HASH_MISMATCH')
             root.mkdir(parents=True, exist_ok=True, mode=0o700)
             path = root / sha
             if path.exists():
                 if hashlib.sha256(path.read_bytes()).hexdigest() != sha:
-                    raise ValueError('NATIVE_MEDIA_SPOOL_CORRUPT')
+                    raise MediaIntegrityError('NATIVE_MEDIA_SPOOL_CORRUPT')
             else:
                 temporary = root / (sha + '.pending')
                 with temporary.open('wb') as out:
@@ -116,10 +123,12 @@ class MediaPublication:
             sha, size = item.get('sha256'), item.get('size')
             if (not isinstance(sha, str) or len(sha) != 64 or set(sha) - set('0123456789abcdef')
                     or type(size) is not int or not 0 < size <= MAX_FILE_BYTES):
-                raise ValueError('NATIVE_MEDIA_SOURCE_INVALID')
+                raise MediaIntegrityError('NATIVE_MEDIA_SOURCE_INVALID')
             path = self.state_path.parent / 'native-media' / sha
-            if not path.is_file() or path.stat().st_size != size or hashlib.sha256(path.read_bytes()).hexdigest() != sha:
+            if not path.is_file():
                 raise ValueError('NATIVE_MEDIA_SOURCE_LOST')
+            if path.stat().st_size != size or hashlib.sha256(path.read_bytes()).hexdigest() != sha:
+                raise MediaIntegrityError('NATIVE_MEDIA_SPOOL_CORRUPT')
             count = (size + CHUNK_BYTES - 1) // CHUNK_BYTES
             for route, adapter in self.bridge.adapters.items():
                 with path.open('rb') as source:
@@ -252,47 +261,55 @@ class MediaPublication:
                 if pending:
                     db.execute(_SAVE_CURSOR, ('media.poll_cursor', str(pending[-1]['media_rowid'])))
         for row in pending:
-            event = json.loads(row['body'])
+            try:
+                self._flush_media_row(row)
+            except Exception as exc:
+                # Keep the failed record for retry. The host propagates lost permission and ledger errors.
+                self._defer_media(exc)
+
+    def _flush_media_row(self, row):
+        from relay.protocol import digest
+        event = json.loads(row['body'])
+        with self._db() as db:
+            db.execute('UPDATE host_media SET checked_at=? WHERE event_id=?', (time.time(), row['event_id']))
+        facts = self._prepare_media(event)
+        if facts is None:
+            return
+        self._restore_inline_event(event, facts)
+        completed = bool(self.retention_owner is not None and row['fingerprint']
+                         and event.get('media_state') in ('ready', 'chunked'))
+        if completed:
+            # Restore the retained immutable snapshot, never today's canonical projection.
+            available = {item['sha256']: item for item in facts.get('attachments', [])}
+            restored = json.loads(row['body'])
+            _restore_inline(restored.get('attachments', []), available)
+            facts = {key: restored[key] for key in ('attachments', 'media', 'media_state')}
+            if digest(self._media_payload(event, facts)) != row['fingerprint']:
+                return
+            with self.retention_owner.db() as db:
+                refs = self.retention_owner.media_refs(db, source='event:' + event['event_id'])
+            live = {r['sha256'] for r in refs if self.retention_owner.media_live(r, int(time.time() * 1000))}
+            if not {item['sha256'] for item in facts['attachments']} <= live:
+                return
+        with self._retention_guard(event) as live:
+            if not live:
+                return
+        self._publish_media_chunks({**event, **facts})
+        payload = self._media_payload(event, facts)
+        fingerprint = digest(payload)
+        if fingerprint != row['fingerprint'] or completed:
+            inline = [item for item in facts.get('attachments', []) if 'content_base64' in item]
+            for adapter in self.bridge.adapters.values():
+                self._publish_media_manifest(adapter, event, payload, event['media_manifest_id'] + '-' + fingerprint, inline)
+        with self._retention_guard(event) as live:
+            if not live:
+                return
             with self._db() as db:
-                db.execute('UPDATE host_media SET checked_at=? WHERE event_id=?', (time.time(), row['event_id']))
-            facts = self._prepare_media(event)
-            if facts is None:
-                continue
-            self._restore_inline_event(event, facts)
-            completed = bool(self.retention_owner is not None and row['fingerprint']
-                             and event.get('media_state') in ('ready', 'chunked'))
-            if completed:
-                # Restore the retained immutable snapshot, never today's canonical projection.
-                available = {item['sha256']: item for item in facts.get('attachments', [])}
-                restored = json.loads(row['body'])
-                _restore_inline(restored.get('attachments', []), available)
-                facts = {key: restored[key] for key in ('attachments', 'media', 'media_state')}
-                if digest(self._media_payload(event, facts)) != row['fingerprint']:
-                    continue
-                with self.retention_owner.db() as db:
-                    refs = self.retention_owner.media_refs(db, source='event:' + event['event_id'])
-                live = {r['sha256'] for r in refs if self.retention_owner.media_live(r, int(time.time() * 1000))}
-                if not {item['sha256'] for item in facts['attachments']} <= live:
-                    continue
-            with self._retention_guard(event) as live:
-                if not live:
-                    continue
-            self._publish_media_chunks({**event, **facts})
-            payload = self._media_payload(event, facts)
-            fingerprint = digest(payload)
-            if fingerprint != row['fingerprint'] or completed:
-                inline = [item for item in facts.get('attachments', []) if 'content_base64' in item]
-                for adapter in self.bridge.adapters.values():
-                    self._publish_media_manifest(adapter, event, payload, event['media_manifest_id'] + '-' + fingerprint, inline)
-            with self._retention_guard(event) as live:
-                if not live:
-                    continue
-                with self._db() as db:
-                    if self.retention_owner is None and facts.get('media_state') in ('ready', 'chunked'):
-                        db.execute('DELETE FROM host_media WHERE event_id=?', (row['event_id'],))
-                    else:
-                        db.execute('UPDATE host_media SET fingerprint=?,checked_at=?,body=? WHERE event_id=?',
-                                   (fingerprint, time.time(), json.dumps({**event, **facts}, ensure_ascii=False), row['event_id']))
+                if self.retention_owner is None and facts.get('media_state') in ('ready', 'chunked'):
+                    db.execute('DELETE FROM host_media WHERE event_id=?', (row['event_id'],))
+                else:
+                    db.execute('UPDATE host_media SET fingerprint=?,checked_at=?,body=? WHERE event_id=?',
+                               (fingerprint, time.time(), json.dumps({**event, **facts}, ensure_ascii=False), row['event_id']))
 
     def _media_payload(self, event, facts):
         from relay.gateway_paths import CONTRACT

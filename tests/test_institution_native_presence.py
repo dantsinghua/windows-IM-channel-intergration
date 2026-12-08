@@ -50,7 +50,7 @@ def test_wrong_native_identity_is_not_current_account_online():
 def test_read_failure_not_classified_as_kick():
  r=asyncio.run(NativePresenceProbe(FakeUI(failure=True))(row()));assert r['state']=='unknown' and 'KICK' not in r['code']
 
-def test_timeout_does_not_renew_last_confirmed_online_lease(tmp_path):
+def test_timeout_does_not_renew_last_confirmed_online_lease(tmp_path, leased_collector):
  async def case():
   clock=[1800000000];answer={'state':'online','self_uid':'10001','code':'NATIVE_MAIN_VISIBLE'}
   async def probe(_):return dict(answer)
@@ -58,7 +58,7 @@ def test_timeout_does_not_renew_last_confirmed_online_lease(tmp_path):
    def list_accounts(self,channel):return [row()]
   settings=SimpleNamespace(workbench_id='wb-a',view=lambda:{'workbench_name':'desk'},saved=lambda:None)
   m=InstitutionCollectorHost(store=Store(),bus=None,loop=asyncio.get_running_loop(),keys=InstitutionKeys.from_auth(GatewayAuth('synthetic',b'0123456789abcdef')),config={'workbench_name':'desk','contract':'its-relay-path-v1'},settings=settings,data_dir=tmp_path,legacy_inbox_disabled=lambda:True,friends_provider=lambda _:[],organization_provider=lambda _:None,clock=lambda:clock[0],presence_provider=probe)
-  m.active=True
+  leased_collector(m)
   assert not m.online('qd01','10001')
   await m.probe_presence_once();assert m.online('qd01','10001')
   answer.update(state='unknown',code='NATIVE_PRESENCE_UNAVAILABLE');clock[0]+=59

@@ -38,56 +38,38 @@ async def _sender_not_wired(acct: Account, native_id: str, text: str) -> bool:
 
 
 class AgentApp(AgentServices, AgentLifecycle, ApplicationJobs, AgentHealthChecks, ApplicationDelivery, ReportingProviders):
-    # None ⇒ open() 按后端真假决定装 QidianUi 还是 _sender_not_wired
-    # #89 写回 agent.toml 的落点;None ⇒ 只落 settings 并回 restart_required
-    # ---- #74 / #75 / #85 的三个可注入执行体(协议见 api/routes_ext:LevelProbe / snapshot() / apply|disable)
-    #: 🔴 **缺省不出网**:`net_probe` 不注入、且 `[probe] agent_probe_enabled` 为 false(缺省)⇒ 不装四级探测器,
-    #: #75 的 WSL 侧逐目标记 SKIPPED(agent_probe_disabled)。真正的自动装配在 `open()`(要先知道是不是真机后端)。
-    # 00 §11.21 [JOB]:在跑的作业 task,#108 取消时要真的 cancel
-    # ------------------------------------------------------------------ 装配
     def open(self) -> "AgentApp":
         self.store.open()
         if n := self.store.abandon_inflight(self.clock()):       # §2.6 崩溃恢复
             log.warning("崩溃恢复:%d 条悬挂指令改 failed", n)
-        # 机型档案库(05 §2.5.1):**单一来源 = [device_profiles] library 指的随包 JSON**;读不到就回落内置小清单 + ERROR 日志
-        # (回落时的 ERROR 日志由 device_profiles.Library 自己记一条,这里不重复记)
-        # ---- #74 的 WSL 侧只读采集 / #85 的 docker 代理执行体:只在**真后端**下自动装
-        # (注了假 adb/假容器的开发容器与测试一律不装 —— 它们一个读 /proc、一个写 /etc,都不该在测试里碰真机)
-        # 🔴 docker_proxy 只写 drop-in、**不重启 dockerd**(sysenv.DockerProxyApplier 的 last_result.restart_required)
-        # 🔴 #75 WSL 侧四级探测:**缺省不出网** —— 只有 `[probe] agent_probe_enabled=true`(04 §7 owner,
-        # 裁决 00 §15g R6-62 Ⅶ①)且真后端时才自动装;显式注入的探测器优先于配置。
-        # runtime 与企点 UI 执行层共用同一条 adb 后端
         adb_backend = self._wire_runtime(DockerCliBackend)
-        # ---- 三通道适配器(建连都在账号 start 时才发生,open() 只建对象)
-        # 媒体子系统(02 §2.8.2):下载器可注入;真实现经 WinAgent 的 raw 出口取 chatlog 图片,开发容器里注 FakeDownloader
-        # 企点 UI 执行层(05 §2.1.1 ⑥~⑪ 登录 / 06 §2.9.5 发送):**只有真机后端才自动装**,
-        # 注了假 adb 的开发容器/测试一律保持未接(要测 UI 层就显式传 sender/login_fn)。凭据仍由 accounts 从 Vault 取后传进来。
-        # `on_self_uid` / `on_default_profile` 都是「执行层报事实 → AccountService 落库/迁移」的单向通道;
-        # lambda 延迟取 self.accounts —— 它在本行之后才建(装配顺序:适配器 → accounts)。
-        # ---- 微信槽位 + 登录流(要 accounts.transition,故排在 accounts 之后)
         self._wire_accounts(adb_backend, _sender_not_wired)
-        # 05 §2.5.4 微信两条健康项(KEY_FAIL / SCREEN_LOCKED)
-        # ---- 横切:webhook / 保留期与磁盘 / 资源池自校准 / 工作流 / HMAC 公网入站
-        # §2.2.7:emit 落 ws 行后同步扇出 webhook 副本
-        # §2.8.8:写入报错先判磁盘满
-        # 同上,媒体落盘这一路(`store`/`mail`/`media` 三路齐)
-        # high 水位起转 lazy
-        # critical 起连元数据都不写
         self._wire_services()
         register_application_tasks(self)
         self._initialize_reporting()
         return self
 
-    async def _wa_media_raw(self, path: str) -> bytes:
-        """真下载器取微信 chatlog 图片的出口(#40 ``GET /wa/v1/wechat/media/<md5>``,二进制)。"""
+    async def _wa_media_resource(self, path: str) -> tuple[bytes, Optional[str]]:
+        """真下载器取微信 chatlog 图片及质量头(``X-WeChat-Image-Quality: original|hd``)。"""
         from .media import MediaFetchError, winagent_media_error
         from .winagent_client import WinAgentUnavailable
         try:
-            status, _headers, raw = await self.winagent.request("GET", path, timeout_s=30.0, raw=True)
+            status, headers, raw = await self.winagent.request("GET", path, timeout_s=30.0, raw=True)
         except (WinAgentUnavailable, OSError, TimeoutError):
             raise MediaFetchError("winagent_unreachable", retryable=True) from None
         if status != 200:
             raise winagent_media_error(status, raw)
+        quality = None
+        if isinstance(headers, dict):
+            for k, v in headers.items():
+                if isinstance(k, str) and k.lower() == "x-wechat-image-quality" and v in ("original", "hd"):
+                    quality = v
+                    break
+        return raw, quality
+
+    async def _wa_media_raw(self, path: str) -> bytes:
+        """真下载器取微信 chatlog 图片的出口(#40 ``GET /wa/v1/wechat/media/<md5>``,二进制)。"""
+        raw, _ = await self._wa_media_resource(path)
         return raw
 
     def _wechat_screenshot_media(self, acct: Account, png: bytes) -> dict[str, Any]:
@@ -298,15 +280,56 @@ class AgentApp(AgentServices, AgentLifecycle, ApplicationJobs, AgentHealthChecks
         if (message.ext_msg_id != ext_msg_id or message.type != existing["type"]
                 or message.dir != existing["dir"] or message.ts_ms != existing["ts_ms"] or not message.media):
             raise ProtocolError("CAPTURE_BACKFILL_NATIVE_MISMATCH")
-        # A completed media reference is retained; this narrow operation repairs
-        # only the formerly empty field and never overwrites an active task.
-        if json.loads(existing["media_json"]):
+        # A completed ready original/HD media reference is retained; if media_json is
+        # non-empty but linked media rows are still pending/failed or stuck at thumb,
+        # re-fetch them explicitly so operator backfill can recover delayed originals.
+        existing_items = json.loads(existing["media_json"] or "[]")
+        if existing_items:
+            repaired = False
+            media_svc = getattr(self, "media", None)
+            if media_svc is not None:
+                if any(isinstance(item, dict) and item.get("media_id") is None for item in existing_items):
+                    media_svc.scan_messages()
+                    refreshed_row = self.store.get_message(existing["id"])
+                    existing_items = json.loads((refreshed_row or existing)["media_json"] or "[]")
+                for item in existing_items:
+                    mid = item.get("media_id") if isinstance(item, dict) else None
+                    if type(mid) is not int:
+                        continue
+                    stored_media = media_svc.get(mid)
+                    origin_q = None
+                    if stored_media and stored_media.get("origin_json"):
+                        try:
+                            origin_q = json.loads(stored_media["origin_json"]).get("quality")
+                        except (TypeError, ValueError, AttributeError):
+                            origin_q = None
+                    if stored_media is None or stored_media.get("status") != "ready" or origin_q == "thumb" or item.get("quality") == "thumb":
+                        with self.store._tx() as conn:
+                            conn.execute("UPDATE media SET status='pending',attempts=0,next_attempt_ms=NULL,fail_reason=NULL "
+                                         "WHERE id=? AND status<>'ready'", (mid,))
+                        outcome = await media_svc.fetch_into(mid)
+                        if outcome.get("status") == "ready":
+                            repaired = True
+                presence = await self._xunjia_institution_presence(account)
+                current = self.store.get_account(account["id"])
+                if (presence.get("state") != "online" or presence.get("self_uid") != grant.account_uid
+                        or not current or not current.get("enabled", True) or current.get("self_uid") != grant.account_uid
+                        or current.get("state") not in ("running", "degraded")
+                        or self.store.native_identity(account["id"]) != identity or not capture.authorized(grant)):
+                    raise ProtocolError("CAPTURE_BACKFILL_IDENTITY_CHANGED")
             self.store.register_capture_source(existing["id"], account_id=account["id"], expected_uid=grant.account_uid,
                 expected_epoch=identity.get("epoch", 0), expected_ext=ext_msg_id)
-            return False
+            return repaired
         changed = self.store.complete_native_media(existing["id"], account_id=account["id"],
             expected_uid=grant.account_uid, expected_epoch=identity.get("epoch", 0),
             expected_ext=ext_msg_id, media=message.media, expected_media_json=existing["media_json"])
+        if changed and getattr(self, "media", None) is not None:
+            self.media.scan_messages()
+            refreshed_row = self.store.get_message(existing["id"])
+            for item in json.loads((refreshed_row or {}).get("media_json") or "[]"):
+                mid = item.get("media_id") if isinstance(item, dict) else None
+                if type(mid) is int:
+                    await self.media.fetch_into(mid)
         self.store.register_capture_source(existing["id"], account_id=account["id"], expected_uid=grant.account_uid,
             expected_epoch=identity.get("epoch", 0), expected_ext=ext_msg_id)
         return changed

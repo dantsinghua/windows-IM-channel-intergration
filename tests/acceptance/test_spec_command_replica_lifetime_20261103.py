@@ -26,9 +26,9 @@ def _stage_on_active_receiver(host, transport, *args, **kwargs):
 @pytest.mark.parametrize("age,body_retained", [(121, True), (4 * DAY, True), (8 * DAY, False)])
 def test_command_replicas_use_command_retention_not_execution_or_message_ttl(local, monkeypatch, age, body_retained):
     binding = local.transport.binding
-    command = {"owner_user_id": binding.owner_user_id, "account_uid": binding.account_uid,
+    command = {"kind": "send_text", "op": "send_text", "owner_user_id": binding.owner_user_id, "account_uid": binding.account_uid,
         "workbench_id": binding.workbench_id, "command_id": "synthetic-command-lifetime",
-        "peer_id": "synthetic-peer", "control_version": 1, "content_hash": "a" * 64,
+        "account_epoch": local.store.native_identity("qd90").get("epoch", 0), "peer_id": "synthetic-peer", "control_version": 1, "content_hash": "a" * 64,
         "text": BODY, "created_at": START, "expires_at": START + 120,
         "transport": "oss", "business_version": "2.2", "source_watermark": 0}
     data = envelope(binding, "command", command, message_id=command["command_id"],

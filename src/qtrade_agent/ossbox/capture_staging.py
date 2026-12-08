@@ -227,7 +227,7 @@ class CaptureStaging:
 
     def _backfill(self):
         with self.db() as db:
-            pending = db.execute("SELECT native_id,ext_msg_id FROM capture_backfill WHERE state='pending' LIMIT 1").fetchall()
+            pending = db.execute("SELECT native_id,ext_msg_id FROM capture_backfill WHERE state='pending' ORDER BY rowid LIMIT 1").fetchall()
         for item in pending:
             try:
                 if self.refresher:
@@ -250,7 +250,9 @@ class CaptureStaging:
             except Exception as exc:
                 self.error = str(exc) if isinstance(exc, capture.ProtocolError) else type(exc).__name__
                 with self.db() as db:
-                    db.execute("UPDATE capture_backfill SET error=? WHERE native_id=? AND ext_msg_id=?", (self.error, *tuple(item)))
+                    # The composite primary key identifies the request. Move its retry behind other queued requests.
+                    db.execute("""UPDATE capture_backfill SET error=?, rowid=(SELECT MAX(rowid)+1 FROM capture_backfill)
+                                  WHERE native_id=? AND ext_msg_id=? AND state='pending'""", (self.error, *tuple(item)))
 
 
 from . import capture  # Keep legacy dependency injection working in either module import order.

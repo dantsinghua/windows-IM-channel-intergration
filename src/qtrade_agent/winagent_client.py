@@ -41,7 +41,6 @@ TIMEOUT_S = {"ping": 2.0, "health": 2.0, "time": 3.0, "vault": 3.0, "metrics": 3
 
 def _vault_read_source_allowed(client_ip: Optional[str], sources: tuple[str, ...] = VAULT_READ_SOURCES) -> bool:
     """02 §3.6 #11 的来源白名单判定(loopback / WSL 子网);``client_ip=None`` 视作本机直连。"""
-    import ipaddress
     return not client_ip or address_in_networks(ipaddress, client_ip, sources)
 
 

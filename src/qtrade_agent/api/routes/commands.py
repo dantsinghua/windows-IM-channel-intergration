@@ -11,6 +11,7 @@ from ..routes_ext import _audit
 from ..routes_ext2 import _account_or_404, note_broadcast
 from ..serialize import command_view, result_view, stored_result_view
 
+QIDIAN_SEND_WAIT_MS = 60_000
 
 def command_capability(capabilities, op):
     if not isinstance(op, str) or op not in capabilities:
@@ -55,6 +56,10 @@ def register(app, prefix, agent, cfg, caps_by_op, _principal, _principal_async):
         check_confirmation(acct, confirm)
         timeout_ms = int(body.get("timeout_ms") or cfg.bus.default_timeout_ms)
         cmd = new_command(agent, account_id, op, args, key, confirm, timeout_ms, request_origin(request, p))
+        if acct["channel"] == "qidian" and op.startswith("send_"):
+            cmd.result_wait_ms = QIDIAN_SEND_WAIT_MS
+            if body.get("timeout_ms"):
+                cmd.result_wait_ms = min(QIDIAN_SEND_WAIT_MS, timeout_ms + cfg.confirm_timeout_ms("qidian"))
         request.state.account_id = account_id
         request.state.trace_id = cmd.trace_id
         # §3.5 末行:公网入站(HMAC)**默认 async:true**,结果走 webhook;显式 async:false 才同步等

@@ -1,4 +1,9 @@
-"""Institutional Qidian private chats need time for two native identity checks."""
+"""Institutional Qidian private chats keep the existing native wait budget.
+
+Opening a chat still checks the profile card once. The pre-send step no longer
+opens that card again. The signed wait, permission callback and receipt mapping
+seen by the upstream caller stay the same.
+"""
 from __future__ import annotations
 import copy
 import re

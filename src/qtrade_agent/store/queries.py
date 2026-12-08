@@ -33,19 +33,31 @@ _MESSAGE_SELECT = (
 
 class StoreQueries:
 
+    def _message_scope(self, allowed_accounts):
+        where = [self._current_identity_sql("m")]
+        params = list(allowed_accounts or [])
+        if allowed_accounts is not None:
+            where.append("m.account_id IN (" + ",".join("?" for _ in params) + ")" if params else "0")
+        return where, params
+
+    def message_stats(self, *, allowed_accounts: Optional[list[str]] = None) -> dict[str, int]:
+        """Count retained message rows in the same scope as the message centre."""
+        where, params = self._message_scope(allowed_accounts)
+        total, received = self.con.execute(
+            "SELECT COUNT(*), COUNT(CASE WHEN m.dir='in' THEN 1 END) "
+            "FROM messages m JOIN sessions s ON s.id=m.session_id WHERE " + " AND ".join(where), params,
+        ).fetchone()
+        return {"total": total, "received": received, "sent": total - received}
+
     def query_messages(self, *, account_id: Optional[str] = None, session_id: Optional[str] = None, dir: Optional[str] = None,
                        type: Optional[str] = None, state: Optional[str] = None, since_ms: Optional[int] = None, until_ms: Optional[int] = None,
                        sender: Optional[str] = None, q: Optional[str] = None, limit: int = 100,
                        before: Optional[tuple[int, str]] = None, allowed_accounts: Optional[list[str]] = None) -> tuple[list[dict[str, Any]], bool]:
         """#48:``q`` ≥ 3 字走 FTS trigram(多词 AND),否则 LIKE(``slow_match=True``);按 ts_ms DESC, id DESC;``before`` = 上一页末行 (ts_ms, id)。"""
         sql = _MESSAGE_SELECT
-        params: list[Any] = []
-        where: list[str] = [self._current_identity_sql("m")]
-        if allowed_accounts is not None:
-            if not allowed_accounts:
-                return [], False
-            where.append("m.account_id IN (" + ",".join("?" for _ in allowed_accounts) + ")")
-            params.extend(allowed_accounts)
+        if allowed_accounts is not None and not allowed_accounts:
+            return [], False
+        where, params = self._message_scope(allowed_accounts)
         words = (q or "").split()
         fts_words = [w for w in words if len(w) >= 3]          # trigram:≥3 字符子串才能命中
         like_words = [w for w in words if len(w) < 3]          # 2 字回退 LIKE(02 §2.8.6);多词一律 AND

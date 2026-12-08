@@ -5,6 +5,7 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+from server.receiver_ledger import ReceiverLedger
 
 from qtrade_agent.adapters.base import Account
 from qtrade_agent.adapters.qidian.ui import serial_of
@@ -29,14 +30,14 @@ async def lab(tmp_path):
 
 
 @pytest.mark.parametrize("limit,total", [(1, 2), (50, 55)], ids=["two-internal-polls", "more-than-one-page"])
-async def test_held_peer_never_starves_ready_peer_at_a_poll_boundary(lab, limit, total):
+async def test_external_echo_does_not_starve_either_peer_at_a_poll_boundary(lab, limit, total):
     waiting = lab.command("claimed", lifetime=300)
     result = lab.ledger.execute(waiting, lambda _: {"status": "unknown", "evidence": "synthetic-needs-readback"})
     assert result["status"] == "unknown"
     lab.bridge.publish_native(out_event(lab, "qd:unresolved"))
-    held = [lab.command(f"held-{n}", lifetime=300) for n in range(total-1)]
+    backlog = [lab.command(f"queued-{n}", lifetime=300) for n in range(total-1)]
     ready = lab.command("ready", peer=OTHER, lifetime=300)
-    commands = [ready, *held] if limit == 1 else [*held, ready]
+    commands = [ready, *backlog] if limit == 1 else [*backlog, ready]
     for cmd in commands:
         lab.enqueue("command", cmd)
     # Authenticated pending precedes the measured scheduler cycle; both calls
@@ -48,10 +49,58 @@ async def test_held_peer_never_starves_ready_peer_at_a_poll_boundary(lab, limit,
         lab.bridge.run_once(limit=limit)
         if lab.counts.get("ready"):
             break
-    assert lab.counts == {"ready": 1}
+    assert lab.counts["ready"] == 1
     receipts = lab.receipts("ready")
     assert len(receipts) == 1 and receipts[0][1]["status"] == "sent"
-    assert all(not lab.receipts(cmd["command_id"]) for cmd in held)
+    for _ in range(total):
+        if len(lab.counts) == total:
+            break
+        lab.bridge.run_once(limit=limit)
+    assert dict(lab.counts) == {cmd["command_id"]: 1 for cmd in commands}
+
+
+@pytest.mark.parametrize("source", ["native", "human-hint", "legacy-waiting", "legacy-unpublished-fence"])
+async def test_unmapped_out_is_published_without_a_command_or_fence(lab, source):
+    waiting = lab.command("unsettled", lifetime=300)
+    outcome = lab.ledger.execute(waiting, lambda _: {"status": "unknown", "evidence": "uncertain"})
+    assert outcome["status"] == "unknown"
+    human = source in ("human-hint", "legacy-unpublished-fence")
+    event = out_event(lab, "qd:external", **({"role": "human"} if human else {}))
+    if source == "human-hint":
+        event["source_command_id"] = waiting["command_id"]
+    if source.startswith("legacy-"):
+        old = ReceiverLedger(lab.ledger.path, lab.binding, clock=lab.clock)
+        assert old.stage_out({**event, "historical": False}, 30) == ("ready" if human else "waiting")
+        assert bool(old.event_control(event["event_id"])) == human
+        await lab.reopen()
+    else:
+        lab.bridge.publish_native(event)
+    await lab.host.run_once()
+    uploaded = [lab.codec.unpack_owned(item.content) for item in lab.tx.outbound.uploaded]
+    envelope, = [env for env in uploaded if env["kind"] == "event" and env["payload"]["event_id"] == event["event_id"]]
+    assert envelope["payload"]["direction"] == "out"
+    assert envelope["payload"]["ext_msg_id"] == event["ext_msg_id"]
+    assert not envelope["payload"].get("source_command_id")
+    assert not envelope.get("manual_fence_id")
+    with lab.ledger._db() as db:
+        assert not db.execute("SELECT 1 FROM rx_manual_fence WHERE scope=? AND peer_id=?",
+                              (lab.ledger.scope, PEER)).fetchone()
+        assert not db.execute("SELECT 1 FROM rx_deferred WHERE scope=? AND event_id=? AND state!='published'",
+                              (lab.ledger.scope, event["event_id"])).fetchone()
+        assert db.execute("SELECT status FROM rx_command WHERE scope=? AND command_id=?",
+                          (lab.ledger.scope, waiting["command_id"])).fetchone()[0] == "unknown"
+
+
+async def test_external_activity_does_not_undo_signed_business_cancellation(lab):
+    cmd = lab.command("operator-cancelled")
+    lab.enqueue("cancel", cmd)
+    await lab.host.run_once()
+    lab.bridge.publish_native(out_event(lab, "qd:external", role="human"))
+    lab.bridge.native_send = lab.confirmed
+    lab.enqueue("command", cmd)
+    await lab.host.run_once()
+    assert lab.receipts(cmd["command_id"])[-1][1]["status"] == "cancelled"
+    assert not lab.counts
 
 
 @pytest.mark.parametrize("role", ["human", "unknown"])

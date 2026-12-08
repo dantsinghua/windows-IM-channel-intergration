@@ -18,7 +18,7 @@ from relay.protocol import Codec
 
 
 @pytest.fixture
-def organization_chain(tmp_path):
+def organization_chain(tmp_path, leased_collector):
     uid="3000000001"
     source=tmp_path/(uid+".db")
     org=tmp_path/(uid+"-org.db");people=tmp_path/(uid+"-org-member.db")
@@ -52,7 +52,7 @@ def organization_chain(tmp_path):
         legacy_inbox_disabled=lambda:True,
         friends_provider=lambda row:app._xunjia_v22_contacts(row)["contacts"],
         organization_provider=app._xunjia_v22_contacts,clock=lambda:now[0],client_factory=Client)
-    host.active=True
+    leased_collector(host)
     def publications():
         binding=keys.binding("synthetic-org-wb","organization")
         return [Codec(binding,clock=lambda:now[0]).unpack(blob) for path,_,blob in uploaded if path==ORGANIZATION_PATH]

@@ -24,10 +24,10 @@ class FakeHost:
         self.events.append(('stop-done',self.aid))
 
 
-def collector(rows, existing, events):
+def collector(rows, existing, events, leased_collector):
     value = object.__new__(InstitutionCollectorHost)
     value.rows = lambda: rows
-    value.active = True
+    leased_collector(value)
     value.presence_provider = None
     value.presence = {}
     value.clock = lambda: 1800000000
@@ -39,13 +39,13 @@ def collector(rows, existing, events):
     return value
 
 
-def test_old_consumer_remains_tracked_until_stop_finishes_before_replacement():
+def test_old_consumer_remains_tracked_until_stop_finishes_before_replacement(leased_collector):
     async def run():
         events, rows = [], [row('old',state='stopped'),row('new'),row('other',uid='20002')]
         original = deepcopy(rows)
         gate = asyncio.Event()
         old, other = FakeHost('old',events,gate=gate), FakeHost('other',events)
-        value = collector(rows,{('old','10001'):old,('other','20002'):other},events)
+        value = collector(rows,{('old','10001'):old,('other','20002'):other},events, leased_collector)
         task = asyncio.create_task(value.reconcile_accounts())
         await asyncio.sleep(0)
         assert ('stop-begin','old') in events and ('start','new') not in events
@@ -60,12 +60,12 @@ def test_old_consumer_remains_tracked_until_stop_finishes_before_replacement():
 
 
 @pytest.mark.parametrize('old_row_present',[True,False])
-def test_stop_failure_keeps_tracking_blocks_same_uid_and_allows_other_uid(old_row_present):
+def test_stop_failure_keeps_tracking_blocks_same_uid_and_allows_other_uid(old_row_present, leased_collector):
     async def run():
         events = []
         rows = ([row('old',state='stopped')] if old_row_present else []) + [row('new'),row('other',uid='20002')]
         old = FakeHost('old',events,stop_fails=True)
-        value = collector(rows,{('old','10001'):old},events)
+        value = collector(rows,{('old','10001'):old},events, leased_collector)
         history = value.histories[('old','10001')]
         await value.reconcile_accounts()
         assert value.hosts[('old','10001')] is old and value.histories[('old','10001')] is history
@@ -79,12 +79,12 @@ def test_stop_failure_keeps_tracking_blocks_same_uid_and_allows_other_uid(old_ro
     asyncio.run(run())
 
 
-def test_multiple_active_sources_retire_all_consumers_and_preserve_other_uid():
+def test_multiple_active_sources_retire_all_consumers_and_preserve_other_uid(leased_collector):
     async def run():
         events = []
         rows = [row('a'),row('b',state='degraded'),row('other',uid='20002')]
         existing = {(r['id'],r['self_uid']):FakeHost(r['id'],events) for r in rows}
-        value = collector(rows,existing,events)
+        value = collector(rows,existing,events, leased_collector)
         await value.reconcile_accounts()
         assert set(value.hosts) == {('other','20002')}
         assert ('stop-done','a') in events and ('stop-done','b') in events
@@ -92,10 +92,10 @@ def test_multiple_active_sources_retire_all_consumers_and_preserve_other_uid():
     asyncio.run(run())
 
 
-def test_all_stopped_sources_retire_without_deleting_source_rows():
+def test_all_stopped_sources_retire_without_deleting_source_rows(leased_collector):
     async def run():
         events, rows = [], [row('old',state='stopped')]
-        value = collector(rows,{('old','10001'):FakeHost('old',events)},events)
+        value = collector(rows,{('old','10001'):FakeHost('old',events)},events, leased_collector)
         await value.reconcile_accounts()
         assert value.hosts == {} and value.histories == {}
         assert rows == [row('old',state='stopped')]

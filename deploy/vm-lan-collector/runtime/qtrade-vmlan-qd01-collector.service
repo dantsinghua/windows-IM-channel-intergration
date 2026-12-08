@@ -1,0 +1,32 @@
+[Unit]
+Description=QTrade VM-LAN institutional Qidian collector
+After=network-online.target qtrade-vmlan-qd01-device-ready.service
+Wants=network-online.target
+ConditionPathExists=/etc/qtrade/vm-station.toml
+ConditionPathExists=/var/lib/qtrade/agent.db
+
+[Service]
+Type=exec
+User=qtrade-vmlan
+SupplementaryGroups=qtrade-vm-ui
+UMask=0077
+StateDirectory=qtrade
+WorkingDirectory=/opt/qtrade/agent
+LoadCredential=institution-auth.yaml:/etc/qtrade/credentials/institution-auth.yaml
+LoadCredential=client.crt:/etc/qtrade/tls/client.crt
+LoadCredential=client.key:/etc/qtrade/tls/client.key
+Environment=PYTHONPATH=/opt/qtrade/agent/source:/opt/qtrade/agent/vm-station/device:/opt/qtrade/agent/vm-station/transport:/opt/qtrade/agent/vm-station/idle
+Environment=PYTHONNOUSERSITE=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+Environment=TZ=Asia/Shanghai
+Environment=PATH=/opt/qtrade/platform-tools:/opt/qtrade/agent/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/env /opt/qtrade/agent/venv/bin/python /opt/qtrade/agent/vm-station/runtime/station.py --config /etc/qtrade/agent.toml --station /etc/qtrade/vm-station.toml --data /var/lib/qtrade
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=infinity
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -17,7 +17,7 @@ def test_same_registered_host_can_be_reconstructed(local):
     assert rebuilt.retention_owner.record["account_id"] == "qd90"
 
 
-def test_stopped_local_slot_does_not_block_replacement_with_same_native_identity(local):
+def test_stopped_local_slot_does_not_block_replacement_with_same_native_identity(local, registered_host):
     local.store.patch_account("qd90", retention_days=7)
     observe(local, ext="before-local-slot-replacement")
     local.host._flush_native()
@@ -26,7 +26,7 @@ def test_stopped_local_slot_does_not_block_replacement_with_same_native_identity
     local.store.set_account_state("qd90", "stopped")
     local.store.ensure_account("qd91", "qidian", state="running", self_uid="10001")
     local.store.patch_account("qd91", retention_days=30)
-    rebuilt = local.owner._make_host(local.store.get_account("qd91"))
+    rebuilt = registered_host(local.owner, local.store.get_account('qd91'))
     assert rebuilt.state_path == original_path, "stable native identity must retain its existing ledger"
     msg = Message(account_id="qd91", channel="qidian", session=Session("qd91", "20002", "private"),
         dir="in", type="text", text=BODY, ts_ms=int(local.now[0] * 1000),

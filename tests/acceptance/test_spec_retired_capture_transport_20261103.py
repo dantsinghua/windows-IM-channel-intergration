@@ -7,7 +7,7 @@ import weakref
 import pytest
 
 from qtrade_agent.maintenance import MaintenanceService, RetentionConfig, FakeDisk
-from qtrade_agent.ossbox.capture import WechatCaptureCoordinator
+from _capture_test_host import open_capture_coordinator
 from qtrade_agent.store import Store
 from relay.protocol import envelope
 from relay.wechat_capture import make_payload
@@ -19,7 +19,7 @@ from test_spec_capture_volume_boundaries_20261102 import local, populate, DAY
 def test_revoked_capture_grant_does_not_abandon_transmitted_fact_bytes(local, driver):
     # The real InstitutionCollectorHost owns this existing configuration field.
     local.host.data_dir = local.tmp
-    local.coordinator = WechatCaptureCoordinator(local.host, grant_path=str(local.grant_path))
+    local.coordinator = open_capture_coordinator(local.host, grant_path=str(local.grant_path))
     producer = populate(local)
     ready = make_payload(local.grant, "capture_ready", nonce=producer.nonce,
                          lease_until=local.clock[0] + 60, active_native_ids=[GROUP])

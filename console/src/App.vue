@@ -51,11 +51,13 @@ function openAlert(a: { code: string; subject: string }): void {
 
 /** hint_actions 落点(04 §4;`fix_firewall` 直接调 WinAgent 白名单 op) */
 async function runHintAction(act: string): Promise<void> {
+  if (act !== 'fix_firewall') ui.alertDrawerOpen = false
   if (act === 'open_env' || act === 'wsl_restart_when_convenient') go('/env')
+  else if (act === 'open_logs') go('/log?tab=system')
   else if (act === 'open_mail') go('/mail')
   else if (['open_account', 'wechat_switch', 'retry_key'].includes(act)) go('/acct')
   else if (act === 'wechat_reinstall_bundled') go('/acct/new?ch=wechat&step=reinstall')
-  else if (act === 'calibrate') go('/res')                   // POOL_CALIBRATION_DRIFT:资源页「重新校准」(02 #78)
+  else if (act === 'calibrate') go('/res?section=calibrate') // 资源页校准入口（02 #71）
   else if (act === 'fix_firewall') await window.qt?.wa.invoke('firewall.ensure', {})
 }
 

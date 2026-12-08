@@ -1183,12 +1183,19 @@ class WinWeChat:
         procs: list[dict[str, Any]] = []
         objs: dict[int, Any] = {}
         incomplete = False
+        access_denied = getattr(psutil, "AccessDenied", ())
+        no_such_proc = getattr(psutil, "NoSuchProcess", ())
         for p in psutil.process_iter(["pid", "name"]):
             try:
                 if (p.info.get("name") or "").lower() != "weixin.exe":
                     continue
                 procs.append({"pid": p.info["pid"], "ppid": p.ppid(), "cmdline": " ".join(p.cmdline())})
                 objs[p.info["pid"]] = p
+            except access_denied:
+                incomplete = True
+                continue
+            except no_such_proc:
+                continue
             except Exception:                                          # noqa: BLE001 —— 已识别候选不能丢掉后再假报唯一
                 incomplete = True
                 continue
@@ -1493,12 +1500,37 @@ class WinWeChat:
                 "error": prog["error"] or ("仅取到 data_key,img_key 落空,本轮作废" if dk and not ik else None)}
 
     def current_wxid(self) -> Optional[str]:
-        """05 §2.4.4 ⑤:从 ``xwechat_files\\wxid_xxx`` **目录名**取(不走 UI,稳)。"""
+        """05 §2.4.4 ⑤:从 ``xwechat_files\\wxid_xxx`` **目录名**取(不走 UI,稳)。
+
+        优先按账号库目录(``db_storage`` / ``Msg``)内数据库及 ``-wal`` 的最新活跃时间排序,
+        防止历史账号顶层目录被资源管理器或杀软触碰 ``mtime`` 后误切当前 ``wxid``;无库文件时回退目录 ``mtime``。
+        """
         root = (self.locate() or {}).get("data_dir")
         if not root or not os.path.isdir(root):
             return None
+
+        def activity_key(name: str) -> tuple[int, float, float]:
+            account_dir = os.path.join(root, name)
+            db_mtime = 0.0
+            for sub in ("db_storage", "Msg"):
+                sub_dir = os.path.join(account_dir, sub)
+                if not os.path.isdir(sub_dir):
+                    continue
+                for pat in ("*.db-wal", "*.db"):
+                    for candidate in glob.glob(os.path.join(sub_dir, pat)):
+                        try:
+                            if os.path.isfile(candidate):
+                                db_mtime = max(db_mtime, os.path.getmtime(candidate))
+                        except OSError:
+                            continue
+            try:
+                dir_mtime = os.path.getmtime(account_dir)
+            except OSError:
+                dir_mtime = 0.0
+            return (1 if db_mtime > 0.0 else 0, db_mtime, dir_mtime)
+
         dirs = [os.path.basename(p) for p in glob.glob(os.path.join(root, "wxid_*")) if os.path.isdir(p)]
-        dirs.sort(key=lambda n: os.path.getmtime(os.path.join(root, n)), reverse=True)
+        dirs.sort(key=activity_key, reverse=True)
         return dirs[0] if dirs else None
 
     # ---------------------------------------------------------------- 读写
@@ -1919,7 +1951,83 @@ class WinWeChat:
             result.append({**row, "display_name": names.get(native, fallback)})
         return result
 
-    async def media(self, key: str) -> bytes:
+    @staticmethod
+    def _strip_wechat_dat_suffix(relative: str) -> tuple[str, Optional[str]]:
+        lower = relative.lower()
+        for suffix, tier in (("_t.dat", "thumb"), ("_h.dat", "hd"), (".dat", "original")):
+            if lower.endswith(suffix):
+                stem = relative[:-len(suffix)]
+                if not stem or stem.endswith(("\\", ".", " ")):
+                    raise ValueError("Invalid native image path")
+                return stem, tier
+        return relative, None
+
+    @classmethod
+    def _inspect_native_image_tier(
+        cls, root: str, relative: str,
+    ) -> tuple[str, str, Optional[str], Optional[tuple[int, int, float]]]:
+        """检查账号根目录下微信图片物理落盘等级(``.dat`` 原图 > ``_h.dat`` 高清 > ``_t.dat`` 缩略图)。
+
+        - 存在非空 ``.dat``(或无后缀精确原文件)⇒ ``"original"``,统一以无 ``_t/_h`` 的 ``stem`` 请求 chatlog,避免被 ``_t.dat`` 锁定;
+        - 存在非空 ``_h.dat`` ⇒ ``"hd"``;
+        - ``.dat`` 或 ``_h.dat`` 已建 0 字节占位文件 ⇒ 写盘未完,抛可重试 ``wechat_media_write_incomplete``;
+        - 磁盘仅存在 ``_t.dat``(或路径显式指向 ``_t.dat`` 且无 ``.dat``/``_h.dat``)⇒ 拒绝拿模糊缩略图冒充原图,
+          抛可重试 ``wechat_media_thumbnail_only`` 等待高清图/原图落盘;
+        - 三者均不在磁盘 ⇒ 保持原请求交给 chatlog(真机回 404 可重试,隔离打桩单测正常走假 HTTP)。
+        """
+        stem_rel, declared_tier = cls._strip_wechat_dat_suffix(relative)
+        exact_candidate = os.path.join(root, *relative.split("\\"))
+        stem_candidate = os.path.join(root, *stem_rel.split("\\"))
+        checked_paths = {
+            exact_candidate,
+            stem_candidate,
+            stem_candidate + ".dat",
+            stem_candidate + "_h.dat",
+            stem_candidate + "_t.dat",
+        }
+        for candidate in checked_paths:
+            if os.path.islink(candidate):
+                raise ValueError("Native image path escapes its account")
+            resolved = os.path.normcase(os.path.realpath(candidate))
+            if os.path.commonpath([root, resolved]) != root:
+                raise ValueError("Native image path escapes its account")
+
+        def stat_regular(path: str) -> Optional[os.stat_result]:
+            try:
+                if os.path.islink(path):
+                    raise ValueError("Native image path escapes its account")
+                st = os.stat(path)
+            except FileNotFoundError:
+                return None
+            except OSError:
+                return None
+            return st if os.path.isfile(path) else None
+
+        orig_path = stem_candidate + ".dat"
+        orig_st = stat_regular(orig_path)
+        if orig_st is None and declared_tier is None:
+            exact_st = stat_regular(exact_candidate)
+            if exact_st is not None:
+                orig_path, orig_st = exact_candidate, exact_st
+        hd_path = stem_candidate + "_h.dat"
+        hd_st = stat_regular(hd_path)
+        thumb_path = stem_candidate + "_t.dat"
+        thumb_st = stat_regular(thumb_path)
+
+        if orig_st is not None and orig_st.st_size > 0:
+            query_rel = stem_rel if orig_path.lower().endswith(".dat") else relative
+            return "original", query_rel, orig_path, (orig_st.st_size, orig_st.st_mtime_ns, orig_st.st_mtime)
+        if hd_st is not None and hd_st.st_size > 0:
+            return "hd", stem_rel, hd_path, (hd_st.st_size, hd_st.st_mtime_ns, hd_st.st_mtime)
+        if (orig_st is not None and orig_st.st_size == 0) or (hd_st is not None and hd_st.st_size == 0):
+            raise WaError(NOT_READY, "Native original or HD image is still being written",
+                          reason="wechat_media_write_incomplete", retryable=True)
+        if thumb_st is not None or declared_tier == "thumb":
+            raise WaError(NOT_READY, "Native original or HD image is not ready yet (thumbnail only)",
+                          reason="wechat_media_thumbnail_only", retryable=True)
+        return "original", (stem_rel if declared_tier else relative), None, None
+
+    async def media_resource(self, key: str) -> tuple[bytes, str]:
         import io
         import ntpath
         import urllib.error
@@ -1968,14 +2076,14 @@ class WinWeChat:
         identity = await asyncio.to_thread(self._send_identity)
         if expected_uid is not None and expected_uid != identity[0]:
             raise WaError(NOT_READY, "Image reference belongs to another account", reason="wechat_media_identity_changed")
+        quality = "original"
+        chosen_path: Optional[str] = None
+        chosen_stat: Optional[tuple[int, int, float]] = None
         if relative is not None:
             root = os.path.normcase(os.path.realpath(identity[5]))
-            candidate = os.path.join(root, *relative.split("\\"))
-            for suffix in ("", ".dat", "_h.dat", "_t.dat"):
-                resolved = os.path.normcase(os.path.realpath(candidate + suffix))
-                if os.path.commonpath([root, resolved]) != root:
-                    raise ValueError("Native image path escapes its account")
-            key += "," + relative
+            quality, query_rel, chosen_path, chosen_stat = await asyncio.to_thread(
+                self._inspect_native_image_tier, root, relative)
+            key += "," + query_rel
 
         def go() -> bytes:
             address = f"http://127.0.0.1:{self._port}/image/" + urllib.parse.quote(key, safe="")
@@ -1998,12 +2106,25 @@ class WinWeChat:
                         if picture.width < 1 or picture.height < 1:
                             raise ValueError()
             except Exception as error:
+                if chosen_path is not None and chosen_stat is not None:
+                    try:
+                        after = os.stat(chosen_path)
+                    except OSError:
+                        after = None
+                    if (after is None or (after.st_size, after.st_mtime_ns) != chosen_stat[:2]
+                            or abs(time.time() - after.st_mtime) <= 15.0):
+                        raise WaError(NOT_READY, "Native image is still being written during decode",
+                                      reason="wechat_media_write_incomplete", retryable=True) from error
                 raise WaError(NOT_READY, "Native media is not a complete decoded image", reason="wechat_media_invalid_image") from error
             return data
 
         data = await asyncio.to_thread(go)
         if await asyncio.to_thread(self._send_identity) != identity:
             raise WaError(NOT_READY, "Image account changed during read", reason="wechat_media_identity_changed")
+        return data, quality
+
+    async def media(self, key: str) -> bytes:
+        data, _ = await self.media_resource(key)
         return data
 
     async def screenshot(self) -> bytes:

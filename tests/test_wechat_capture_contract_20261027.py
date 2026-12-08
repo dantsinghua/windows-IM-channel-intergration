@@ -289,6 +289,9 @@ def test_persisted_capture_retry_rechecks_revoked_delivery_permission(tmp_path):
         queues.client(paths["capture_down"]),queues.client(paths["capture_up"]),tmp_path/"transport.db",
         role="collector",institution_owner=g.owner_user_id,clock=lambda:clock[0],
         delivery_guard=lambda data:allowed[0])
+    # A synthetic, authenticated collector host stays ready throughout this test.
+    # The independent capture grant below is what is revoked and restored.
+    adapter.readiness_guard = adapter.publication_guard = lambda: True
     value=fact(g)
     adapter.publish_manifest(value,message_id="one-durable-fact")
     assert len(queues.uploads)==1

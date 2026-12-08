@@ -92,6 +92,7 @@ class Command:
     origin: CommandOrigin = field(default_factory=CommandOrigin)
     trace_id: Optional[str] = None              # 进入总线时生成
     submitted_at_ms: Optional[int] = None
+    result_wait_ms: Optional[int] = None       # 调用入口的结果等待预算，已含通道读回确认
 
 
 @dataclass

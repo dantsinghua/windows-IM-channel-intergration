@@ -11,6 +11,7 @@
 from __future__ import annotations
 import hashlib
 import json
+from contextvars import ContextVar
 import logging
 import re
 from dataclasses import dataclass, field
@@ -31,6 +32,17 @@ log = logging.getLogger("qtrade.adapters.qidian.poll")
 
 HISTORY_GATE_MARGIN_S = 120          # 历史闸余量(开放项 (f):余量内的行会真入库)
 STUCK_ROUNDS = 12                    # 个别表连续自检不过 ≥ 12 个全量轮 → QIDIAN_TABLE_DECODE_STUCK
+# Only a scheduled station round sets this observer; to_thread carries its context.
+full_poll_observer = ContextVar("qidian_full_poll_observer", default=None)
+FULL_POLL_FAILURES = frozenset({"not_found", "open_failed", "schema_mismatch", "decode_failed", "clock_unsynced"})
+
+
+def _full_event(acct, state, reason=None, os_error=None):
+    observer = full_poll_observer.get()
+    if observer is not None:
+        observer(acct, state, reason, os_error)
+
+
 FAIL_ROUNDS = 3                      # 读库连续 3 轮失败 → QIDIAN_DB_UNAVAILABLE
 FAIL_ROUNDS_GRACE = 12               # 首登建库期 not_found / clock_unsynced 放宽到 12 轮
 GATED_WARN_AFTER_MS = 10 * 60 * 1000 # bootstrap 已过 10 分钟后单轮仍有被闸行 → WARNING
@@ -87,14 +99,20 @@ class QidianPoller:
     def _subject(self, acct: QidianAccountView) -> str:
         return "account:" + acct.id
 
-    def _fail(self, acct: QidianAccountView, st: AccountPollState, reason: str) -> None:
+    def _fail(self, acct: QidianAccountView, st: AccountPollState, reason: str, *, os_error: str | None = None) -> None:
         """读库失败的终态 ``fail(reason)``:计数器只有一个、不分 reason;阈值按本轮 reason 取。"""
+        _full_event(acct, "failed", reason, os_error)
+        if full_poll_observer.get() is not None and reason not in FULL_POLL_FAILURES:
+            reason, os_error = "open_failed", None
         st.db_fail_rounds += 1
         grace = (reason == "not_found" and not st.maindb_seen) or reason == "clock_unsynced"
         threshold = FAIL_ROUNDS_GRACE if grace else FAIL_ROUNDS
         if st.db_fail_rounds >= threshold:
+            evidence = {"db_path": db_path_for(acct.self_uid or ""), "reason": reason, "app_version": acct.app_version}
+            if reason == "open_failed" and os_error in MainDbError.OS_ERRORS:
+                evidence["os_error"] = os_error
             self.alerts.firing(QIDIAN_DB_UNAVAILABLE, subject=self._subject(acct), severity="warn",
-                               evidence={"db_path": db_path_for(acct.self_uid or ""), "reason": reason, "app_version": acct.app_version},
+                               evidence=evidence,
                                hint_actions=["open_env"], account_id=acct.id)
         log.info("qidian poll fail account=%s reason=%s rounds=%d/%d", acct.id, reason, st.db_fail_rounds, threshold)
 
@@ -119,6 +137,8 @@ class QidianPoller:
 
         db = self.maindb_factory(acct.self_uid, acct)
         try:
+            if full:
+                _full_event(acct, "reading")
             if not db.exists():
                 if full:
                     self._fail(acct, st, "not_found")
@@ -250,11 +270,12 @@ class QidianPoller:
                                 gated, acct.id, int(cutoff_s), detail)
         except MainDbError as e:
             if full:
-                self._fail(acct, st, e.reason)
+                self._fail(acct, st, e.reason, os_error=e.os_error)
             return
         if full:
             st.db_fail_rounds = 0
             self.alerts.resolve(QIDIAN_DB_UNAVAILABLE, subject=subject, account_id=acct.id)   # 只有全量轮整轮成功才代表「整库可读」
+            _full_event(acct, "ok")
 
     def _sent_by_us(self, msg) -> bool:
         """06 §2.9.5 掉线续读条:``dir='out' AND trace_id IS NULL`` 且窗内无同文本带 trace_id 的出向行 ⇒ external。

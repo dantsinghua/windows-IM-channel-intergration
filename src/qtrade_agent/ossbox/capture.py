@@ -178,6 +178,8 @@ class WechatCaptureProducer(CaptureStaging):
                 _expire_capture_replicas(self.store, self.db, self.clock)
 
     def accept_manifest(self, envelope):
+        from server.file_gateway_transport import require_collector_ready
+        require_collector_ready(self.authorized_guard)
         payload = envelope.get("payload") if isinstance(envelope, dict) else None
         validate_payload(payload, self.grant)
         if payload["op"] != "capture_ready":
@@ -225,15 +227,27 @@ class WechatCaptureProducer(CaptureStaging):
 
     def _refresh(self):
         with self.db() as db:
-            rows = db.execute("SELECT message_id,source_seq,historical FROM capture_message "
-                "WHERE json_extract(event,'$.expired') IS NOT 1 ORDER BY checked_at,rowid LIMIT 20").fetchall()
+            rows = db.execute(
+                "SELECT id,message_id,source_seq,historical,content_hash,media_hash FROM capture_message "
+                "WHERE json_extract(event,'$.expired') IS NOT 1 "
+                "ORDER BY (json_extract(event,'$.media_state')='pending') DESC, checked_at, rowid LIMIT 20"
+            ).fetchall()
+        touched = []
         for row in rows:
             try:
+                cid, event, blobs = self._snapshot(row["message_id"], row["source_seq"], bool(row["historical"]))
+                content_hash = digest({key: event[key] for key in ("kind", "type", "direction", "text", "is_recalled")})
+                media_hash = digest({key: event[key] for key in ("media_state", "media", "attachments")})
+                if cid == row["id"] and content_hash == row["content_hash"] and media_hash == row["media_hash"]:
+                    touched.append((self.clock(), row["id"]))
+                    continue
                 self._stage(row["message_id"], row["source_seq"], bool(row["historical"]))
             except (ProtocolError, OSError, ValueError) as exc:
                 self.error = str(exc) if isinstance(exc, ProtocolError) else type(exc).__name__
-                with self.db() as db:
-                    db.execute("UPDATE capture_message SET checked_at=? WHERE message_id=?", (self.clock(), row["message_id"]))
+                touched.append((self.clock(), row["id"]))
+        if touched:
+            with self.db() as db:
+                db.executemany("UPDATE capture_message SET checked_at=? WHERE id=?", touched)
 
     def tick(self):
         with self.lock:
@@ -262,7 +276,7 @@ class WechatCaptureProducer(CaptureStaging):
                 placeholders = ",".join("?" for _ in self.active_native_ids)
                 rows = db.execute("SELECT o.id,o.payload FROM capture_outbox o JOIN capture_message m ON m.id=o.capture_id "
                     "WHERE o.published=0 AND json_extract(m.event,'$.expired') IS NOT 1 "
-                    "AND m.native_id IN ("+placeholders+") ORDER BY o.rowid LIMIT 4",
+                    "AND m.native_id IN ("+placeholders+") ORDER BY o.rowid LIMIT 16",
                     tuple(self.active_native_ids)).fetchall()
             sent = 0
             for row in rows:
@@ -284,7 +298,7 @@ class WechatCaptureProducer(CaptureStaging):
                 with self.db() as db:
                     db.execute("UPDATE capture_outbox SET published=1 WHERE id=?", (row["id"],))
                 sent += 1
-                if sent >= 4:
+                if sent >= 16:
                     break
 
     def status(self):
@@ -303,6 +317,7 @@ class WechatCaptureCoordinator(CaptureCoordination):
 
     def __init__(self, host, *, grant_path=None, refresher=None):
         self.host = host
+        self._host_lease = getattr(host, "_lease", None)
         self.grant_path = grant_path if grant_path is not None else os.environ.get("QTRADE_WECHAT_CAPTURE_GRANTS", "")
         self.refresher = refresher
         self.producers = {}

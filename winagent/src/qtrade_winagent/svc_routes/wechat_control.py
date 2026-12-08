@@ -219,7 +219,10 @@ def register(app: FastAPI, d: svc.SvcDeps, auth, via_pipe, call_user) -> None:
         except WaError as e:
             return fail(e, request)
         import base64
-        return Response(content=base64.b64decode(out["b64"]), media_type=out.get("content_type", "image/jpeg"))
+        quality = out.get("quality")
+        headers = {"X-WeChat-Image-Quality": quality} if quality in ("original", "hd", "thumb") else None
+        return Response(content=base64.b64decode(out["b64"]),
+                        media_type=out.get("content_type", "image/jpeg"), headers=headers)
 
     @app.get("/wa/v1/wechat/sessions")
     async def wechat_sessions(request: Request, keyword: Optional[str] = None, limit: int = 100):   # type: ignore[no-untyped-def]

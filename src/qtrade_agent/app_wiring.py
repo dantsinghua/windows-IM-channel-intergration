@@ -146,7 +146,8 @@ class AgentServices:
         self.media = MediaStore(self.store, media_dir=os.path.join(self.data_dir, "media"), clock=self.clock,
                                 downloader=self._downloader if self._downloader is not None else
                                 UrllibDownloader(honor_env_proxy=self.cfg.net.honor_env_proxy,
-                                                 wa_raw=self._wa_media_raw))
+                                                 wa_raw=self._wa_media_raw,
+                                                 wa_media=self._wa_media_resource))
         self.wechat_poller = WechatPoller(store=self.store, events=self.events, client=self.wechat_client, cfg=self.cfg,
                                           wechat_cfg=self.cfg.wechat_adapter, clock=self.clock)
         self.wechat_poller.alerts = self.alerts

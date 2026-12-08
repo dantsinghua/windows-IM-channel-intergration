@@ -84,8 +84,8 @@ class ReportingProviders:
         return sessions
 
     def _xunjia_institution_media(self, event):
-        import base64
         import hashlib
+        import mimetypes
         row = self.store.get_message(event.get("native_message_id"))
         items = json.loads(row["media_json"]) if row else event.get("media", [])
         from relay.gateway_paths import MAX_FILE_BYTES
@@ -94,20 +94,51 @@ class ReportingProviders:
             descriptor = dict(item)
             mid = descriptor.get("media_id")
             stored = self.media.get(mid) if type(mid) is int else None
-            raw = self.media.read_file(mid) if stored and type(stored.get("size")) is int and 0 < stored["size"] <= MAX_FILE_BYTES else None
+            origin = {}
+            if stored and stored.get("origin_json"):
+                try:
+                    parsed_origin = json.loads(stored["origin_json"])
+                    if isinstance(parsed_origin, dict):
+                        origin = parsed_origin
+                except (TypeError, ValueError):
+                    origin = {}
+            quality = descriptor.get("quality") or origin.get("quality")
+            if stored and stored.get("fail_reason") == "wechat_media_thumbnail_only":
+                quality = "thumb"
+            if quality not in ("original", "hd", "thumb"):
+                quality = None
+            raw = (self.media.read_file(mid)
+                   if quality != "thumb" and stored and type(stored.get("size")) is int and 0 < stored["size"] <= MAX_FILE_BYTES
+                   else None)
             if raw:
                 sha = hashlib.sha256(raw).hexdigest()
-                import mimetypes
-                extension = mimetypes.guess_extension(stored.get("mime") or "") or ".bin"
+                mime = stored.get("mime") if stored else None
+                extension = mimetypes.guess_extension(mime or "") or ".bin"
                 attachment = {"name": descriptor.get("name") or sha + extension, "sha256": sha, "size": len(raw)}
+                if isinstance(mime, str) and mime.startswith("image/"):
+                    attachment["mime"] = mime
+                eff_quality = (quality if quality in ("original", "hd")
+                               else ("original" if (isinstance(mime, str) and mime.startswith("image/"))
+                                     or descriptor.get("kind") == "image" else None))
+                if eff_quality in ("original", "hd"):
+                    attachment["quality"] = eff_quality
+                    descriptor["quality"] = eff_quality
                 if len(raw) <= 2 * 1024 * 1024:
                     attachment["content_base64"] = base64.b64encode(raw).decode("ascii")
                 else:
                     blobs[sha] = raw
                 attachments.append(attachment)
                 descriptor.update(state="ready", sha256=sha, size=len(raw))
+                if isinstance(mime, str) and mime.startswith("image/"):
+                    descriptor["mime"] = mime
             else:
-                descriptor["state"] = stored.get("status", "pending") if stored else "pending"
+                if quality == "thumb":
+                    descriptor["state"] = "pending"
+                    descriptor["quality"] = "thumb"
+                else:
+                    st = stored.get("status", "pending") if stored else "pending"
+                    descriptor["state"] = (st if st in ("pending", "ready", "failed", "skipped_oversize", "skipped_policy")
+                                           else "pending")
             media.append(descriptor)
         state = "pending" if len(attachments) != len(media) else ("chunked" if blobs else "ready")
         return {"attachments": attachments, "media": media, "media_state": state, "_media_blobs": blobs}

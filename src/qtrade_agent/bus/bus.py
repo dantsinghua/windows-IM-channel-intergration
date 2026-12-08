@@ -133,29 +133,23 @@ class Bus(CommandExecution):
         row = self.store.get_account(account_id)
         if row is None:
             return None
-        return Account(id=row["id"], channel=row["channel"], state=row["state"], self_uid=row.get("self_uid"),
+        acct = Account(id=row["id"], channel=row["channel"], state=row["state"], self_uid=row.get("self_uid"),
                        self_nick=row.get("self_nick"), state_code=row.get("state_code"), app_version=row.get("runtime_app_version"))
+        if acct.channel == "qidian":
+            runtime = self.store.get_runtime(account_id)
+            if runtime and runtime.get("adb_serial"):
+                acct.extra["adb_serial"] = runtime["adb_serial"]
+        return acct
 
     def _confirmed_wechat_replay(self, acct: Account, idem: dict[str, Any]) -> Optional[CommandResult]:
-        if acct.channel != "wechat":
+        if acct.channel != "wechat" or idem.get("status") == "IDENTITY_FENCED":
             return None
-        # A short transaction gives all connections the same identity/evidence snapshot; no rows are written.
         with self.store._tx():
             m = self.store.confirmed_outbound_for_trace(idem["trace_id"])
-            if not m or m["account_id"] != acct.id or not m["ext_msg_id"] or m["confirmed_by"] != "chatlog":
+            if (not m or m["account_id"] != acct.id or not m["ext_msg_id"] or m["confirmed_by"] != "chatlog"
+                    or m["channel"] != "wechat" or m["source"] != "chatlog" or m["dedup_kind"] != "native"
+                    or m["identity_epoch"] != idem["identity_epoch"]):
                 return None
-            if idem["status"] == "DONE":
-                current = self._load_account(acct.id)
-                original = self.store.get_command(idem["trace_id"])
-                key = self.store.idem_get(acct.id, idem["idem_key"])
-                if (current is None or current.channel != "wechat" or current.self_uid != acct.self_uid
-                        or not original or not key or key["status"] == "IDENTITY_FENCED"
-                        or original["account_id"] != acct.id or original["idempotency_key"] != idem["idem_key"]
-                        or key["trace_id"] != idem["trace_id"] or m["trace_id"] != idem["trace_id"]
-                        or original["op"] != idem["op"] or key["op"] != idem["op"] or key["args_hash"] != idem["args_hash"]
-                        or not (idem["identity_epoch"] == key["identity_epoch"] == original["identity_epoch"] == m["identity_epoch"])
-                        or m["channel"] != "wechat" or m["source"] != "chatlog" or m["dedup_kind"] != "native"):
-                    return None
             return CommandResult(ok=True, code="IDEMPOTENT_REPLAY", trace_id=idem["trace_id"],
                                  data={"message_id": m["id"], "ext_msg_id": m["ext_msg_id"], "confirmed_by": m["confirmed_by"]},
                                  source=m["source"])
@@ -231,7 +225,8 @@ class Bus(CommandExecution):
                     fut = self._inflight.get((acct.id, key))
                     if fut is not None:
                         try:
-                            res = await asyncio.wait_for(asyncio.shield(fut), timeout=cmd.timeout_ms / 1000)
+                            wait_ms = cmd.timeout_ms if cmd.result_wait_ms is None else cmd.result_wait_ms
+                            res = await asyncio.wait_for(asyncio.shield(fut), timeout=wait_ms / 1000)
                         except asyncio.TimeoutError:
                             return _err_result("TIMEOUT", tid, CommandError("同键指令仍在执行", reason="inflight"))
                         return CommandResult(ok=res.ok, code="IDEMPOTENT_REPLAY", trace_id=res.trace_id, data=res.data, source=res.source, error=res.error)
@@ -290,7 +285,10 @@ class Bus(CommandExecution):
             return job.done.result()
         q.put_nowait(job)
         try:
-            return await asyncio.wait_for(asyncio.shield(job.done), timeout=cmd.timeout_ms / 1000 + self.cfg.confirm_timeout_ms(acct.channel) / 1000)
+            wait_ms = cmd.result_wait_ms
+            if wait_ms is None:
+                wait_ms = cmd.timeout_ms + self.cfg.confirm_timeout_ms(acct.channel)
+            return await asyncio.wait_for(asyncio.shield(job.done), timeout=wait_ms / 1000)
         except asyncio.TimeoutError:
             if qidian_claim.trusted(cmd):
                 cmd._qidian_deadline_closed = True

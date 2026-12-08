@@ -3,6 +3,28 @@ import json
 from typing import Any, Optional
 
 
+_QUALITY_RANK = {"thumb": 1, "hd": 2, "original": 3}
+
+
+def _valid_quality(value: Any) -> Optional[str]:
+    return value if value in _QUALITY_RANK else None
+
+
+def _merge_origin_quality(raw_origin_json: Optional[str], quality: Optional[str]) -> str:
+    q = _valid_quality(quality)
+    try:
+        origin = json.loads(raw_origin_json or "{}")
+    except (TypeError, ValueError):
+        origin = {}
+    if not isinstance(origin, dict):
+        origin = {}
+    if q is not None:
+        old = _valid_quality(origin.get("quality"))
+        if old is None or _QUALITY_RANK[q] >= _QUALITY_RANK[old]:
+            origin["quality"] = q
+    return json.dumps(origin, ensure_ascii=False)
+
+
 def _attachment_list(row):
     try:
         items = json.loads(row["media_json"] or "[]")
@@ -97,6 +119,7 @@ class MediaFiles:
         return {"media_id": mid, "sha256": sha, "status": "ready", "rel_path": rel, "mime": mime, "size": len(data)}
 
     def _associate_ready(self, c, message_id, origin, mid, sha, mime, size, now):
+        quality = _valid_quality(origin.get("quality")) if isinstance(origin, dict) else None
         if message_id:
             row = c.execute('SELECT media_json FROM messages WHERE id=?', (message_id,)).fetchone()
             if row:
@@ -105,6 +128,8 @@ class MediaFiles:
                     refs = {k: item[k] for k in ('ref','file','url','wa_path') if item.get(k)}
                     if item.get('media_id') == mid or (refs and all(origin.get(k) == v for k,v in refs.items())):
                         item.update(media_id=mid, sha256=sha, mime=mime, size=size, state='ready')
+                        if quality in ('original', 'hd'):
+                            item['quality'] = quality
                 c.execute('UPDATE messages SET media_json=? WHERE id=?', (json.dumps(items, ensure_ascii=False), message_id))
         self._delivery_ready(c, mid, now)
 
@@ -199,15 +224,23 @@ class MediaFiles:
                 current = self._media_row(c, media_id)
                 if not owns_download(current):
                     return current_result(current)
-                c.execute("UPDATE media SET status=?, fail_reason=?, next_attempt_ms=?, size=COALESCE(?, size) "
-                          "WHERE id=? AND attempts=? AND status='pending' AND next_attempt_ms=?",
-                          (status, got.reason[:200], next_attempt, got.declared_size, media_id, attempt, lease_until))
+                if got.reason == "wechat_media_thumbnail_only":
+                    updated_origin = _merge_origin_quality(current["origin_json"], "thumb")
+                    c.execute("UPDATE media SET status=?, fail_reason=?, next_attempt_ms=?, size=COALESCE(?, size), origin_json=? "
+                              "WHERE id=? AND attempts=? AND status='pending' AND next_attempt_ms=?",
+                              (status, got.reason[:200], next_attempt, got.declared_size, updated_origin,
+                               media_id, attempt, lease_until))
+                else:
+                    c.execute("UPDATE media SET status=?, fail_reason=?, next_attempt_ms=?, size=COALESCE(?, size) "
+                              "WHERE id=? AND attempts=? AND status='pending' AND next_attempt_ms=?",
+                              (status, got.reason[:200], next_attempt, got.declared_size, media_id, attempt, lease_until))
             return {"media_id": media_id, "status": status, "fail_reason": got.reason,
                     "next_attempt_ms": next_attempt}
         # 🔴 **就地把这一行标 ready**,不能再走 `put_bytes` 建新行 —— `media.sha256` 上有唯一索引,
         # 同一内容插第二行会 `UNIQUE constraint failed`(而 `pending` 行的 sha256 是 NULL,查不到自己)。
         sha = media.hashlib.sha256(got.data).hexdigest()
         mime = media.sniff_mime(got.data[:16])
+        quality = _valid_quality(getattr(got, "quality", None))
         staged_path = None
         while True:
             with self._store._tx() as c:
@@ -217,20 +250,25 @@ class MediaFiles:
                 dup = c.execute("SELECT * FROM media WHERE sha256=? AND id<>?", (sha, media_id)).fetchone()
                 if staged_path is not None:
                     target_id = int(dup["id"]) if dup is not None else media_id
+                    target_row = dup if dup is not None else current
                     completed_at = self._clock()
                     if completed_at >= lease_until:
                         return current_result(current)
-                    linked = self._ready_message_links(c, media_id, target_id, sha, mime, len(got.data))
+                    linked = self._ready_message_links(c, media_id, target_id, sha, mime, len(got.data), quality=quality)
                     extra_refs = max(linked, int(current["ref_count"] or 0), 1) if dup is not None else 1
+                    updated_origin = (_merge_origin_quality(target_row["origin_json"], quality)
+                                      if quality in ("original", "hd") else target_row["origin_json"])
                     c.execute("UPDATE media SET sha256=?, mime=?, size=?, rel_path=?, status='ready', ready_ms=?, "
-                              "ref_count=ref_count+?, last_ref_ms=?, fail_reason=NULL, next_attempt_ms=NULL WHERE id=?",
-                              (sha, mime, len(got.data), staged_path, completed_at, extra_refs, completed_at, target_id))
+                              "ref_count=ref_count+?, last_ref_ms=?, fail_reason=NULL, next_attempt_ms=NULL, origin_json=? WHERE id=?",
+                              (sha, mime, len(got.data), staged_path, completed_at, extra_refs, completed_at, updated_origin, target_id))
                     if dup is not None:
                         c.execute("DELETE FROM media WHERE id=? AND attempts=? AND status='pending' AND next_attempt_ms=?",
                                   (media_id, attempt, lease_until))
                     self._delivery_ready(c, target_id, completed_at)
                     result = {"media_id": target_id, "sha256": sha, "status": "ready", "rel_path": staged_path,
                               "mime": mime, "size": len(got.data)}
+                    if quality in ("original", "hd"):
+                        result["quality"] = quality
                     if dup is not None:
                         result["deduped"] = True
                     return result
@@ -241,7 +279,7 @@ class MediaFiles:
 
     @staticmethod
     def _ready_message_links(connection, previous_id: int, media_id: int, sha: str,
-                             mime: str, size: int) -> int:
+                             mime: str, size: int, *, quality: Optional[str] = None) -> int:
         """Keep message references and content deduplication in one transaction."""
         rows = connection.execute(
             "SELECT id,media_json FROM messages WHERE media_json LIKE ? OR media_json LIKE ?",
@@ -253,6 +291,8 @@ class MediaFiles:
             for item in items:
                 if isinstance(item, dict) and type(item.get("media_id")) is int and item["media_id"] == previous_id:
                     item.update(media_id=media_id, state="ready", sha256=sha, mime=mime, size=size)
+                    if quality in ("original", "hd"):
+                        item["quality"] = quality
                     linked += 1
             if linked != before:
                 connection.execute("UPDATE messages SET media_json=? WHERE id=?",

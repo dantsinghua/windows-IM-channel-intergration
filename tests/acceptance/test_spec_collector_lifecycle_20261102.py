@@ -118,6 +118,7 @@ def institution(agent, tmp_path, *, barrier=None, upload_error=None):
 
 
 def account_host(parent, agent, aid="qd91", uid="900001"):
+    acquire_lease(parent)
     agent.store.ensure_account(aid, "qidian", state="running", self_uid=uid)
     child = parent._make_host(agent.store.get_account_full(aid))
     parent.hosts[(aid, uid)] = child
@@ -126,9 +127,14 @@ def account_host(parent, agent, aid="qd91", uid="900001"):
 
 def acquire_lease(parent):
     """以真实 OS 租约布置已获得执行权的 owner，不启动无关调度。"""
+    if parent._lease is not None:
+        return
     lease = account_lock(parent.root / "collector-worker", parent.keys.binding(parent.workbench, "directory"), blocking=False)
     lease.__enter__()
     parent._lease = lease
+    parent.active = True
+    parent._starting = asyncio.get_running_loop().create_future()
+    parent._starting.set_result(None)
 
 
 def lease_available(parent):
@@ -292,10 +298,11 @@ async def observe_pending(task, seconds=.2):
         await asyncio.wait_for(asyncio.shield(task), seconds)
 
 
-def native_command(binding):
+def native_command(binding, account_epoch):
     return {
         "owner_user_id": binding.owner_user_id, "account_uid": binding.account_uid,
         "workbench_id": binding.workbench_id, "channel": binding.channel,
+        "kind": "send_text", "op": "send_text", "account_epoch": account_epoch,
         "command_id": "b2-native-command", "peer_id": "900003", "text": "synthetic inquiry",
         "content_hash": hashlib.sha256(b"synthetic inquiry").hexdigest(),
         "control_version": 1, "expires_at": time.time() + 60, "transport": "oss",
@@ -351,7 +358,7 @@ def test_a3_extra_timed_out_native_port_retains_lease_until_bus_call_finishes(ag
             return native
         child.port.command_factory = after_queue_delay
         await child.start()
-        command = native_command(child.binding)
+        command = native_command(child.binding, agent.store.native_identity("qd91").get("epoch", 0))
         device.peer = command["peer_id"]
         command["expires_at"] = child.port.clock() + 4.25
         execution = asyncio.create_task(asyncio.to_thread(child.ledger.execute, command, child._send))

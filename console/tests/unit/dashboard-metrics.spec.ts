@@ -136,6 +136,41 @@ afterEach(() => {
 })
 
 describe('首页监控快照加载链', () => {
+  it('累计收发使用统计接口，实际零值、入站增长与失败后未知都反映在首页', async () => {
+    const stats = (total: number, received: number, sent: number) =>
+      new Response(JSON.stringify({ ok: true, data: { total, received, sent } }), { status: 200 })
+    const net = vi.mocked(fetch)
+    net.mockResolvedValueOnce(stats(0, 0, 0))
+    const page = mountDash()
+    const count = page.get('a[href="#/msg"].metric')
+    await flushPromises()
+    expect(net).toHaveBeenCalledWith('/api/v1/stats/messages', expect.objectContaining({ method: 'GET' }))
+    expect(count.get('strong').text()).toMatch(/^0\s*条$/)
+    net.mockResolvedValueOnce(stats(603, 602, 1))
+    await vi.advanceTimersByTimeAsync(30_000)
+    await flushPromises()
+    expect(count.get('strong').text()).toMatch(/^603\s*条$/)
+    expect(count.text()).toMatch(/收\s*602.*发\s*1/)
+    net.mockRejectedValueOnce(new Error('disconnected'))
+    await vi.advanceTimersByTimeAsync(30_000)
+    await flushPromises()
+    expect(count.get('strong').text()).toContain('—')
+    expect(messagesApi.list).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [0, /^0\s*B$/], [17, /^17\s*B$/], [1536, /^1\.50?\s*KB$/],
+    [2_005_070, /^1\.91\s*MB$/], [2 * 1024 ** 3, /^2(?:\.0+)?\s*GB$/],
+  ] as const)('按实际客户端目录 %i 字节显示可辨认的容量', async (bytes, displayed) => {
+    const sample = localSnapshot()
+    if (!sample.storage.available) throw new Error('Invalid fixture')
+    sample.storage.bytes = bytes
+    localMetrics.mockResolvedValue(sample)
+    const page = mountDash()
+    await flushPromises()
+    expect(card(page, T.resDisk).get('strong').text()).toMatch(displayed)
+  })
+
   it('冷进首页分别读取后端快照与本机总内存、客户端目录大小，不能混用预算或部署卷', async () => {
     mountApp()
     const page = mountDash()

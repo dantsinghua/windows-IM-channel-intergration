@@ -7,14 +7,21 @@ from relay.gateway_paths import HISTORY_SECONDS
 from relay.protocol import ProtocolError
 from server.institution_transport import InstitutionTransport
 from server.wechat_capture_transport import CaptureTransport
-from server.receiver_ledger import _replica_locked
+from server.receiver_ledger import replica_locked
 from ..wechat_uplink import WechatUplinkPaused
+from .account_claims import ClaimLivenessMixin
 
 
-class WechatAccountTransport(InstitutionTransport):
+class WechatAccountTransport(ClaimLivenessMixin, InstitutionTransport):
     def __init__(self, *args, gate, **kwargs):
         super().__init__(*args, **kwargs)
         self.gate = gate
+
+    def poll(self, limit=50, *, control_intake=False, allow_pending_intake=False):
+        if not control_intake:
+            return super().poll(limit=limit, control_intake=False, allow_pending_intake=allow_pending_intake)
+        with self._control_poll_scope():
+            return super().poll(limit=limit, control_intake=True, allow_pending_intake=allow_pending_intake)
 
     def flush_events(self, limit=50):
         if not 1 <= limit <= 200:
@@ -48,7 +55,7 @@ class WechatAccountTransport(InstitutionTransport):
                 return super().retry_data(limit)
             return self._retry_controls(limit)
 
-    @_replica_locked
+    @replica_locked
     def _retry_controls(self, limit):
         self._require_ready()
         if type(limit) is not int or not 1 <= limit <= 4:

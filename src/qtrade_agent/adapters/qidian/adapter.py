@@ -81,22 +81,33 @@ class QidianAdapter:
         if qidian_claim.trusted(cmd) and not isinstance(self._ui, QidianUi):
             outcome = SendOutcome(False, reason="private_atomic_commit_unavailable")
         else:
-            outcome = await self._sender(acct, native_id, cmd.args["text"])
+            try:
+                outcome = await self._sender(acct, native_id, cmd.args["text"])
+            except RuntimeError as e:
+                if getattr(e, "native_action_attempted", None) is not False:
+                    raise
+                outcome = SendOutcome(False, reason=f"pre_input_runtime_error:{e}")
         ok = outcome.ok if isinstance(outcome, SendOutcome) else outcome is True
         if not ok:
             if isinstance(outcome, SendOutcome):
                 # QidianUi only returns a negative outcome before clicking send;
                 # exceptions during/after a tap remain uncertain at the Bus.
+                data = {"native_action_attempted": False, "reason": outcome.reason}
+                for key in ("where", "returned", "wrong_number"):
+                    if key in outcome.evidence:
+                        data[key] = outcome.evidence[key]
                 return CommandResult(ok=False, code="SEND_FAILED", trace_id=cmd.trace_id or "", source="ui",
-                    data={"native_action_attempted": False, "reason": outcome.reason},
+                    data=data,
                     error=CommandError("企点未执行发送：" + outcome.reason, reason=outcome.reason, retryable=False))
             return CommandResult(ok=False, code="SEND_FAILED", trace_id=cmd.trace_id or "", source="ui")
         # 点完即返回:确认由 bus 在队列外等 poll 的 ingest 合并
         data = {"native_id":native_id}
-        if qidian_claim.trusted(cmd) and isinstance(outcome, SendOutcome) and self.atomic_private_available:
-            if outcome.evidence.get("action_native_id") is not None:
+        if qidian_claim.trusted(cmd) and isinstance(outcome, SendOutcome):
+            if self.atomic_private_available and outcome.evidence.get("action_native_id") is not None:
                 data.update(action_native_id=outcome.evidence["action_native_id"],
                             action_occurred_at=outcome.evidence.get("action_occurred_at"))
+            elif not self.atomic_private_available and outcome.evidence.get("action_tapped_at") is not None:
+                data["action_tapped_at"] = outcome.evidence["action_tapped_at"]
         return CommandResult(ok=True, code="OK", trace_id=cmd.trace_id or "", source="qidian_db", data=data)
 
     async def confirm_probe(self, acct: Account, cmd: Command) -> bool:

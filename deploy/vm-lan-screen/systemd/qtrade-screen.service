@@ -1,0 +1,29 @@
+[Unit]
+Description=QTrade private Android screen
+After=network.target
+
+[Service]
+DynamicUser=yes
+SupplementaryGroups=qtrade-vm-ui
+WorkingDirectory=/opt/qtrade-screen
+Environment=QTRADE_UI_GATE_DIR=/run/qtrade-vmlan-ui
+ReadWritePaths=/run/qtrade-vmlan-ui
+LoadCredential=edge:/etc/qtrade-screen/edge
+ExecStart=/usr/bin/python3 -IB /opt/qtrade-screen/launcher.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

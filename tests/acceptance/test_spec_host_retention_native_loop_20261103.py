@@ -16,7 +16,7 @@ from test_spec_replica_depth_20261102 import local, observe, START, BODY
 def test_inflight_native_callback_can_import_event_without_retention_lock_cycle(local, monkeypatch, background_cleanup):
     ledger = local.host.ledger
     binding = ledger.binding
-    command = {"owner_user_id": binding.owner_user_id, "account_uid": binding.account_uid,
+    command = {"kind": "send_text", "op": "send_text", "account_epoch": local.host.port.identity_epoch, "owner_user_id": binding.owner_user_id, "account_uid": binding.account_uid,
         "workbench_id": binding.workbench_id, "command_id": "synthetic-host-loop-command",
         "peer_id": "synthetic-peer", "control_version": 1, "content_hash": "a" * 64,
         "text": BODY, "created_at": START, "expires_at": START + 120,

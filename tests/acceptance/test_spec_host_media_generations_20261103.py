@@ -212,7 +212,7 @@ def test_inline_two_real_reacquisitions_restore_only_the_complete_original_snaps
     assert _controls(local) == before and _source_deadline(local, published.event_id) == deadline
 
 
-def test_new_valid_origin_inserted_after_shared_cleanup_keeps_its_chunk_spool(local, monkeypatch):
+def test_new_valid_origin_inserted_after_shared_cleanup_keeps_its_chunk_spool(local, monkeypatch, registered_host):
     local.store.patch_account("qd90", retention_days=7)
     rig = _wire_media(local, [_raw(chunked=True)])
     _publish(local, rig, "old-before-interleave")
@@ -232,7 +232,7 @@ def test_new_valid_origin_inserted_after_shared_cleanup_keeps_its_chunk_spool(lo
             fetched = asyncio.run(rig.media.fetch_into(pending))
             assert fetched["status"] == "ready"
             rig.ids = [fetched["media_id"]]
-            second = local.owner._make_host(local.store.get_account("qd90"))
+            second = registered_host(local.owner, local.store.get_account("qd90"))
             second.media_provider = local.host.media_provider
             _publish(local, rig, "new-between-cleanup-phases", host=second)
             inserted.append("new-origin-published")
@@ -277,7 +277,7 @@ def test_shared_phase_failure_then_store_reopen_resumes_media_retirement(local, 
         opened.close()
 
 
-def test_neighbor_owner_with_real_new_acquisition_keeps_its_spool_and_bytes(local):
+def test_neighbor_owner_with_real_new_acquisition_keeps_its_spool_and_bytes(local, registered_host):
     local.store.patch_account("qd90", retention_days=7)
     rig = _wire_media(local, [_raw(chunked=True)])
     _publish(local, rig, "old-owner")
@@ -289,7 +289,7 @@ def test_neighbor_owner_with_real_new_acquisition_keeps_its_spool_and_bytes(loca
     assert acquired["status"] == "ready"
     rig.ids = [acquired["media_id"]]
     local.store.ensure_account("qd91", "qidian", state="running", self_uid="10002")
-    other = local.owner._make_host(local.store.get_account("qd91"))
+    other = registered_host(local.owner, local.store.get_account("qd91"))
     other.media_provider = local.host.media_provider
     _publish(local, rig, "neighbor-owner", account="qd91", host=other)
     sha = hashlib.sha256(rig.raws[0]).hexdigest()

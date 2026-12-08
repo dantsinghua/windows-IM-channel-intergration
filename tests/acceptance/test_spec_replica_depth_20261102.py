@@ -42,7 +42,7 @@ class Queue:
 
 
 @pytest.fixture
-def local(tmp_path, monkeypatch):
+def local(tmp_path, monkeypatch, registered_host):
     now = [START]
     monkeypatch.setattr("qtrade_agent.ossbox.xunjia_v22.time.time", lambda: now[0])
     store = Store(str(tmp_path / "agent.db"), clock=lambda: int(now[0] * 1000)).open()
@@ -58,7 +58,7 @@ def local(tmp_path, monkeypatch):
         settings=SimpleNamespace(workbench_id="synthetic-wb"), data_dir=tmp_path,
         legacy_inbox_disabled=lambda: True, friends_provider=lambda *_: [],
         organization_provider=lambda: {}, clock=lambda: now[0], client_factory=client)
-    host = owner._make_host(store.get_account("qd90"))
+    host = registered_host(owner, store.get_account('qd90'))
     state = SimpleNamespace(now=now, store=store, owner=owner, host=host, root=tmp_path,
                             transport=host.bridge.adapters["oss"])
     del host, owner

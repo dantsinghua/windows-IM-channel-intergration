@@ -5,7 +5,6 @@ import asyncio
 from dataclasses import replace
 import hashlib
 import json
-from pathlib import Path
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -23,6 +22,7 @@ from qtrade_agent.winagent_client import WinAgentClient
 from relay.collector_bridge import CollectorBridge
 from relay.protocol import Binding, ProtocolError, envelope
 from relay.qtrade_native_port import QTradeNativePort
+from server.file_gateway_transport import FileGatewayTransport
 from server.receiver_ledger import ReceiverLedger
 
 
@@ -39,35 +39,26 @@ class Clock:
         return 1758240000000 + self.offset + int((time.monotonic() - self.origin) * 1000)
 
 
-class Downlink:
-    polls_downlink = True
-    role = "collector"
+class FileQueue:
+    def __init__(self, route):
+        self.queue_identity = ("offline.invalid", route)
+        self.files = []
 
-    def __init__(self, binding, path):
-        self.binding = binding
-        self.store = SimpleNamespace(path=Path(path), source_highwater=0)
-        self.pending, self.receipts, self.acks = [], [], []
+    def pending(self):
+        return len(self.files)
 
-    def poll(self, limit=50):
-        rows, self.pending = self.pending, []
-        return rows
+    def download(self):
+        return self.files.pop(0) if self.files else None
 
-    def ack(self, token):
-        self.acks.append(token)
-
-    def queue_receipt(self, command, result):
-        self.receipts.append(dict(result))
-
-    def flush_publications(self, **kwargs):
-        pass
-
-    def flush_events(self, **kwargs):
-        pass
+    def upload(self, name, content):
+        self.files.append(SimpleNamespace(name=name, content=content))
+        return {"file_key": name}
 
 
 class LateRig:
-    def __init__(self, root):
-        self.root = root
+    def __init__(self, root, owns_lease):
+        self.root, self.owns_lease = root, owns_lease
+        self.inbox, self.outbox = FileQueue("in"), FileQueue("out")
         self.clock = Clock()
         cfg = AgentConfig()
         self.cfg = replace(cfg, bus=replace(cfg.bus, confirm_timeout_wechat_ms=3,
@@ -87,7 +78,7 @@ class LateRig:
                         "command_id": "offline-late-receipt", "peer_id": self.port._relay_peer(PEER),
                         "text": TEXT, "content_hash": "a" * 64, "control_version": 1,
                         "expires_at": now + 120, "transport": "oss", "business_version": "2.2",
-                        "source_watermark": 0, "account_epoch": 0}
+                        "source_watermark": 0, "account_epoch": 0, "op": "send_text", "kind": "send_text"}
 
     def open(self):
         self.store = Store(str(self.root / "collector.db"), clock=self.clock).open()
@@ -113,11 +104,17 @@ class LateRig:
         self.port = QTradeNativePort(binding=self.binding, store=self.store, bus=self.bus,
                                     loop=asyncio.get_running_loop(), legacy_inbox_disabled=lambda: True,
                                     execution_permission=self.ledger.permission, identity_epoch=0)
-        self.downlink = Downlink(self.binding, self.root / "transport.db")
+        adapter = self.downlink = FileGatewayTransport(
+            self.binding, self.inbox, self.outbox, self.root / "transport.db",
+            role="collector", clock=lambda: self.clock() / 1000)
+        def ready():
+            return self.owns_lease() and self.downlink is adapter and self.port._account() is not None
+        adapter.readiness_guard = adapter.publication_guard = ready
         self.bridge = CollectorBridge(ledger=self.ledger, adapters={"oss": self.downlink},
                                        native_send=self.port.native_send,
                                        native_reconcile=self.port.native_reconcile,
                                        native_quiescent=self.port.quiescent)
+        self.bridge.readiness_guard = ready
 
     async def transport(self, method, url, headers, body, timeout_s):
         if method == "POST" and url.endswith("/wa/v1/wechat/send"):
@@ -129,14 +126,17 @@ class LateRig:
 
     async def run(self, kind, token):
         now = self.clock() / 1000
-        self.downlink.pending.append({"source_token": token, "envelope": envelope(
+        request = envelope(
             self.binding, kind, self.command, message_id="envelope-" + token,
             command_id=self.command["command_id"], peer_id=self.command["peer_id"],
             content_hash=self.command["content_hash"], control_version=1,
-            created_at=now, expires_at=self.command["expires_at"])})
+            created_at=now, expires_at=self.command["expires_at"])
+        self.inbox.upload(token + ".bin", self.downlink.codec.pack(request))
         tick = await asyncio.to_thread(self.bridge.run_once)
         assert tick == {"processed": 1, "errors": []}
-        return self.downlink.receipts[-1]
+        receipt = self.downlink.codec.unpack(self.outbox.files[-1].content)
+        assert receipt["kind"] == "receipt" and receipt["command_id"] == self.command["command_id"]
+        return receipt["payload"]
 
     def original(self):
         row = self.store.idem_get("wx01", self.command["command_id"])
@@ -169,13 +169,16 @@ class LateRig:
         return f"{peer}:{row['seq']}"
 
     async def close(self):
+        self.downlink = None
         await self.bus.close()
         self.store.close()
 
 
 @pytest.fixture
-async def rig(tmp_path):
-    r = LateRig(tmp_path)
+async def rig(tmp_path, leased_collector):
+    owner = SimpleNamespace()
+    lease = leased_collector(owner)
+    r = LateRig(tmp_path, lambda: owner.active and owner._lease is lease)
     try:
         yield r
     finally:

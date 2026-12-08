@@ -6,7 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from qtrade_agent.ossbox.capture import WechatCaptureCoordinator, WechatCaptureProducer
+from qtrade_agent.ossbox.capture import WechatCaptureProducer
+from _capture_test_host import open_capture_coordinator
 from qtrade_agent.store import Store
 from relay.file_gateway import GatewayAuth
 from relay.gateway_paths import InstitutionKeys
@@ -33,7 +34,7 @@ def test_disabled_grant_local_replicas_expire_without_remote_io(tmp_path, restar
                            store=store, client=queues.client, clock=lambda: clock[0],
                            media_provider=lambda event: {"media_state": "pending", "media": [], "attachments": []},
                            rows=lambda: store.list_accounts(channel="wechat"), online=lambda *args: True)
-    coordinator = WechatCaptureCoordinator(host, grant_path=str(path))
+    coordinator = open_capture_coordinator(host, grant_path=str(path))
     try:
         coordinator.tick()
         assert coordinator.error is None
@@ -61,7 +62,7 @@ def test_disabled_grant_local_replicas_expire_without_remote_io(tmp_path, restar
             store.close()
             store = Store(str(store_path), clock=lambda: int(clock[0] * 1000)).open()
             host.store = store
-            coordinator = WechatCaptureCoordinator(host, grant_path=str(path))
+            coordinator = open_capture_coordinator(host, grant_path=str(path))
         coordinator.tick()
         assert coordinator.error is None
         with sqlite3.connect(producer.path) as db:
@@ -89,7 +90,7 @@ def test_retired_cleanup_does_not_claim_a_replaced_or_linked_root(tmp_path, repl
     host = SimpleNamespace(root=tmp_path / "local-owner", keys=keys, workbench=g.workbench_id,
                            store=store, client=queues.client, clock=lambda: clock[0], media_provider=None,
                            rows=lambda: store.list_accounts(channel="wechat"), online=lambda *args: True)
-    coordinator = WechatCaptureCoordinator(host, grant_path=str(path))
+    coordinator = open_capture_coordinator(host, grant_path=str(path))
     try:
         coordinator.tick()
         assert coordinator.error is None
@@ -113,7 +114,7 @@ def test_retired_cleanup_does_not_claim_a_replaced_or_linked_root(tmp_path, repl
         before = protected.read_bytes()
         path.write_text(json.dumps({"schema_version": 1, "grants": []}))
         clock[0] += 31 * DAY
-        coordinator = WechatCaptureCoordinator(host, grant_path=str(path))
+        coordinator = open_capture_coordinator(host, grant_path=str(path))
         coordinator.tick()
         assert protected.read_bytes() == before
     finally:
@@ -145,7 +146,7 @@ def test_upgrade_preserves_explicitly_authorized_legacy_producer_without_new_reg
         legacy = WechatCaptureProducer(store=store, grant=g, adapter=adapter, root=root, clock=lambda: clock[0])
         ingest(store, clock)
         before = [tuple(row) for row in store.con.execute("SELECT * FROM native_capture_source")]
-        coordinator = WechatCaptureCoordinator(host, grant_path=str(path))
+        coordinator = open_capture_coordinator(host, grant_path=str(path))
         coordinator.tick()
         assert coordinator.error is None, "new cleanup bookkeeping disabled an explicitly authorized old producer"
         assert g.grant_id in coordinator.producers

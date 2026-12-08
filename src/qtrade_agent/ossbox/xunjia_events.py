@@ -2,11 +2,95 @@ from datetime import datetime
 import hashlib
 import json
 import logging
+import sqlite3
 import time
+from .xunjia_media import MediaIntegrityError
 
 log = logging.getLogger('qtrade.ossbox.xunjia_v22')
 
 class CommittedEventJournal:
+    def _load_intake_faults(self):
+        with self._lock:
+            if not hasattr(self, '_intake_faults'):
+                with self._db() as db:
+                    self._intake_faults = {r['key']: json.loads(r['value']) for r in db.execute(
+                        "SELECT key,value FROM host_meta WHERE key GLOB 'intake.fault:*'")}
+                if self._intake_faults:
+                    self._intake_ok = False
+            return self._intake_faults
+
+    def _intake_fault(self, code, *, event_id=None, proof=None):
+        """Keep a durable witness for each retriable observation. A missing identity stays closed."""
+        with self._lock:
+            self._intake_ok = False
+            key = 'intake.fault:' + ('event:' + event_id if proof is not None else 'blocked')
+            value = proof if proof is not None else code
+            try:
+                self._load_intake_faults()
+                previous=self._intake_faults.get(key)
+                if proof is not None and previous is not None and previous!=proof:
+                    if previous[:3]==proof[:3] and previous[4]==proof[4] and not all((previous[3],proof[3])):
+                        value=[*proof[:3],previous[3] or proof[3],proof[4]]
+                    else:
+                        key,value='intake.fault:blocked','NATIVE_EVENT_IDENTITY_CONFLICT'
+                self._intake_faults[key] = value
+                with self._db() as db:
+                    db.execute('INSERT OR REPLACE INTO host_meta VALUES(?,?)',(key,json.dumps(value)))
+            except (OSError, sqlite3.OperationalError):
+                # If host storage itself is unavailable, keep the in-process fence. The source
+                # outbox also survives a process restart and must be replayed before any send.
+                if not hasattr(self,'_intake_faults'):
+                    self._intake_faults={'intake.fault:blocked':'INTAKE_STATE_UNREADABLE'}
+                self._intake_faults[key] = value
+
+    def _recover_intake(self):
+        faults = self._load_intake_faults()
+        if not faults or 'intake.fault:blocked' in faults:
+            return False
+        self._replay()
+        if not self._replay_ready:
+            return False
+        with self._lock:
+            # A later account or key generation cannot acknowledge the previous observation.
+            for key, proof in tuple(faults.items()):
+                if key == 'intake.fault:blocked':return False
+                aid=proof[0]
+                row = self.store.con.execute("""SELECT * FROM events_outbox WHERE target='ws'
+                    AND event_id=? AND account_id=? AND channel=? AND event='message'""",
+                    (key.removeprefix('intake.fault:event:'),aid,self.port.channel)).fetchone()
+                if not row:return False
+                payload = json.loads(row['payload_json'])
+                if not self._verified_source(proof,row,payload):return False
+                with self._db() as db:
+                    cursor = int(db.execute("SELECT value FROM host_meta WHERE key='replayed_seq'").fetchone()[0])
+                    installed = int(db.execute("SELECT value FROM host_meta WHERE key='installation_seq'").fetchone()[0])
+                if row['seq']>cursor or not self.observe(event='message',payload=payload,account_id=aid,
+                        event_id=row['event_id'],channel=row['channel'],now_ms=row['ts_ms'],
+                        source_seq=row['seq'],historical=row['seq']<=installed):
+                    return False
+            if 'intake.fault:blocked' in faults or self.port._account() is None:return False
+            if self.store.con.execute("SELECT 1 FROM events_outbox WHERE target='ws' AND seq>? LIMIT 1",(cursor,)).fetchone():
+                self._replay_ready=False
+                return False
+            with self._db() as db:
+                db.execute("DELETE FROM host_meta WHERE key GLOB 'intake.fault:*'")
+            faults.clear()
+            self._intake_ok = True
+            return True
+
+    def _verified_source(self,proof,row,payload):
+        aid,uid,epoch,seq,original=proof
+        account=self.port._account()
+        return (account is not None and row['account_id']==aid==account['id']
+                and uid==self.binding.account_uid==str(account['self_uid'])
+                and epoch==self.port.identity_epoch==self.store.native_identity(aid).get('epoch',0)
+                and (not seq or seq==row['seq']) and original==self._event_digest(payload))
+
+    def _event_digest(self,payload):
+        # QTrade's committed outbox supplies these binding fields on both live and replayed input.
+        payload={'identity_epoch':self.port.identity_epoch,'native_account_uid':self.binding.account_uid,**payload}
+        return hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()).hexdigest()
+
     def get_session_reset_status(self, account_id):
         """Read the shared ledger only for this port's unique bound account."""
         account = self.port._account()
@@ -87,10 +171,10 @@ class CommittedEventJournal:
                     return
                 previous = db.execute('SELECT * FROM host_native WHERE native_key=?', (native_key,)).fetchone()
                 if previous and source_seq and source_seq <= previous['outbox_seq']:
-                    return
+                    return True
                 if previous and previous['text_hash'] == text_hash and previous['revoked'] == revoked:
                     db.execute('UPDATE host_native SET outbox_seq=MAX(outbox_seq,?) WHERE native_key=?', (source_seq, native_key))
-                    return
+                    return True
                 original = previous['original_id'] if previous else data['event_id']
                 if revoked or previous:
                     kind = 'retract' if revoked else 'edit'
@@ -108,8 +192,16 @@ class CommittedEventJournal:
                     (native_key, original, text_hash, revoked, source_seq))
             if self.loop.is_running():
                 self.loop.call_soon_threadsafe(self._wake.set)
-        except Exception:
-            self._intake_ok = False
+            return True
+        except Exception as exc:
+            self._intake_ok=False
+            proof = None
+            aid = (account_id or payload.get('account_id')) if isinstance(payload,dict) else None
+            if (isinstance(exc,(OSError,sqlite3.OperationalError)) and isinstance(event_id,str) and event_id
+                    and aid and aid==getattr(self.port,'account_id',None) and type(self.port.identity_epoch) is int):
+                try:proof=[aid,self.binding.account_uid,self.port.identity_epoch,source_seq,self._event_digest(payload)]
+                except (ValueError,TypeError,RecursionError):pass
+            self._intake_fault(type(exc).__name__,event_id=event_id,proof=proof)
             log.error('V2.2 native intake failed; automatic native sending blocked')
             raise
 
@@ -129,15 +221,16 @@ class CommittedEventJournal:
         return source
 
     def _replay(self):
-        if not hasattr(self.store, 'con'):
-            return
+        self._replay_ready = False
         with self._db() as db:
             cursor = int(db.execute("SELECT value FROM host_meta WHERE key='replayed_seq'").fetchone()['value'])
             installed = int(db.execute("SELECT value FROM host_meta WHERE key='installation_seq'").fetchone()['value'])
-        self._replay_ready = False
         rows = self.store.con.execute("SELECT seq,event_id,event,account_id,channel,payload_json,ts_ms FROM events_outbox WHERE target='ws' AND seq>? ORDER BY seq LIMIT 200", (cursor,)).fetchall()
         for row in rows:
-            self.observe(event=row['event'], payload=json.loads(row['payload_json']), account_id=row['account_id'],
+            payload=json.loads(row['payload_json'])
+            proof=self._intake_faults.get('intake.fault:event:' + row['event_id'])
+            if proof and not self._verified_source(proof,row,payload):return
+            self.observe(event=row['event'], payload=payload, account_id=row['account_id'],
                 channel=row['channel'], event_id=row['event_id'], now_ms=row['ts_ms'], historical=row['seq'] <= installed, source_seq=row['seq'])
             with self._db() as db:
                 db.execute("UPDATE host_meta SET value=? WHERE key='replayed_seq'", (str(row['seq']),))
@@ -203,7 +296,7 @@ class CommittedEventJournal:
             # hashes, sizes and every native reference remain immutable.
             if (not isinstance(source, dict) or not isinstance(enhanced, dict)
                     or any(enhanced.get(k) != v for k, v in source.items() if k != 'state')
-                    or set(enhanced) - set(source) - {'state', 'sha256', 'size', 'media_id'}):
+                    or set(enhanced) - set(source) - {'state', 'sha256', 'size', 'media_id', 'quality', 'mime'}):
                 raise ProtocolError('NATIVE_HOST_MEDIA_REFERENCE_CONFLICT')
             if ('media_id' in enhanced and 'media_id' not in source
                     and not self._bound_media_id(original, position, source, enhanced)):
@@ -230,10 +323,58 @@ class CommittedEventJournal:
         with self._db() as db:
             db.execute('UPDATE host_event SET published=1 WHERE event_id=?', (canonical['event_id'],))
 
+    def _frozen_media_facts(self, event):
+        """Read the original snapshot without extending any attachment's retention."""
+        import base64
+        from relay.gateway_paths import CHUNK_BYTES, MAX_FILE_BYTES
+
+        items = event.get('attachments')
+        state = event.get('media_state')
+        if state == 'pending' and items == []:
+            return {key: event[key] for key in ('attachments', 'media', 'media_state')}
+        if state not in ('ready', 'chunked') or not isinstance(items, list) or not items or self.retention_owner is None:
+            return None
+        required = set()
+        for item in items:
+            sha, size = item.get('sha256'), item.get('size')
+            if (not isinstance(sha, str) or len(sha) != 64 or set(sha) - set('0123456789abcdef')
+                    or type(size) is not int or not 0 < size <= MAX_FILE_BYTES):
+                return None
+            if 'content_base64' in item:
+                encoded = item['content_base64']
+                if not isinstance(encoded, str) or len(encoded) != 4 * ((size+2)//3):
+                    return None
+                try: raw = base64.b64decode(encoded, validate=True)
+                except ValueError: return None
+                if len(raw) != size or hashlib.sha256(raw).hexdigest() != sha:
+                    return None
+                required.add((sha, 'event', event['event_id']))
+            else:
+                path = self.state_path.parent / 'native-media' / sha
+                if state != 'chunked' or path.is_symlink() or not path.is_file() or path.stat().st_size != size:
+                    return None
+                with path.open('rb') as stream:
+                    if hashlib.file_digest(stream, 'sha256').hexdigest() != sha:
+                        return None
+                required.update((sha, 'manifest', f'media-{sha}-{pos}') for pos in range((size+CHUNK_BYTES-1)//CHUNK_BYTES))
+        with self._retention_guard(event) as live:
+            if not live: return None
+            with self.retention_owner.db() as db:
+                refs = self.retention_owner.media_refs(db, source='event:'+event['event_id'])
+            now_ms = int(time.time()*1000)
+            authorized = {(ref['sha256'],ref['target_kind'],ref['target_id']) for ref in refs
+                          if self.retention_owner.media_live(ref,now_ms)}
+            if not required <= authorized: return None
+        return {key: event[key] for key in ('attachments', 'media', 'media_state')}
+
     def _flush_native(self):
-        if not self._intake_ok or not self.legacy_inbox_disabled() or self.port._account() is None:
+        if not self.legacy_inbox_disabled() or self.port._account() is None:
             return
-        self._replay()
+        self._load_intake_faults()
+        if self._intake_ok:
+            self._replay()
+        elif not self._recover_intake():
+            return
         if not self._replay_ready:
             return
         if self.retention_owner is not None:
@@ -249,17 +390,24 @@ class CommittedEventJournal:
                     or data.get('identity_epoch') != identity.get('epoch', 0)
                     or data.get('channel') != self.port.channel):
                 # Preserve unverifiable pre-upgrade work without replaying it as a new login.
-                self._intake_ok = False
+                self._intake_fault('NATIVE_PENDING_IDENTITY_UNVERIFIED')
                 log.error('Native pending identity is unverified; automatic sending blocked')
                 return
             if data.get('direction') == 'out':
                 self._flush_out(data)
                 continue
             facts = None
-            if data.get('media') and callable(self.media_provider):
-                facts = self._prepare_media(data)
+            if data.get('media') and (callable(self.media_provider) or data.get('media_manifest_id')):
+                if callable(self.media_provider):
+                    try: facts = self._prepare_media(data)
+                    except Exception as exc: self._defer_media(exc)
                 if facts is None:
-                    continue
+                    self._media_publication_pending=True
+                    if data.get('media_manifest_id'):
+                        facts=self._frozen_media_facts(data)
+                        if facts is None:continue
+                    else:
+                        facts={'attachments':[],'media':data['media'],'media_state':'pending'}
             with self._retention_guard(data) as live:
                 if not live:
                     continue
@@ -294,4 +442,17 @@ class CommittedEventJournal:
             self.bridge.publish_native(data, historical=data.get('historical', False))
             with self._retention_guard(data) as live, self._db() as db:
                 db.execute('UPDATE host_event SET published=1 WHERE event_id=?', (row['event_id'],))
-        self._network_publication(self._flush_media)
+        try:
+            self._network_publication(self._flush_media)
+        except Exception as exc:
+            # Media is journaled independently; downlink readiness still verifies all native facts.
+            self._defer_media(exc)
+
+    def _defer_media(self,exc):
+        from relay.protocol import ProtocolError
+        from server.file_gateway_transport import CollectorNotReady
+        if (isinstance(exc,(ProtocolError,CollectorNotReady,MediaIntegrityError))
+                or isinstance(exc,sqlite3.DatabaseError) and not isinstance(exc,sqlite3.OperationalError)):
+            raise exc
+        self._media_publication_pending=True
+        log.warning('Media backfill deferred (%s)',type(exc).__name__)

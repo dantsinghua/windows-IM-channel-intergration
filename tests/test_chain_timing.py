@@ -85,8 +85,8 @@ async def test_ui_logs_actions_but_does_not_claim_native_delivery(ui_rig, caplog
     assert opening[0][0] < children[0][0] < children[-1][0] < opening[-1][0]
     assert 0 <= children[-1][1]["elapsed_ms"] <= opening[-1][1]["elapsed_ms"]
     device_commands = [call.args[1] for call in adb.shell.await_args_list]
-    assert device_commands.count("input keyevent 4") == 4
-    assert sum("uiautomator dump" in command for command in device_commands) == 8 and adb.typed == [body]
+    assert device_commands.count("input keyevent 4") == 2
+    assert sum("uiautomator dump" in command for command in device_commands) == 5 and adb.typed == [body]
     assert adb.taps.count("input tap 660 1085") == 1
     assert all(event["account_id"] == "qd01" for event in events)
     assert all(event["status"] != "DELIVERED" for event in events)

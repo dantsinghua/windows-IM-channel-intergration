@@ -105,7 +105,7 @@ def test_wechat_native_facts_keep_real_session_sender_and_type(store, peer, kind
     loop = asyncio.new_event_loop()
     try:
         port = QTradeNativePort(binding=binding('wechat'), store=store, bus=None, loop=loop,
-                                legacy_inbox_disabled=lambda: True)
+                                identity_epoch=store.native_identity('wx01').get('epoch', 0), legacy_inbox_disabled=lambda: True)
         message = incoming('wechat', peer=peer, kind=kind, mtype=mtype)
         store.ingest(message)
         payload = message_payload(message, late_after_s=60)
@@ -138,6 +138,7 @@ def test_new_identity_rejects_old_outbox_replay_even_with_same_slot(store, tmp_p
         binding=current, bridge=bridge, port=port, state_path=tmp_path / 'new-host.db',
         legacy_inbox_disabled=lambda: True)
     try:
+        host._load_intake_faults()
         host._replay()
         with host._db() as db:
             assert db.execute('SELECT COUNT(*) FROM host_event').fetchone()[0] == 0
@@ -174,10 +175,11 @@ def test_wechat_group_send_uses_native_bus_and_requires_receipt(store, running_l
             return SimpleNamespace(ok=True, code='DELIVERED' if confirmed else 'ACCEPTED',
                 data={'ext_msg_id': 'room@chatroom:42', 'confirmed_by': 'chatlog'} if confirmed else {})
     port = QTradeNativePort(binding=bound, store=store, bus=Bus(), loop=running_loop,
-        legacy_inbox_disabled=lambda: True, execution_permission=lambda _: True)
+        identity_epoch=store.native_identity('wx01').get('epoch', 0), legacy_inbox_disabled=lambda: True, execution_permission=lambda _: True)
     cmd = dict(owner_user_id=bound.owner_user_id, account_uid=bound.account_uid, workbench_id=bound.workbench_id,
         channel='wechat', command_id='synthetic-send', peer_id=port._relay_peer('room@chatroom'), text='synthetic',
-        content_hash='a' * 64, control_version=1, expires_at=NOW + 60, transport='oss')
+        kind='send_text', op='send_text', business_version='2.2', account_epoch=store.native_identity('wx01').get('epoch', 0),
+        source_watermark=0, content_hash='a' * 64, control_version=1, expires_at=NOW + 60, transport='oss')
     assert port.native_send(cmd)['status'] == expected
     assert calls == [{'session': 'room@chatroom', 'text': 'synthetic'}]
 
@@ -313,12 +315,14 @@ def test_pre_epoch_orphan_outbox_from_old_deleted_identity_never_relabels_curren
     store.con.execute("UPDATE accounts SET self_uid='10002' WHERE id='qd01'")
     loop = asyncio.new_event_loop()
     current = Binding('synthetic-owner', '10002', 'synthetic-wb', b'a' * 16, b'b' * 32)
-    port = QTradeNativePort(binding=current, store=store, bus=None, loop=loop, legacy_inbox_disabled=lambda: True)
+    port = QTradeNativePort(binding=current, store=store, bus=None, loop=loop,
+                           identity_epoch=store.native_identity('qd01').get('epoch', 0), legacy_inbox_disabled=lambda: True)
     ledger = SimpleNamespace(permission=lambda _: True, begin_inbound=lambda *args: pytest.fail('orphan crossed identity boundary'))
     bridge = SimpleNamespace(binding=current, ledger=ledger, adapters={}, echo_wait_seconds=1)
     host = XunjiaV22Host(store=store, bus=SimpleNamespace(supports_xunjia_v22_guard=True), loop=loop,
         binding=current, bridge=bridge, port=port, state_path=tmp_path / 'pre-epoch-host.db', legacy_inbox_disabled=lambda: True)
     try:
+        host._load_intake_faults()
         host._replay()
         with host._db() as db:
             assert db.execute('SELECT COUNT(*) FROM host_event').fetchone()[0] == 0

@@ -24,7 +24,7 @@ async def test_full_send_exact_body_twice_verified_once_and_durable(rig):
     cmd = lab.command("positive")
     result = await device.send(cmd)
     assert device.taps == [(PEER, BODY)]
-    assert device.proofs == [PEER, PEER]
+    assert device.proofs == [PEER]
     assert result["status"] == "sent" and result["native_id"] == device.native_id
     assert result["executed_at"] == device.native_seconds
     assert lab.ledger.command_for_native(device.native_id, PEER) == cmd["command_id"]
@@ -112,13 +112,15 @@ async def test_stale_or_absent_draft_ticket_cannot_clear_even_matching_full_text
     assert ("owned-clear", BODY) not in device.edit_log
 
 
-@pytest.mark.parametrize("case", ["no-atomic-submit", "missing-native-id", "first-ime-rejected", "lost-after-click"])
+@pytest.mark.parametrize("case", ["no-checked-submit", "missing-native-id", "first-ime-rejected", "lost-after-click"])
 async def test_capability_and_native_stage_control_result(rig, case):
     lab, device = rig
     device.emit_id = case != "missing-native-id"
     device.ime_ok = case != "first-ime-rejected"
     device.reply = case != "lost-after-click"
-    device.connect(capable=case != "no-atomic-submit")
+    if case == "no-checked-submit":
+        device.shell_result = None
+    device.connect(capable=case != "no-checked-submit")
     cmd = lab.command("capability")
     state = await device.send(cmd)
     if case in {"missing-native-id", "lost-after-click"}:
@@ -133,6 +135,66 @@ async def test_capability_and_native_stage_control_result(rig, case):
         if case == "first-ime-rejected":
             assert state["status"] == "failed"
             assert "ime" in state["evidence"].lower() or "keyboard" in state["evidence"].lower()
+
+
+async def test_checked_manual_send_without_native_receipt_is_submitted_once(rig):
+    lab, device = rig
+    device.connect(capable=False)
+    cmd = lab.command("manual-first", kind="manual_send", lifetime=300)
+    lab.enqueue("command", cmd)
+    await lab.host.run_once()
+    assert device.taps == [(PEER, BODY)]
+    assert device.proofs == [PEER]
+    assert lab.receipts("manual-first")[-1][1]["status"] == "unknown"
+
+    # Pre-send out-of-window external message remains unattributed.
+    device.native_row(ext="qd:other-device", seconds=device.native_seconds - 20)
+    lab.bridge.publish_native(dict(event_id="manual-echo", peer_id=PEER, direction="out", text=BODY,
+                                   ext_msg_id="qd:other-device", occurred_at=device.native_seconds - 20))
+    for kind in ("query", "command"):
+        lab.enqueue(kind, cmd)
+        await lab.host.run_once()
+    assert device.taps == [(PEER, BODY)]
+    assert lab.ledger.command_for_native("qd:other-device", PEER) is None
+    assert all(r["status"] == "unknown" and not r.get("native_id") for _, r in lab.receipts("manual-first"))
+
+    # Unique matching AdbMainDb readback within the verified tap window confirms once without resending.
+    device.native_row(ext="qd:tapped-first", seconds=int(lab.clock()))
+    lab.enqueue("query", cmd)
+    await lab.host.run_once()
+    assert device.taps == [(PEER, BODY)]
+    assert lab.ledger.command_for_native("qd:tapped-first", PEER) == "manual-first"
+    assert lab.receipts("manual-first")[-1][1]["status"] == "sent"
+    assert lab.receipts("manual-first")[-1][1]["native_id"] == "qd:tapped-first"
+
+    second = lab.command("manual-second", kind="manual_send", lifetime=300)
+    lab.enqueue("command", second)
+    await lab.host.run_once()
+    assert device.taps == [(PEER, BODY), (PEER, BODY)]
+    assert lab.receipts("manual-second")[-1][1]["status"] == "unknown"
+
+
+@pytest.mark.parametrize("guard", ["wrong-recipient", "existing-draft", "revoked", "expired"])
+async def test_checked_ui_still_requires_recipient_empty_draft_and_permission(rig, guard):
+    lab, device = rig
+    device.connect(capable=False)
+    cmd = lab.command("guarded-manual", kind="manual_send", lifetime=300)
+    if guard == "wrong-recipient":
+        device.page, device.choices = "search", [OTHER]
+    elif guard == "existing-draft":
+        device.editor = "untouched draft"
+    elif guard == "revoked":
+        device.after_write = lambda: lab.ledger.cancel(cmd)
+    else:
+        device.after_write = lambda: setattr(lab.clock, "now", cmd["expires_at"] + 1)
+    lab.enqueue("command", cmd)
+    await lab.host.run_once()
+    assert device.taps == []
+    assert lab.receipts("guarded-manual")[-1][1]["status"] != "sent"
+    if guard in ("wrong-recipient", "existing-draft"):
+        assert device.edit_log == []
+    if guard == "existing-draft":
+        assert device.editor == "untouched draft"
 
 
 @pytest.mark.parametrize("choices,delay,reorder", [
@@ -150,7 +212,7 @@ async def test_native_card_waits_and_relocates_candidates(rig, choices, delay, r
         assert device.taps == [(PEER, BODY)]
         assert state["status"] == "sent"
         assert state["executed_at"] == device.native_seconds >= initial_native_seconds + 2
-        assert device.proofs[-2:] == [PEER, PEER]
+        assert device.proofs == []
     else:
         assert device.taps == [] and state["status"] != "sent"
 

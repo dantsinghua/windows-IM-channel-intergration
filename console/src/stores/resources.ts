@@ -6,6 +6,7 @@ import { resourcesApi } from '@/api/client'
 import type { MetricsSnapshot, QtEvent, ResourcePool } from '@/api/types'
 import type { Channel } from '@/i18n/zh-CN/codes'
 import { useEventsStore } from './events'
+import { useJobsStore } from './jobs'
 
 export const useResourcesStore = defineStore('resources', () => {
   const pool = ref<ResourcePool | null>(null)
@@ -13,6 +14,25 @@ export const useResourcesStore = defineStore('resources', () => {
   const { loading, error, runLoad } = useLoadState()
   const metricsError = ref<string | null>(null)
   const lastAt = ref<string | null>(null)
+  const calibration = ref<{ id: string; apply: boolean; before: ResourcePool | null } | null>(null)
+  const submittingCalibration = ref(false)
+  const jobs = useJobsStore()
+  const calibrationBusy = computed(() => submittingCalibration.value ||
+    !!(calibration.value && !jobs.isTerminal(jobs.byId[calibration.value.id])))
+
+  async function startCalibration(apply: boolean): Promise<void> {
+    if (calibrationBusy.value) return
+    submittingCalibration.value = true
+    try {
+      const before = await resourcesApi.get().catch(() => null)
+      const { job_id: id } = await resourcesApi.calibrate(apply)
+      if (!id) throw new Error('资源校准未返回作业编号')
+      calibration.value = { id, apply, before }
+      jobs.track(id)
+    } finally {
+      submittingCalibration.value = false
+    }
+  }
 
   const slots = computed(() => pool.value?.pools.windows.wechat_slots ?? null)
   /** 🔴 判据是**非空串**,不是 `!= null`(R-04/§11.18 [SLOT]) */
@@ -58,7 +78,7 @@ export const useResourcesStore = defineStore('resources', () => {
   }
 
   return {
-    pool, metrics, loading, error, metricsError, lastAt,
+    pool, metrics, loading, error, metricsError, lastAt, calibration, calibrationBusy, startCalibration,
     slots, hasPending, pendingLoginSessionId, canCancelPending, canAdd,
     load, loadMetrics, applyResource, bindEvents,
   }

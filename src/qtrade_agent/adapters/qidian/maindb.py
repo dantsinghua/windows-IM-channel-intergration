@@ -31,7 +31,11 @@ def db_path_for(self_uid: str) -> str:
 
 
 class MainDbError(RuntimeError):
-    def __init__(self, reason: str, detail: str = ""):
+    OS_ERRORS = frozenset({"EACCES", "EPERM", "ENOTDIR", "ETIMEDOUT", "NOT_REGULAR", "ADB_TRANSPORT", "STAT_FAILED"})
+
+    def __init__(self, reason: str, detail: str = "", *, os_error: str | None = None):
+        self.os_error = os_error if os_error in self.OS_ERRORS else None
+        detail = self.os_error or detail
         super().__init__(f"{reason}: {detail}" if detail else reason)
         self.reason = reason
 
@@ -258,7 +262,27 @@ class AdbMainDb:
                 yield tables[int(index)], GapStats(int(mn), int(mx), int(count), int(first), int(last))
 
     def exists(self) -> bool:
-        return self._shell(f"[ -f {shlex.quote(self.path)} ] && echo 1 || echo 0").strip() == "1"
+        # stat follows links like -f, but retains failures that a shell predicate hides.
+        # Map its C-locale diagnostics on-device; never forward the diagnostic or path.
+        command = (
+            f"if mode=$(LC_ALL=C stat -L -c %f {shlex.quote(self.path)} 2>&1); then "
+            'case "$mode" in '
+            '8[[:xdigit:]][[:xdigit:]][[:xdigit:]]) echo 1;; '
+            '[1246aAcC][[:xdigit:]][[:xdigit:]][[:xdigit:]]) echo NOT_REGULAR;; '
+            '*) echo STAT_FAILED;; esac; else rc=$?; case "$rc:$mode" in '
+            '1:*": No such file or directory") echo 0;; 1:*": Not a directory") echo ENOTDIR;; '
+            '1:*": Permission denied") echo EACCES;; 1:*": Operation not permitted") echo EPERM;; '
+            '1:*": Connection timed out"|1:*": Operation timed out") echo ETIMEDOUT;; '
+            '*) echo STAT_FAILED;; esac; fi'
+        )
+        try:
+            status = self._shell(command).strip()
+        except MainDbError as error:
+            timeout = isinstance(error.__cause__, (subprocess.TimeoutExpired, TimeoutError))
+            raise MainDbError("open_failed", os_error="ETIMEDOUT" if timeout else "ADB_TRANSPORT") from None
+        if status in ("0", "1"):
+            return status == "1"
+        raise MainDbError("open_failed", os_error=status if status in MainDbError.OS_ERRORS else "STAT_FAILED")
 
     def list_message_tables(self) -> list[str]:
         rows = self._sql("SELECT name FROM sqlite_master WHERE type='table' AND "

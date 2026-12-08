@@ -224,11 +224,9 @@ async def push(rig: Rig, event: dict[str, Any]) -> None:
     assert sess is not None, "QQ 会话未建立"
     before = sum(sess.events_seen.values())
     rig.ob.push_event(event)
-    for _ in range(600):
-        await asyncio.sleep(0.005)
-        if sum(sess.events_seen.values()) > before:
-            return
-    raise AssertionError("事件未在时限内被处理")
+    # 回显与事件走同一条 FIFO；收到它时，前一帧的异步入库回调已返回。
+    await sess.client.call_action("get_status", timeout_s=3)
+    assert sum(sess.events_seen.values()) > before, "事件未在时限内被处理"
 
 
 def rows_of(rig: Rig, account_id: str = QQ, **kw) -> list[dict[str, Any]]:

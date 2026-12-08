@@ -45,14 +45,12 @@ def register(app, agent, P, principal, json_or_empty):
             deleted = await agent.run_blocking(purge_account_rows, agent, account_id)
             dir_removed = await agent.run_blocking(fs.rmtree, path) if fs.exists(path) else False
             vault_removed = False
-            vault = getattr(agent, "vault", None)
             ref = row.get("credential_ref")
-            if vault is not None and ref:
+            if agent.vault is not None and ref:
                 try:
-                    delete = getattr(vault, "delete", None)
-                    if delete is not None:
-                        out = delete(ref)
-                        vault_removed = bool(await out) if asyncio.iscoroutine(out) else bool(out)
+                    out = agent.vault.delete(ref)
+                    res = await out if asyncio.iscoroutine(out) else out
+                    vault_removed = True if res is None else bool(res)
                 except Exception as e:                       # Vault 不可达不该让已删的库行回滚,如实记
                     extension.log.warning("#8 purge 删 Vault 条目失败 account=%s ref=%s: %s", account_id, ref, e)
             return {"account_id": account_id, "deleted": deleted, "dir_removed": dir_removed,

@@ -6,8 +6,9 @@ from .ui_controls import SendOutcome, _FOCUS_RE, serial_of
 from .ui_profile import Profile, Node, search_key, find_node
 import shlex
 from ...bus import qidian_claim
+from ...bus.native_guard import require_native_permission
 from ..base import Account
-from .writers import drain
+from .writers import check_writer, drain
 
 class QidianPrivateChat:
     async def _open_private_result(self, acct, p, native_id, search_window, expect):
@@ -65,7 +66,15 @@ class QidianPrivateChat:
                                 if matched is False:
                                     break
                                 if matched and await self._tap_anchor(acct, p, "card_send_msg", nodes):
-                                    return SendOutcome(True, evidence={"expect_title": expect})
+                                    _, chat_token = await self._wait_private_window(acct, p, ("private_chat",))
+                                    if not chat_token:
+                                        return SendOutcome(False, reason="unverified_search_destination")
+                                    gate = await self._private_chat_action(
+                                        acct, p, native_id, draft=None, reuse_window=chat_token, prove_identity=False
+                                    )
+                                    if not gate.ok:
+                                        return gate
+                                    return SendOutcome(True, evidence={"expect_title": expect, "private_input_window": chat_token})
                                 await self._sleep(0.2)
                             else:
                                 return SendOutcome(False, reason="card_identity_unverified")
@@ -202,8 +211,15 @@ class QidianPrivateChat:
             "echo QTRADE_FOCUS_CHANGED; exit 42; fi; "
             f"input tap {x} {y} && echo QTRADE_TAP_OK"
         )
-        result = await drain(self._adb.shell_result(serial_of(acct.id), "timeout 2 sh -c " + shlex.quote(check_and_tap),
-                                                    timeout_s=3))
+
+        async def submit():
+            # drain may schedule this write after another task has revoked it.
+            check_writer()
+            require_native_permission()
+            return await self._adb.shell_result(serial_of(acct.id), "timeout 2 sh -c " + shlex.quote(check_and_tap),
+                                                timeout_s=3)
+
+        result = await drain(submit())
         if result.returncode == 42 and result.output.strip() == "QTRADE_FOCUS_CHANGED":
             return False
         if result.returncode == 0 and result.output.strip() == "QTRADE_TAP_OK":

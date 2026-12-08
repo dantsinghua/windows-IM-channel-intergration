@@ -1,0 +1,19 @@
+{
+  "scrcpy": {
+    "version": "4.1",
+    "file": "app/scrcpy-server",
+    "sha256": "deacb991ed2509715160ffdc7907e47b4160eb30d1566217e9047fd5b8850cae",
+    "source": "https://github.com/Genymobile/scrcpy/releases/tag/v4.1",
+    "license": "Apache-2.0",
+    "license_file": "app/SCRCPY-LICENSE"
+  },
+  "websockets": {
+    "version": "16.1",
+    "file": "app/websockets.zip",
+    "sha256": "f079037849f14f9f7ba97a90c68de93a5f68f7ef7fab91905cecfb2c9822ef9e",
+    "source": "https://pypi.org/project/websockets/16.1/",
+    "content": "Unmodified Python modules from the installed wheel, verified against its RECORD, packaged here for Python 3.10+ zipimport.",
+    "license": "BSD-3-Clause",
+    "license_file": "app/websockets.zip!websockets-16.1.dist-info/licenses/LICENSE"
+  }
+}

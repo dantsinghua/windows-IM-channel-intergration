@@ -149,14 +149,14 @@ class Consumer:
 
 @pytest.mark.parametrize("retired", ["stopped", "disabled", "deleted"])
 async def test_wechat_failed_old_consumer_shutdown_blocks_replacement_but_not_other_uid(
-    registry, tmp_path, retired
+    registry, tmp_path, retired, leased_collector
 ):
     old = account(registry, "wx03", "wechat")
     account(registry, "wx94", "wechat")
     account(registry, "wx95", "wechat", uid="70000003")
     inactive(registry, old.id, retired)
     host = institution(registry, tmp_path)
-    host.active = True
+    leased_collector(host)
     events = []
     previous = Consumer(old.id, "wechat", events, stop_fails=True)
     host.hosts[(old.id, UID)] = previous

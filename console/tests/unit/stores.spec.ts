@@ -37,7 +37,7 @@ describe('events store', () => {
   it('告警时间是数字/缺失时排序不抛错,按时间新者在前(2026-10-10 真机:Agent 曾发毫秒整数,告警铃整体崩)', () => {
     const s = useEventsStore()
     const mk = (subject: string, last: unknown): AlertPayload => ({
-      code: 'POOL_CALIBRATION_DRIFT', severity: 'info', state: 'firing', subject,
+      code: 'H12_DISK_LOW', severity: 'warn', state: 'firing', subject,
       title: 't', message: 'm', hint_actions: [], first_seen_at: 'x', last_seen_at: last as string, count: 1,
     })
     s.pushAlert(mk('a', Date.parse('2026-10-10T21:46:00+08:00')))
@@ -91,7 +91,7 @@ describe('events store', () => {
     expect(alertRoute({ code: 'MAIL_ROUTE_UNRESOLVED', subject: 'route:qidian/qd01' })).toBe('/set')
     expect(alertRoute({ code: 'MAIL_ENDPOINT_CHANGED', subject: 'endpoint:a→b' })).toBe('/env')
     expect(alertRoute({ code: 'MAIL_AUTH_FAILED', subject: 'mailbox:a@b' })).toBe('/mail')
-    expect(alertRoute({ code: 'POOL_CALIBRATION_DRIFT', subject: 'pool' })).toBe('/dash')
+    expect(alertRoute({ code: 'POOL_SYNTHETIC', subject: 'pool' })).toBe('/dash')
     expect(alertRoute({ code: 'H06_ADB_OFFLINE', subject: 'account:qd01' })).toBe('/acct/qd01')
   })
 })

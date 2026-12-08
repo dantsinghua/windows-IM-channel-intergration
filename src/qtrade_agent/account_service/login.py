@@ -39,13 +39,10 @@ class AccountLogin:
         remember = bool(body.get("remember", False))                            # #12:remember 默认 false
         if secret is not None and not isinstance(secret, str):
             raise _invalid("secret 须为字符串", "bad_secret", "/secret")
-        cols: dict[str, Any] = {}
         if body.get("account"):
             ident = dict(json.loads(row.get("identity_json") or "{}") or {})
             ident["login_account"] = str(body["account"])
-            cols["settings_json"] = row.get("settings_json") or "{}"            # 占位,下面用 patch 单独写 identity
             self._store.con.execute("UPDATE accounts SET identity_json=?, updated_ms=? WHERE id=?", (json.dumps(ident, ensure_ascii=False), self._clock(), id))
-            cols.pop("settings_json")
         ls = new_login_session_id()
         if secret and remember:                                                 # 再次勾「保存到保险库」
             ref = credential_ref(id)

@@ -103,16 +103,22 @@ export const useEventsStore = defineStore('events', () => {
     truncatedHandler = fn
   }
 
-  function pushAlert(p: AlertPayload): void {
+  function pushAlert(p: AlertPayload): boolean {
     const key = alertKey(p)
+    // 配额漂移保留在资源采样与事件账本中，控制台不将其列为告警。
+    if (p.code === 'POOL_CALIBRATION_DRIFT') {
+      alerts.value.delete(key)
+      return false
+    }
     if (p.state === 'resolved') {
       const prev = alerts.value.get(key)
       if (prev) alerts.value.set(key, { ...prev, ...p, state: 'resolved' })
-      return
+      return true
     }
     const prev = alerts.value.get(key)
     alerts.value.set(key, prev ? { ...prev, ...p, count: p.count ?? prev.count + 1 } : p)
     alerts.value = new Map(alerts.value)
+    return true
   }
 
   function dismissResolved(): void {
@@ -128,7 +134,7 @@ export const useEventsStore = defineStore('events', () => {
 
     const payload = ev.payload as Partial<AlertPayload> | undefined
     if ((ev.event === 'alert' || ev.event === 'mail' || ev.event === 'net' || ev.event === 'resource') && payload?.code) {
-      pushAlert(payload as AlertPayload)
+      if (!pushAlert(payload as AlertPayload)) return
     }
     for (const fn of handlers.get(ev.event) ?? []) fn(ev)
   }

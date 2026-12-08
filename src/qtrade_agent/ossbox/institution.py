@@ -10,6 +10,9 @@ from .institution_sync import InstitutionAccountSync
 from .xunjia_v22 import XunjiaV22Host
 from ..wechat_uplink import WechatUplinkPaused, wechat_uplink
 
+STOP_TIMEOUT_SECONDS = 125
+
+
 class _ActiveNativeAccounts:
     """Give the native port the same live source set as host reconciliation.
 
@@ -70,10 +73,29 @@ class InstitutionAccountHost(XunjiaV22Host):
         except WechatUplinkPaused:
             return
 
+    async def stop(self):
+        try:
+            await super().stop()
+        except asyncio.TimeoutError:
+            # The parent reports its bound to the caller; this task still owns the native worker.
+            worker=self._worker
+            if worker is None:raise
+            await asyncio.shield(worker)
+            await super().stop()
+
+    def _source_ready(self):
+        return self.owns_generation() and super()._source_ready()
+
     def permission(self, command):
-        return self.online_guard() and super().permission(command)
+        return self.online_guard() and self.claim_permitted(command) and super().permission(command)
+
+    def claim_permitted(self, command):
+        return True  # Replaced by the account registry on an institutional workbench.
     def _send(self, command):
+        from server.file_gateway_transport import require_collector_ready
+        require_collector_ready(self.owns_generation)
         if not self.online_guard():return {"status":"failed","evidence":"collector-account-offline"}
+        if not self.claim_permitted(command):return {"status":"cancelled","evidence":"account-selection-changed"}
         return super()._send(command)
 
 
@@ -90,7 +112,7 @@ class InstitutionCollectorHost(InstitutionAccountSync):
         self.root=Path(data_dir)/"institution-path-v1"/keys.institution_id/self.workbench
         self.publisher=SnapshotPublisher(self.root,keys,self.workbench,config["workbench_name"],self.client,clock=clock)
         self._factory=host_factory; self.hosts={}; self.active=False; self._tasks=[]; self._lease=None
-        self._stop_task=None
+        self._stop_task=None;self._starting=None;self._accounts_lock=asyncio.Lock()
         self._wake=asyncio.Event(); self._contacts_wake=asyncio.Event(); self.errors={}
         self.retention_errors={}
         self.last_directory_at=0; self.applied_revision=None
@@ -106,6 +128,9 @@ class InstitutionCollectorHost(InstitutionAccountSync):
         auth=GatewayAuth(secrets["key"],secrets["sm4_key"].encode("utf8"))
         config={**public,"auth":auth,"contract":CONTRACT}
         return cls(settings=settings,keys=InstitutionKeys.from_auth(auth),config=config,**kwargs)
+    def _running(self,lease):
+        return lease is not None and self._lease is lease and self.active
+
     def _make_host(self,row):
         if self._factory:return self._factory(row)
         from relay.gateway_paths import account_paths
@@ -135,7 +160,8 @@ class InstitutionCollectorHost(InstitutionAccountSync):
             for name in HOST_FILES:
                 (root/name).touch(mode=0o600,exist_ok=False)
         paths=account_paths(self.workbench,uid,channel=channel)
-        ledger_type, bridge_type, transport_type = ReceiverLedger, CollectorBridge, InstitutionTransport
+        from .institution_receiver import ClaimAwareReceiverLedger
+        ledger_type, bridge_type, transport_type = ClaimAwareReceiverLedger, CollectorBridge, InstitutionTransport
         if channel == "qidian":
             from .institution_receiver import QidianCollectorBridge, QidianReceiverLedger, QidianTransport
             ledger_type, bridge_type, transport_type = QidianReceiverLedger, QidianCollectorBridge, QidianTransport
@@ -149,18 +175,27 @@ class InstitutionCollectorHost(InstitutionAccountSync):
             adapter = WechatAccountTransport(*args, gate=gate, **options)
         else:
             adapter = transport_type(*args, **options)
-        adapter.manifest_handler=lambda data:self._sync_request(uid,data,channel=channel)
         accounts = _ActiveNativeAccounts(self.store, (row["id"], uid) if channel == "wechat" else None)
         port=InstitutionNativePort(binding=binding,store=accounts,bus=self.bus,loop=self.loop,clock=self.clock,account_id=row["id"],
                                    legacy_inbox_disabled=self.legacy_inbox_disabled,execution_permission=ledger.permission,
                                    identity_epoch=identity.get("epoch",0))
         bridge=bridge_type(ledger=ledger,adapters={"oss":adapter},native_send=port.native_send,native_reconcile=port.native_reconcile)
         host=InstitutionAccountHost(store=self.store,bus=self.bus,loop=self.loop,binding=binding,bridge=bridge,port=port,state_path=root/"host.sqlite3",legacy_inbox_disabled=self.legacy_inbox_disabled,media_provider=self.media_provider)
+        host.claim_permitted=lambda command:self.publisher.claims.permits(channel,uid,command.get("context_id"))
         if channel == "qidian":
             native_adapter = getattr(self.bus, "adapters", {}).get(channel)
             host.progress["private_atomic_commit"] = ("available" if getattr(native_adapter, "atomic_private_available", False)
                                                        else "unavailable")
-        host.online_guard=lambda:self.online(row["id"],uid)
+        host._load_intake_faults()
+        host._replay_ready=False
+        pair=(row["id"],uid);lease=self._lease
+        host.owns_generation=lambda:self._running(lease) and self.hosts.get(pair) is host
+        host.online_guard=lambda:host.owns_generation() and self.online(*pair)
+        ledger.context_permitted=lambda ctx:self.publisher.claims.permits(channel,uid,ctx)
+        adapter.manifest_handler=lambda data:self._sync_request(lease,pair,host,data)
+        adapter.ack_observer=lambda stamp:self.publisher.claims.touch_delivery_ack(channel,uid,now=stamp)
+        adapter.context_observer=lambda ctx,stamp:self.publisher.claims.touch_context(channel,uid,ctx,now=stamp)
+        adapter.consumer_observer=lambda cid,hid,stamp:self.publisher.claims.touch_consumer(cid,hid,now=stamp)
         host.uplink_gate = gate
         host.retention_owner=None
         try:
@@ -189,6 +224,7 @@ class InstitutionCollectorHost(InstitutionAccountSync):
             self.histories[(row["id"],uid)]=NativeHistoryPublisher(root/"native-history",self.history_provider(row),adapter,clock=self.clock)
         return host
     def observe(self, **event):
+        if not self._running(self._lease):return
         if event.get("channel") in ("qidian","wechat") and event.get("event")=="message":
             for pair,host in list(self.hosts.items()):
                 if pair[0]==event.get("account_id"):host.observe(**event)
@@ -224,61 +260,78 @@ class InstitutionCollectorHost(InstitutionAccountSync):
             # Capture has its own durable outbox; no receiver/control wakeups.
             if self.active:await asyncio.sleep(2)
     async def start(self):
-        if self.active:return
+        if self._lease is not None:
+            if not self.active:raise RuntimeError("COLLECTOR_STOP_IN_PROGRESS")
+            await asyncio.shield(self._starting)
+            return
         if not self.legacy_inbox_disabled():raise RuntimeError("legacy_xunjia_inbox_must_be_disabled")
         from server.receiver_ledger import account_lock
         lease=account_lock(self.root/"collector-worker",self.keys.binding(self.workbench,"directory"),blocking=False)
         lease.__enter__();self._lease=lease;self.active=True
+        self.settings.state="starting";self.errors.pop("shutdown",None)
         self._stop_task=None
-        try:
-            await self.reconcile_accounts()
-            self._wake.set();self._contacts_wake.set()
-            self._tasks=[asyncio.create_task(self._presence_loop(),name="institution-presence"),asyncio.create_task(self._contacts_loop(),name="institution-contacts")]
-            if self.history_provider is not None:self._tasks.append(asyncio.create_task(self._history_loop(),name="institution-native-history"))
-            if self.presence_provider is not None:self._tasks.append(asyncio.create_task(self._native_presence_loop(),name="institution-native-presence"))
-            import os
-            if os.environ.get("QTRADE_WECHAT_CAPTURE_GRANTS"):
-                from .capture import WechatCaptureCoordinator
-                self.capture=WechatCaptureCoordinator(self,refresher=self.capture_refresher)
-                self._tasks.append(asyncio.create_task(self._capture_loop(),name="institution-wechat-capture"))
-            saved=self.settings.saved();self.applied_revision=saved["revision"] if saved else None
-            self.settings.state="running";self.settings.applied_revision=self.applied_revision
+        self._starting=asyncio.create_task(self._begin(lease),name="institution-start")
+        try:await asyncio.shield(self._starting)
         except BaseException:
-            await self.stop();raise
+            if self._running(lease):await self.stop()
+            raise
+
+    async def _begin(self,lease):
+        await self.reconcile_accounts()
+        if not self._running(lease):raise RuntimeError("COLLECTOR_START_INTERRUPTED")
+        self._wake.set();self._contacts_wake.set()
+        self._tasks=[asyncio.create_task(self._presence_loop(),name="institution-presence"),asyncio.create_task(self._contacts_loop(),name="institution-contacts")]
+        if self.history_provider is not None:self._tasks.append(asyncio.create_task(self._history_loop(),name="institution-native-history"))
+        if self.presence_provider is not None:self._tasks.append(asyncio.create_task(self._native_presence_loop(),name="institution-native-presence"))
+        import os
+        if os.environ.get("QTRADE_WECHAT_CAPTURE_GRANTS"):
+            from .capture import WechatCaptureCoordinator
+            self.capture=WechatCaptureCoordinator(self,refresher=self.capture_refresher)
+            self._tasks.append(asyncio.create_task(self._capture_loop(),name="institution-wechat-capture"))
+        saved=self.settings.saved();self.applied_revision=saved["revision"] if saved else None
+        self.settings.state="running";self.settings.applied_revision=self.applied_revision
+
     async def stop(self):
+        lease=self._lease
+        if lease is None:return
+        self.active=False;self.settings.state="stopping"
+        self._wake.set();self._contacts_wake.set();self._history_wake.set();self._presence_wake.set()
         task=self._stop_task
         if task is None or (task.done() and (task.cancelled() or task.exception() is not None)):
-            task=self._stop_task=asyncio.create_task(self._stop(),name="institution-stop")
-        await asyncio.shield(task)
-    async def _stop(self):
-        self.active=False;self._wake.set();self._contacts_wake.set();self._history_wake.set();self._presence_wake.set()
-        if self._tasks:
-            await asyncio.wait_for(asyncio.shield(asyncio.gather(*self._tasks)),timeout=125)
-            self._tasks=[]
-        results=await asyncio.gather(*(host.stop() for host in list(self.hosts.values())),return_exceptions=True)
+            task=self._stop_task=asyncio.create_task(self._stop(lease),name="institution-stop")
+        try:await asyncio.wait_for(asyncio.shield(task),timeout=STOP_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            self.errors["shutdown"]="COLLECTOR_STOP_TIMEOUT"
+            raise
+
+    async def _stop(self,lease):
+        peers=tuple(self.hosts.values())
+        stops=asyncio.gather(*(host.stop() for host in peers),return_exceptions=True)
+        await asyncio.gather(self._starting,*self._tasks,return_exceptions=True)
+        results=list(await stops)
+        async with self._accounts_lock:
+            # Startup can finish after its first stop request. Wait for that worker too.
+            late=[host for host in self.hosts.values() if host not in peers or host._active]
+            results.extend(await asyncio.gather(*(host.stop() for host in late),return_exceptions=True))
         if any(isinstance(result,BaseException) for result in results):
             self.errors["shutdown"]="COLLECTOR_WORKER_STOP_FAILED"
             raise RuntimeError("COLLECTOR_WORKER_STOP_FAILED")
-        self.errors.pop("shutdown",None)
-        account_quiescent=getattr(self.bus,"account_quiescent",None)
-        if callable(account_quiescent):
-            while any(not account_quiescent(aid) for aid,_ in self.hosts):
+        if self.bus is not None:
+            while any(not self.bus.account_quiescent(aid) for aid,_ in self.hosts):
                 await asyncio.sleep(.05)
-        # A failed attempt that never acquired execution ownership has no
-        # offline publication obligation on its (possibly obsolete) gateway.
-        if self._lease is not None:
-            try:await asyncio.to_thread(self.publisher.directory,self.directory_rows())
-            except Exception:
-                self.errors["directory_shutdown"]="OFFLINE_SNAPSHOT_NOT_UPLOADED"
-                raise RuntimeError("OFFLINE_SNAPSHOT_NOT_UPLOADED") from None
-        self.errors.pop("directory_shutdown",None)
-        self.hosts.clear()
-        if self._lease:self._lease.__exit__(None,None,None);self._lease=None
+        try:await asyncio.to_thread(self.publisher.directory,self.directory_rows())
+        except Exception:
+            self.errors["directory_shutdown"]="OFFLINE_SNAPSHOT_NOT_UPLOADED"
+            raise RuntimeError("OFFLINE_SNAPSHOT_NOT_UPLOADED") from None
+        self.errors.pop("shutdown",None);self.errors.pop("directory_shutdown",None)
+        self.hosts.clear();self.histories.clear();self.presence.clear();self._identity_candidates.clear()
+        self.last_directory_at=0;self._tasks.clear();self._starting=None
+        lease.__exit__(None,None,None);self._lease=None
         self.settings.state="stopped"
     def status(self):
         current = {row["id"]: row for row in self.rows()}
         channels = {aid: row["channel"] for aid, row in current.items()}
-        return {"contract":self.config["contract"],"active":self.active,"workbench_id":self.workbench,
+        return {"contract":self.config["contract"],"active":self.active,"state":self.settings.state,"workbench_id":self.workbench,
                 "applied_revision":self.applied_revision,"last_directory_at":self.last_directory_at,
                 "account_workers":len(self.hosts),"errors":dict(self.errors),
                 "collector_progress":{aid:dict(getattr(host,"progress",{})) for (aid,_),host in self.hosts.items()},

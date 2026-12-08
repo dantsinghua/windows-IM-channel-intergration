@@ -15,7 +15,10 @@ from contextlib import nullcontext
 class QidianDelivery:
     # ------------------------------------------------------------------ 发送(06 §2.9.5 / 02 §2.2.3)
     async def _send(self, acct: Account, native_id: str, text: str) -> SendOutcome:
-        """搜索并打开目标会话 → 🔴 发送前强校验会话 → 输入 → 点发送 → **点完即返回**(确认走读库)。"""
+        """搜索并打开目标会话（打开时核对一次身份）→ 输入 → 点发送 → **点完即返回**(确认走读库)。
+
+        发送前不再进入资料卡。打开会话时已经核对过的窗口，点发送前只核对草稿仍在这个窗口里。
+        """
         if has_control_chars(text):
             return SendOutcome(False, reason="text_has_control_chars")             # R6-48 的入口判据,UI 层再守一次
         if not text:
@@ -24,28 +27,35 @@ class QidianDelivery:
             p = self.profile_for(acct)
         except ProfileError as e:
             return SendOutcome(False, reason=f"profile_unavailable:{e}")
-        with timing_span("qidian.prepare_ime", account_id=acct.id):
-            ime_ready = await self.ensure_ime(acct, p)
-        if not ime_ready:
-            return SendOutcome(False, reason="adbkeyboard_not_default")            # 输入法没就位就不许打字
-        strict = qidian_claim.current() is not None
-        draft_ticket = None
-        if strict and not callable(self.private_commit):
-            return SendOutcome(False, reason="private_atomic_commit_unavailable")
-        expect = self._expected_title(acct, native_id)
-        with timing_span("qidian.open_chat", account_id=acct.id):
-            opened = await self._open_chat(acct, p, native_id, expect)
-        if not opened.ok:
-            return opened
-        expect = opened.evidence.get("expect_title") or expect
-        private = not native_id.startswith("g_")
-        with timing_span("qidian.verify_before_input", account_id=acct.id):
-            if opened.evidence.get("private_input_window"):
-                gate1 = opened
-            elif private:
-                gate1 = await self._private_chat_action(acct, p, native_id, draft=None)
-            else:
-                gate1 = await self._assert_session(acct, p, native_id, expect, where="before_input")
+        try:
+            with timing_span("qidian.prepare_ime", account_id=acct.id):
+                ime_ready = await self.ensure_ime(acct, p)
+            if not ime_ready:
+                return SendOutcome(False, reason="adbkeyboard_not_default")            # 输入法没就位就不许打字
+            strict = qidian_claim.current() is not None
+            draft_ticket = None
+            typed_directly = False
+            if strict and not callable(self.private_commit) and not callable(getattr(self._adb, "shell_result", None)):
+                return SendOutcome(False, reason="private_checked_submit_unavailable")
+            expect = self._expected_title(acct, native_id)
+            with timing_span("qidian.open_chat", account_id=acct.id):
+                opened = await self._open_chat(acct, p, native_id, expect)
+            if not opened.ok:
+                return opened
+            expect = opened.evidence.get("expect_title") or expect
+            private = not native_id.startswith("g_")
+            with timing_span("qidian.verify_before_input", account_id=acct.id):
+                if opened.evidence.get("private_input_window"):
+                    gate1 = opened
+                elif private:
+                    gate1 = await self._private_chat_action(acct, p, native_id, draft=None)
+                else:
+                    gate1 = await self._assert_session(acct, p, native_id, expect, where="before_input")
+        except (NativePermissionChanged, WriterChanged):
+            raise
+        except RuntimeError as e:
+            e.native_action_attempted = False
+            raise
         if not gate1.ok:
             return gate1                                                           # 闸门1:不是目标会话,连字都不打
         with timing_span("qidian.input_text", account_id=acct.id):
@@ -72,7 +82,11 @@ class QidianDelivery:
                 if not draft_ticket:
                     return SendOutcome(False, reason="private_conditional_draft_not_owned_check_draft")
             else:
+                if strict:
+                    check_writer()
+                    require_native_permission()
                 await self._input_text(acct, p, text)
+                typed_directly = strict and private and not callable(self.private_commit)
         if p.verify_input and not private:
             with timing_span("qidian.verify_input", account_id=acct.id):
                 back = await self._read_input(acct, p)
@@ -87,25 +101,33 @@ class QidianDelivery:
                 return SendOutcome(False, reason="input_readback_mismatch", evidence={"trace": trace})
         with timing_span("qidian.verify_before_send", account_id=acct.id):
             if private:
-                # Returning from native settings can recreate the editor. Read the
-                # actual draft and tap send on that same verified chat snapshot.
-                # After dispatch, losing the response is ambiguous. Only an explicit
-                # pre-dispatch rejection may attempt a conditional cleanup.
+                # 打开会话时已核对过身份。这里留在当前聊天窗口，回读草稿后点发送，不再进资料卡。
+                # 点发送之后丢失回执是不确定的，只有点发送之前的明确拒绝才可以清草稿。
                 try:
                     result = await self._private_chat_action(acct, p, native_id, draft=text,
-                                                             reuse_window=window if strict else "")
+                                                             reuse_window=window, prove_identity=False)
                 except NativePermissionChanged:
                     if not strict:
                         raise
                     result = SendOutcome(False, reason="xunjia_native_permission_changed")
                 if strict and not result.ok:
+                    same_window = await self._private_window(acct, p, "private_chat") == window
                     clear = getattr(self.private_commit, "clear_if_owned", None)
-                    if draft_ticket and callable(clear) and await self._private_window(acct, p, "private_chat") == window:
+                    cleaned = False
+                    if same_window and draft_ticket and callable(clear):
                         check_writer()
                         cleaned = await drain(clear(acct, window=window, text=text, trace_id=qidian_claim.current().trace_id,
-                                                    ticket=draft_ticket))
-                        if cleaned is True:
-                            return result
+                                                    ticket=draft_ticket)) is True
+                    elif same_window and typed_directly:
+                        nodes = await self._dump(acct, p)
+                        editor = self._private_node(nodes, p, "chat_input")
+                        back = editor.text if editor is not None and editor.has_text else None
+                        if back is not None and attr_normalize(back) == attr_normalize(text):
+                            check_writer()
+                            await self._clear_text(acct, p)
+                            cleaned = True
+                    if cleaned:
+                        return result
                     return SendOutcome(False, reason=result.reason + ":check_draft", evidence=result.evidence)
                 return SendOutcome(True, evidence={"native_id": native_id, "title": expect, **result.evidence}) if result.ok else result
             gate2 = await self._assert_session(acct, p, native_id, expect, where="before_send")
@@ -135,7 +157,8 @@ class QidianDelivery:
         return None
 
     async def _private_chat_action(self, acct: Account, p: Profile, native_id: str,
-                                   *, draft: Optional[str], reuse_window: str = "") -> SendOutcome:
+                                   *, draft: Optional[str], reuse_window: str = "",
+                                   prove_identity: bool = True) -> SendOutcome:
         """Bind this action to the current chat's profile, then restore that exact chat window."""
         where = "before_input" if draft is None else "before_send"
         failed = SendOutcome(False, reason="private_identity_unverified", evidence={"where": where})
@@ -208,20 +231,21 @@ class QidianDelivery:
                         await self._sleep(0.2)
             return False
 
-        nodes = await snapshot("private_chat", chat, is_chat, attempts=1 if reuse_window else 2)
-        button = self._private_node(nodes, p, "private_settings_button", button=True)
-        if button is None:
-            failed.evidence["returned"] = await self._private_window(acct, p, "private_chat") == chat
-            return failed
-        await self._tap(acct, *button.center, p)
-        try:
-            matched = await read_peer()
-        except (ValueError, TimeoutError):
-            matched = False
-        returned = await restore(after_proof=matched)
-        if not matched or not returned:
-            failed.evidence["returned"] = returned
-            return failed
+        if prove_identity:
+            nodes = await snapshot("private_chat", chat, is_chat, attempts=1 if reuse_window else 2)
+            button = self._private_node(nodes, p, "private_settings_button", button=True)
+            if button is None:
+                failed.evidence["returned"] = await self._private_window(acct, p, "private_chat") == chat
+                return failed
+            await self._tap(acct, *button.center, p)
+            try:
+                matched = await read_peer()
+            except (ValueError, TimeoutError):
+                matched = False
+            returned = await restore(after_proof=matched)
+            if not matched or not returned:
+                failed.evidence["returned"] = returned
+                return failed
         verify = timing_span("qidian.verify_input", account_id=acct.id) if draft is not None else nullcontext()
         with verify:
             nodes = await snapshot("private_chat", chat, is_chat)
@@ -244,7 +268,7 @@ class QidianDelivery:
             with timing_span("qidian.tap_send", account_id=acct.id):
                 require_native_permission()
                 check_writer()
-                if strict is not None:
+                if strict is not None and callable(self.private_commit):
                     def authorize():
                         check_writer()
                         require_native_permission()
@@ -265,4 +289,6 @@ class QidianDelivery:
                                                        "action_occurred_at":receipt.get("occurred_at")})
                 if not await self._tap_private_send(acct, chat, send):
                     return SendOutcome(False, reason="private_chat_changed", evidence={"where": where})
+                return SendOutcome(True, evidence={"native_id": native_id, "window": chat,
+                                                   "action_tapped_at": self._clock() / 1000})
         return SendOutcome(True, evidence={"native_id": native_id, "window": chat})

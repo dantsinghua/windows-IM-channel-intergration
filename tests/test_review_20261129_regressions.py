@@ -203,12 +203,12 @@ async def test_websocket_close_retries_the_same_handle_after_failure(monkeypatch
     assert calls == ["close", "close"]
 
 
-def make_host(app, root, *, clock=None, uploads=None):
+def make_started_host(app, root, leased_collector, *, clock=None, uploads=None):
     from relay.file_gateway import GatewayAuth
     from relay.gateway_paths import InstitutionKeys
 
     keys = InstitutionKeys.from_auth(GatewayAuth("fixture-only", b"abcdef0123456789"))
-    return InstitutionCollectorHost(
+    host = InstitutionCollectorHost(
         store=app.store, bus=app.bus, loop=asyncio.get_running_loop(), keys=keys,
         config={"workbench_name": "Fixture Station"}, settings=app.collector_reporting_settings,
         data_dir=root, legacy_inbox_disabled=lambda: True, friends_provider=app._xunjia_institution_friends,
@@ -216,16 +216,27 @@ def make_host(app, root, *, clock=None, uploads=None):
         client_factory=lambda path: SimpleNamespace(upload=lambda name, blob: uploads.append(blob)),
         **({"clock": clock} if clock else {}),
     )
+    leased_collector(host)
+    host._starting = asyncio.get_running_loop().create_future()
+    host._starting.set_result(None)
+    return host
 
 
 @pytest.mark.asyncio
-async def test_offline_publish_retries_in_same_managed_shutdown(tmp_path, monkeypatch):
+async def test_offline_publish_retries_in_same_managed_shutdown(tmp_path, monkeypatch, leased_collector):
     app = make_agent(tmp_path)
-    host = app.xunjia_v22_host = make_host(app, tmp_path)
+    host = app.xunjia_v22_host = make_started_host(app, tmp_path, leased_collector)
     loop = asyncio.get_running_loop()
     first_failure, retry_started = asyncio.Event(), asyncio.Event()
     release, leases = threading.Event(), []
-    host._lease = SimpleNamespace(__exit__=lambda *args: leases.append("released"))
+    leave = host._lease.__exit__
+
+    def release_lease(*args):
+        result = leave(*args)
+        leases.append("released")
+        return result
+
+    monkeypatch.setattr(host._lease, "__exit__", release_lease)
     attempts = []
 
     def publish(rows):
@@ -264,7 +275,7 @@ async def test_offline_publish_retries_in_same_managed_shutdown(tmp_path, monkey
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("broken", [{"ok": True}, {"data": [{"nickname": "Fixture"}]}, {"data": "bad"}])
-async def test_wechat_bad_directory_keeps_last_publication_and_pending_generation(tmp_path, broken):
+async def test_wechat_bad_directory_keeps_last_publication_and_pending_generation(tmp_path, broken, leased_collector):
     from relay.protocol import Codec
 
     clock = [1700000000.0]
@@ -283,8 +294,7 @@ async def test_wechat_bad_directory_keeps_last_publication_and_pending_generatio
     app = make_agent(tmp_path, transport=transport)
     app.store.ensure_account("wx01", "wechat", state="running", self_uid="fixture-native")
     uploads = []
-    host = app.xunjia_v22_host = make_host(app, tmp_path, clock=lambda: clock[0], uploads=uploads)
-    host.active = True
+    host = app.xunjia_v22_host = make_started_host(app, tmp_path, leased_collector, clock=lambda: clock[0], uploads=uploads)
     publisher = host.publisher
     key = publisher.account_key("fixture-native", "wechat")
     codec = Codec(host.keys.binding(host.workbench, "fixture-native", channel="wechat"), clock=lambda: clock[0])

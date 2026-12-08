@@ -1,0 +1,23 @@
+[Unit]
+Description=VM-LAN Qidian loopback ADB server
+After=network.target
+StartLimitIntervalSec=180
+StartLimitBurst=3
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=qtrade-vmlan-adb
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/qtrade-vmlan-adb
+Environment=ADB_LOCAL_TRANSPORT_MAX_PORT=5553
+PrivateDevices=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+LimitCORE=0
+ExecStart=/usr/bin/adb -P 16000 nodaemon server
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -8,6 +8,7 @@ import { useResourcesStore } from '@/stores/resources'
 import { useAccountsStore } from '@/stores/accounts'
 import { resourcesApi } from '@/api/client'
 import JobProgress from '@/components/JobProgress.vue'
+import ResourceCalibration from './ResourceCalibration.vue'
 import PageState from '@/components/PageState.vue'
 import { CHANNEL_TEXT } from '@/i18n/zh-CN/codes'
 import type { Job } from '@/api/types'
@@ -15,13 +16,15 @@ import type { Job } from '@/api/types'
 const router = useRouter()
 const route = useRoute()
 const cleanupSection = ref<HTMLElement | null>(null)
-let cleanupLinkHandled = false
-async function revealCleanup(): Promise<void> {
+const calibrationSection = ref<HTMLElement | null>(null)
+let sectionLinkHandled = false
+async function revealSection(): Promise<void> {
   await nextTick()
-  if (route.query.section !== 'cleanup' || !cleanupSection.value || cleanupLinkHandled) return
-  cleanupLinkHandled = true
-  cleanupSection.value.scrollIntoView({ block: 'center', behavior: 'auto' })
-  cleanupSection.value.focus({ preventScroll: true })
+  const section = route.query.section === 'cleanup' ? cleanupSection.value : route.query.section === 'calibrate' ? calibrationSection.value : null
+  if (!section || sectionLinkHandled) return
+  sectionLinkHandled = true
+  section.scrollIntoView({ block: 'center', behavior: 'auto' })
+  section.focus({ preventScroll: true })
 }
 const store = useResourcesStore()
 const accounts = useAccountsStore()
@@ -77,9 +80,9 @@ function onCleanupDone(job: Job): void {
   cleanupJob.value = null
   void refresh()
 }
-watch(() => route.query.section, () => { cleanupLinkHandled = false; void revealCleanup() })
-watch(cleanupSection, () => { void revealCleanup() })
-onMounted(() => { void revealCleanup(); void refresh(); if (!accounts.items.length) void accounts.loadFirst(); tick = setInterval(() => { now.value = Date.now() }, 1000) })
+watch(() => route.query.section, () => { sectionLinkHandled = false; void revealSection() })
+watch([cleanupSection, calibrationSection], revealSection)
+onMounted(() => { void revealSection(); void refresh(); if (!accounts.items.length) void accounts.loadFirst(); tick = setInterval(() => { now.value = Date.now() }, 1000) })
 onUnmounted(() => { if (tick) clearInterval(tick) })
 </script>
 
@@ -109,6 +112,7 @@ onUnmounted(() => { if (tick) clearInterval(tick) })
           <a-button block :data-testid="T.actionOpenEnv" @click="router.push('/env')">查看系统环境 ↗</a-button>
         </section>
       </div>
+      <section ref="calibrationSection" class="qt-card resource-panel" tabindex="-1" aria-label="资源校准"><ResourceCalibration /></section>
       <section class="qt-card resource-panel disk-panel">
         <header class="section-heading"><div><div class="qt-eyebrow">DEPLOYMENT STORAGE</div><h2>部署分区</h2></div><span class="soft-tag" :class="'level-' + (disk?.level ?? 'unknown')" :data-testid="T.diskWatermark">{{ levelText(disk?.level) }}</span></header>
         <p v-if="diskError" class="qt-small qt-warn">{{ diskErrorText(diskError) }}</p>

@@ -4,11 +4,13 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import defaultdict, deque
+from contextlib import ExitStack
 from dataclasses import replace
 from types import SimpleNamespace
 
 from relay.gateway_paths import CONTRACT, InstitutionKeys
 from relay.protocol import Codec, digest, envelope
+from server.receiver_ledger import account_lock
 
 from qtrade_agent.bus.bus import Bus
 from qtrade_agent.config import AgentConfig
@@ -84,25 +86,37 @@ class Lab:
             client_factory=lambda path: self.queues.setdefault(path, Queue(path)))
         # Use the same composition root as reconcile_accounts. Drive run_once explicitly
         # so a periodic task cannot race deliberate crash and clock boundaries.
+        self.locks = ExitStack()
+        directory = self.keys.binding(self.owner.workbench, "directory")
+        self.owner._lease = account_lock(self.owner.root / "collector-worker", directory, blocking=False)
+        self.locks.enter_context(self.owner._lease)
+        self.owner.active = True
         self.host = self.owner._make_host(self.store.get_account(self.slot))
         self.owner.hosts[(self.slot, UID)] = self.host
-        self.owner.active = self.host._active = True
+        self.host._active = True
+        self.host._replay()
         self.bridge, self.ledger, self.port = self.host.bridge, self.host.ledger, self.host.port
         self.tx = self.bridge.adapters["oss"]
         self.binding = self.ledger.binding
         self.codec = Codec(self.binding, clock=self.clock)
 
     async def close(self):
-        await self.host.stop()
-        await self.bus.close()
-        self.store.close()
+        try:
+            await self.host.stop()
+            await self.bus.close()
+            self.store.close()
+        finally:
+            self.owner.active = False
+            self.owner._lease = None
+            self.locks.close()
 
     async def reopen(self):
         await self.close()
         self.open()
 
     def command(self, key, *, peer=PEER, text=BODY, lifetime=120, **options):
-        data = dict(command_id=key, peer_id=peer, text=text, account_uid=UID, owner_user_id=self.binding.owner_user_id,
+        data = dict(command_id=key, kind="send_text", op="send_text", peer_id=peer, text=text,
+                    account_uid=UID, owner_user_id=self.binding.owner_user_id,
                     workbench_id=self.binding.workbench_id, business_version="2.2", source_watermark=0,
                     account_epoch=0, content_hash=digest(text), transport="oss", control_version=1,
                     expires_at=self.clock()+lifetime)

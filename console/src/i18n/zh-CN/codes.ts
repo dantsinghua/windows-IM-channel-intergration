@@ -90,6 +90,7 @@ export const MAIL_BANNER_CODES = [
 export const HINT_ACTIONS: Record<string, string> = {
   wsl_restart_when_convenient: '方便时重启 WSL',
   open_env: '去环境页',
+  open_logs: '查看系统日志',
   wechat_reinstall_bundled: '用随包版本重装微信',
   fix_firewall: '修复防火墙规则',
   calibrate: '去资源页校准',

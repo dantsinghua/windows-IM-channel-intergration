@@ -202,13 +202,11 @@ async def test_legacy_card_title_still_sends_without_search_or_store_alias():
     assert adb.sent == [BODY]
 
 
-async def test_verified_search_alias_does_not_bypass_second_session_guard():
+async def test_verified_search_alias_sends_without_a_second_card_check():
     ui, adb = make_ui(after_input_uid="876543210", after_input_name=DECOY)
 
     outcome = await ui.send(acct(), UID, BODY)
 
-    assert not outcome.ok
-    assert outcome.reason in {"session_mismatch", "private_identity_unverified"}
-    assert outcome.evidence["where"] == "before_send"
+    assert outcome.ok, outcome
     assert adb.typed == [UID, BODY]
-    assert adb.sent == []
+    assert adb.sent == [BODY]

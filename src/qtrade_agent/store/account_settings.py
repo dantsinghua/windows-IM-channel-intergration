@@ -79,27 +79,38 @@ class AccountSettings:
             return c.execute("UPDATE settings SET value_json=?, updated_ms=?, updated_by=? WHERE key=? AND value_json=?",
                             (json.dumps(value, ensure_ascii=False), now, actor, key, old_json)).rowcount == 1
 
+    @staticmethod
+    def _recovery_budget(con, key, now_ms, maximum, cooldown_ms):
+        if not key.startswith("recovery.") or type(maximum) is not int or not 0 <= maximum <= 1000:
+            raise ValueError("Invalid recovery budget")
+        row = con.execute("SELECT value_json FROM settings WHERE key=?", (key,)).fetchone()
+        try:
+            history = json.loads(row[0]) if row else []
+            if not isinstance(history, list) or len(history) > 1000 or any(type(t) is not int or t < 0 for t in history):
+                raise ValueError("Invalid history")
+        except (ValueError, TypeError):
+            return [], "recovery_budget_invalid"
+        history = sorted(t for t in history if now_ms - t < 3_600_000)
+        if len(history) >= maximum:
+            return history, "recovery_budget_exhausted"
+        if history and now_ms - history[-1] < cooldown_ms:
+            return history, "recovery_cooldown"
+        return history, ""
+
+    def recovery_attempt_available(self, key: str, *, now_ms: int, maximum: int, cooldown_ms: int = 60_000) -> bool:
+        _, reason = self._recovery_budget(self.con, key, now_ms, maximum, cooldown_ms)
+        return not reason
+
     def reserve_recovery_attempt(self, key: str, *, now_ms: int, maximum: int, cooldown_ms: int = 60_000) -> dict:
         """Atomically reserve a disruptive attempt before performing any side effect.
 
         Failed attempts count. A process restart or healthy probe does not reset the
         rolling hour. Corrupt/future budget data never silently grants a new quota.
         """
-        if not key.startswith("recovery.") or type(maximum) is not int or not 0 <= maximum <= 1000:
-            raise ValueError("Invalid recovery budget")
         with self._tx() as con:
-            row = con.execute("SELECT value_json FROM settings WHERE key=?", (key,)).fetchone()
-            try:
-                history = json.loads(row[0]) if row else []
-                if not isinstance(history, list) or len(history) > 1000 or any(type(t) is not int or t < 0 for t in history):
-                    raise ValueError("Invalid history")
-            except (ValueError, TypeError):
-                return {"allowed": False, "reason": "recovery_budget_invalid", "attempts": 0}
-            history = sorted(t for t in history if now_ms - t < 3_600_000)
-            if len(history) >= maximum:
-                return {"allowed": False, "reason": "recovery_budget_exhausted", "attempts": len(history)}
-            if history and now_ms - history[-1] < cooldown_ms:
-                return {"allowed": False, "reason": "recovery_cooldown", "attempts": len(history)}
+            history, reason = self._recovery_budget(con, key, now_ms, maximum, cooldown_ms)
+            if reason:
+                return {"allowed": False, "reason": reason, "attempts": len(history)}
             history.append(now_ms)
             self._write_setting(con, key, json.dumps(history), now_ms, 'system:recovery')
             return {"allowed": True, "reason": "", "attempts": len(history)}

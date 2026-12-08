@@ -130,8 +130,11 @@ class CommandExecution:
                     job.native_inflight = False
                     if job.done.done():
                         self._jobs.pop(cmd.trace_id, None)
-            if bus.qidian_claim.trusted(cmd) and res.data.get("action_native_id") is not None:
-                self.store.record_qidian_action(cmd.trace_id, res.data["action_native_id"], res.data["action_occurred_at"])
+            if bus.qidian_claim.trusted(cmd):
+                if res.data.get("action_native_id") is not None:
+                    self.store.record_qidian_action(cmd.trace_id, res.data["action_native_id"], res.data["action_occurred_at"])
+                elif res.data.get("action_tapped_at") is not None:
+                    self.store.record_qidian_tap(cmd.trace_id, res.data["action_tapped_at"])
             if (acct.channel == "wechat" and res.source == "chatlog"
                     and isinstance(res.data.get("ext_msg_id"), str) and res.data["ext_msg_id"]):
                 job.native_ext_msg_id = res.data["ext_msg_id"]

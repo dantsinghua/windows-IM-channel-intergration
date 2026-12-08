@@ -337,10 +337,25 @@ class UserAgent(SessionLifecycle):
     async def _wechat_read(self, p: dict[str, Any]) -> Any:
         return await self._wx().read(talker=p.get("talker"), since_seq=p.get("since_seq"), limit=p.get("limit"))
 
+    @staticmethod
+    def _sniff_image_mime(raw: bytes) -> str:
+        if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png"
+        if raw.startswith(b"\xff\xd8\xff"):
+            return "image/jpeg"
+        if raw.startswith((b"GIF87a", b"GIF89a")):
+            return "image/gif"
+        if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+            return "image/webp"
+        if raw.startswith(b"BM"):
+            return "image/bmp"
+        return "image/jpeg"
+
     async def _wechat_media(self, p: dict[str, Any]) -> Any:
         """截图/媒体走 base64 装进一帧;单帧 ≤ ``[ipc] max_frame_kb``(02 §2.4.1),超限由 ``FakePipeConn``/真管道拒。"""
-        raw = await self._wx().media(str(p.get("key") or ""))
-        return {"b64": base64.b64encode(raw).decode("ascii"), "content_type": "image/jpeg"}
+        raw, quality = await self._wx().media_resource(str(p.get("key") or ""))
+        return {"b64": base64.b64encode(raw).decode("ascii"),
+                "content_type": self._sniff_image_mime(raw), "quality": quality}
 
     async def _wechat_sessions(self, p: dict[str, Any]) -> Any:
         return {"sessions": await self._wx().sessions(keyword=p.get("keyword"), limit=int(p.get("limit") or 100))}

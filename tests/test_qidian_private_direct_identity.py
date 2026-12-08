@@ -268,6 +268,9 @@ class PrivateDevice:
                 self.chat_token = "ccc3"
         elif cmd == "am broadcast -a ADB_CLEAR_TEXT":
             assert self.page in {"search", "chat"}
+            if self.page == "chat" and self.draft:
+                self.draft = ""
+                self.events.append("clear")
         elif cmd.startswith("am broadcast -a ADB_INPUT_B64 --es msg "):
             value = base64.b64decode(cmd.split()[-1]).decode()
             if self.page == "search":
@@ -387,13 +390,12 @@ def install_static_navigation(adb, *, peer_uid=None):
 
 
 @pytest.mark.parametrize("card", ["web", "standard"])
-async def test_direct_result_verifies_current_profile_before_each_action(card):
+async def test_direct_result_verifies_profile_once_then_sends_without_reopening_card(card):
     device = PrivateDevice(card=card)
     assert (await send_with(device)).ok
     assert device.query == TARGET and device.draft == DRAFT
     assert device.events == [
-        "search_focus", "card", "back:settings", "back:chat", "focus", "draft",
-        "card", "back:settings", "back:chat", "send",
+        "search_focus", "card", "back:settings", "back:chat", "focus", "draft", "send",
     ]
 
 
@@ -418,11 +420,11 @@ async def test_unverified_browser_header_or_return_window_blocks_input(changes):
     assert not {"focus", "draft", "send"}.intersection(device.events)
 
 
-async def test_identity_changes_between_draft_and_send():
+async def test_later_card_number_is_not_consulted_after_the_chat_is_open():
     device = PrivateDevice(second=OTHER)
-    assert not (await send_with(device)).ok
-    assert device.visits == 2
-    assert "draft" in device.events and "send" not in device.events
+    assert (await send_with(device)).ok
+    assert device.visits == 1
+    assert device.events.count("send") == 1
 
 
 @pytest.mark.parametrize("activity", [ACTIVITY["chat"], ACTIVITY["home"]])
@@ -430,13 +432,13 @@ async def test_proven_existing_private_conversation_skips_search(activity):
     device = PrivateDevice(start="chat", chat_activity=activity)
     assert (await send_with(device)).ok
     assert device.query == "" and device.launches == 0
-    assert device.visits == 2 and device.events.count("send") == 1
+    assert device.visits == 1 and device.events.count("send") == 1
 
 
 async def test_search_can_still_enter_chat_via_standard_profile():
     device = PrivateDevice(landing="standard", card="standard")
     assert (await send_with(device)).ok
-    assert device.query == TARGET and device.visits == 2
+    assert device.query == TARGET and device.visits == 1
     assert device.events.count("send") == 1
 
 
@@ -476,8 +478,20 @@ async def test_device_checks_full_window_on_last_tap(window):
     result = await send_with(device)
     assert not result.ok and result.reason == "private_chat_changed"
     assert result.evidence["where"] == "before_send"
-    assert device.conditional_attempts == 1 and device.visits == 2
+    assert device.conditional_attempts == 1 and device.visits == 1
     assert device.events.count("draft") == 1 and "send" not in device.events
+
+
+async def test_strict_send_clears_a_directly_typed_draft_when_the_tap_is_refused(monkeypatch):
+    monkeypatch.setattr(
+        "qtrade_agent.adapters.qidian.ui_delivery.qidian_claim.current",
+        lambda: SimpleNamespace(trace_id="t-draft"),
+    )
+    device = PrivateDevice(start="chat")
+    device.focus_at_tap = "mCurrentFocus=Window{zzz9 u0 " + PACKAGE + "/" + ACTIVITY["home"] + "}"
+    result = await send_with(device)
+    assert not result.ok and result.reason == "private_chat_changed"
+    assert device.draft == "" and "clear" in device.events and "send" not in device.events
 
 
 async def test_lost_ack_after_tap_remains_unknown_without_retry():

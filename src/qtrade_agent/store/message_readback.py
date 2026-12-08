@@ -60,17 +60,15 @@ class MessageReadback:
                 verify_plan(c, plan)
             record_key = "wechat.readback." + trace_id
             if readback_record is not None:
-                if not isinstance(readback_record, dict):
+                if not isinstance(readback_record, dict) or readback_record.get("status") != "pending":
                     return None
                 try:
-                    expected_json = json.dumps(readback_record, ensure_ascii=False)
-                    snapshot = json.loads(expected_json)
+                    snapshot = json.loads(json.dumps(readback_record, ensure_ascii=False))
+                    persisted = c.execute("SELECT value_json FROM settings WHERE key=?", (record_key,)).fetchone()
+                    persisted_obj = json.loads(persisted["value_json"]) if persisted is not None else None
                 except (TypeError, ValueError):
                     return None
-                if snapshot.get("status") != "pending":
-                    return None
-                persisted = c.execute("SELECT value_json FROM settings WHERE key=?", (record_key,)).fetchone()
-                if persisted is None or persisted["value_json"] != expected_json:
+                if not isinstance(persisted_obj, dict) or persisted_obj != snapshot:
                     return None
                 confirmed_json = json.dumps({**snapshot, "status": "confirmed"}, ensure_ascii=False)
             def mark_confirmed():

@@ -143,10 +143,11 @@ def test_no_active_source_remains_offline_without_deleting_directory_rows():
     assert entry['online'] is False and entry['capabilities'] == [] and rows == before
 
 
-def test_migration_retires_old_consumer_before_starting_new_same_uid_host():
+def test_migration_retires_old_consumer_before_starting_new_same_uid_host(leased_collector):
     rows = [{**account(), 'state': 'stopped'}, account('qd02', UID_A, 'synthetic-new-device', 'synthetic-new-container')]
     before = deepcopy(rows)
     host = collector_directory(rows)
+    leased_collector(host)
     events = []
     class AccountHost:
         _active = True
@@ -169,11 +170,12 @@ def test_migration_retires_old_consumer_before_starting_new_same_uid_host():
     assert ('qd02', UID_A) in host.hosts and rows == before
 
 
-def test_failed_old_host_stop_remains_tracked_blocks_same_uid_but_allows_other_uid():
+def test_failed_old_host_stop_remains_tracked_blocks_same_uid_but_allows_other_uid(leased_collector):
     rows = [{**account(), 'state': 'stopped'}, account('qd02', UID_A, 'synthetic-new-device', 'synthetic-new-container'),
             account('qd03', UID_B, 'synthetic-other-device', 'synthetic-other-container')]
     before = deepcopy(rows)
     host = collector_directory(rows)
+    leased_collector(host)
     events = []
     class Consumer:
         _active = True
@@ -202,11 +204,12 @@ def test_failed_old_host_stop_remains_tracked_blocks_same_uid_but_allows_other_u
     assert rows == before
 
 
-def test_conflicting_active_hosts_retire_without_deleting_unknown_ledger_or_other_uid(tmp_path):
+def test_conflicting_active_hosts_retire_without_deleting_unknown_ledger_or_other_uid(tmp_path, leased_collector):
     rows = [account(), account('qd02', UID_A, 'synthetic-second-device', 'synthetic-second-container'),
             account('qd03', UID_B, 'synthetic-other-device', 'synthetic-other-container')]
     before = deepcopy(rows)
     host = collector_directory(rows)
+    leased_collector(host)
     events = []
     class Consumer:
         _active = True

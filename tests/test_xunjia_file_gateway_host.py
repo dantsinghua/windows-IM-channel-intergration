@@ -28,8 +28,9 @@ def assemble(tmp_path, *, same_queue=False):
         if channel == "qidian" else []
     )
     bus = SimpleNamespace(supports_xunjia_v22_guard=True)
+    store.native_identity = lambda account_id: {}
     port = QTradeNativePort(binding=binding, store=store, bus=bus, loop=asyncio.get_running_loop(),
-        legacy_inbox_disabled=lambda: True, execution_permission=ledger.permission)
+        legacy_inbox_disabled=lambda: True, execution_permission=ledger.permission, identity_epoch=store.native_identity(binding.account_uid).get("epoch", 0))
     bridge = CollectorBridge(ledger=ledger, adapters={'oss': carrier},
         native_send=port.native_send, native_reconcile=port.native_reconcile)
     return XunjiaV22Host(store=store, bus=bus, loop=asyncio.get_running_loop(), binding=binding,
@@ -42,7 +43,7 @@ def test_current_carrier_keeps_inactive_native_guard_closed(tmp_path):
         carrier = host.bridge.adapters['oss']
         assert carrier.role == 'collector'
         assert carrier.inbound.queue_identity != carrier.outbound.queue_identity
-        with pytest.raises(TransportUnavailable, match='DIRECT_OSS_RETIRED_USE_FILE_GATEWAY'):
+        with pytest.raises(TypeError, match="object_store"):
             CollectorBridge(ledger=host.ledger, adapters=host.bridge.adapters,
                             native_send=host.port.native_send,
                             native_reconcile=host.port.native_reconcile, object_store=object())
@@ -66,7 +67,7 @@ def test_current_carrier_rejects_shared_fifo(tmp_path):
 
 
 def command_for(host, command_id='synthetic-command'):
-    return {'owner_user_id': host.binding.owner_user_id,
+    return {"kind": "send_text", "op": "send_text", "account_epoch": host.port.identity_epoch, 'owner_user_id': host.binding.owner_user_id,
             'account_uid': host.binding.account_uid, 'workbench_id': host.binding.workbench_id,
             'command_id': command_id, 'peer_id': 'synthetic-peer',
             'text': 'synthetic offline text', 'content_hash': digest('synthetic offline text'),

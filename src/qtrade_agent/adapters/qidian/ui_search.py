@@ -73,7 +73,8 @@ class QidianSearch:
         except (ValueError, TimeoutError):
             return failed
 
-    async def _open_contacts_search(self, acct: Account, p: Profile) -> bool:
+    async def _open_contacts_search(self, acct: Account, p: Profile,
+                                    before: tuple[str, str], nodes: list[Node]) -> bool:
         """The verified messages page has no search field in Qidian 6.9.7.
 
         Navigate via the uniquely identified contacts tab, then verify its title
@@ -88,13 +89,15 @@ class QidianSearch:
                     and n.bounds[0] >= 0 and n.bounds[1] >= 0
                     and n.bounds[2] > n.bounds[0] and n.bounds[3] > n.bounds[1]]
         try:
-            before = await self._foreground(acct)
             if before[0] != p.package or not re.search(p.activities["main"], before[1]):
                 return False
-            nodes = await self._dump(acct, p)
+            if not nodes:
+                nodes = await self._dump(acct, p)
             tabs = exact(nodes, "contacts_tab")
-            if (len(tabs) != 1 or len(exact(nodes, "messages_title")) != 1
-                    or find_node(nodes, p.anchor("main_marker")) is None
+            on_messages_home = (len(exact(nodes, "messages_title")) == 1
+                                and find_node(nodes, p.anchor("main_marker")) is not None)
+            on_tabbed_home = len(exact(nodes, "messages_tab")) == 1
+            if (len(tabs) != 1 or not (on_messages_home or on_tabbed_home)
                     or find_node(nodes, p.anchor("chat_input")) is not None
                     or await self._foreground(acct) != before):
                 return False
@@ -143,7 +146,7 @@ class QidianSearch:
                             or any(word in blob for words in p.markers.values() for word in words)):
                         return False
                     if before == after and (await self._tap_anchor(acct, p, "search_entry", nodes)
-                                            or await self._open_contacts_search(acct, p)):
+                                            or await self._open_contacts_search(acct, p, before, nodes)):
                         return True
                     remaining = (deadline - self._clock()) / 1000
                     if remaining <= 0:
@@ -179,8 +182,12 @@ class QidianSearch:
         if not prepared.ok:
             return prepared
         with timing_span("qidian.open_chat.search_entry", account_id=acct.id):
-            if (not await self._tap_anchor(acct, p, "search_entry")
-                    and not await self._open_contacts_search(acct, p)):
+            before = await self._foreground(acct)
+            nodes = await self._optional_nodes(acct, p)
+            if before != await self._foreground(acct):
+                return SendOutcome(False, reason="search_context_unverified")
+            if (not await self._tap_anchor(acct, p, "search_entry", nodes)
+                    and not await self._open_contacts_search(acct, p, before, nodes)):
                 pkg, activity = await self._foreground(acct)
                 current_nodes = await self._optional_nodes(acct, p)
                 if (pkg != p.package or not re.search(p.activities["chat"], activity)

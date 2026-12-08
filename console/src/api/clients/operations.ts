@@ -116,7 +116,7 @@ export const resourcesApi = {
   metrics: (q?: { scope?: string; subject?: string }) =>
     request<MetricsSnapshot>('/system/metrics', { query: { ...(q ?? {}), snapshot: 1 } }),
   calibrate: (apply: boolean) =>
-    post<{ job_id?: string; suggestions?: Record<string, number> }>('/resources/calibrate', { apply }),
+    post<{ job_id: string }>('/resources/calibrate', { apply }),
   /** #109 即时全量**本地**清理;202 {job_id},绝不删远端邮件 */
   cleanupRun: () => post<{ job_id: string }>('/system/cleanup/run'),
   /**

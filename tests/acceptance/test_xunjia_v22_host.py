@@ -101,7 +101,7 @@ class Bridge:
 def build(tmp_path, loop, *, legacy_disabled=lambda: True, bus_guard=True):
     binding = SimpleNamespace(owner_user_id="synthetic-owner", account_uid="synthetic-account", workbench_id="synthetic-workbench")
     bridge, port = Bridge(binding), Port(binding)
-    host = XunjiaV22Host(store=SimpleNamespace(outbox_seq_bounds=lambda: (0, 0)),
+    host = XunjiaV22Host(store=SimpleNamespace(outbox_seq_bounds=lambda: (0, 0), con=Store(str(tmp_path / "native-source.sqlite")).open().con),
         bus=SimpleNamespace(supports_xunjia_v22_guard=bus_guard), loop=loop, binding=binding,
         bridge=bridge, port=port, state_path=tmp_path / "host.sqlite3",
         legacy_inbox_disabled=legacy_disabled)
@@ -244,6 +244,7 @@ def test_host_never_accepts_old_business_commands_or_another_account_event(tmp_p
 @pytest.mark.parametrize("version", ["1", "2.2", "future-version"])
 def test_current_institution_start_owns_real_native_core_for_any_retired_version(tmp_path, monkeypatch, version):
     from relay.gateway_paths import InstitutionKeys, CONTRACT
+    from qtrade_agent.bus.bus import Bus
     from relay.file_gateway import GatewayAuth
     monkeypatch.setenv("XUNJIA_COLLECTOR_VERSION", version)
     async def run():
@@ -257,7 +258,7 @@ def test_current_institution_start_owns_real_native_core_for_any_retired_version
                 loop.call_soon_threadsafe(uploaded.set)
             def pending(self): return 0
         settings = SimpleNamespace(workbench_id="synthetic-workbench", view=lambda: {"workbench_name":"desk"}, saved=lambda:None)
-        host = InstitutionCollectorHost(store=store, bus=SimpleNamespace(supports_xunjia_v22_guard=True),
+        host = InstitutionCollectorHost(store=store, bus=Bus(store=store, events=None, adapters={}, cfg=None),
             loop=loop, keys=InstitutionKeys.from_auth(GatewayAuth("synthetic", b"0123456789abcdef")),
             config={"workbench_name":"desk", "contract":CONTRACT}, settings=settings, data_dir=tmp_path,
             legacy_inbox_disabled=lambda:True, friends_provider=lambda _:[],

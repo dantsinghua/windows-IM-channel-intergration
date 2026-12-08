@@ -1,10 +1,11 @@
 """Retired slots must not be relabelled as Qidian in status responses."""
-from types import SimpleNamespace
+from qtrade_agent.ossbox.collector_settings import CollectorReportingSettings
 from qtrade_agent.ossbox.institution import InstitutionCollectorHost
 
 
-def test_deleted_wechat_slot_does_not_generate_qidian_presence():
+def test_deleted_wechat_slot_does_not_generate_qidian_presence(store):
     host = InstitutionCollectorHost.__new__(InstitutionCollectorHost)
+    host.settings = CollectorReportingSettings(store, None)
     host.retention_errors = {}
     host.rows = lambda: [{"id": "wx07", "channel": "wechat", "self_uid": "synthetic-wx"}]
     host.config = {"contract": "its-relay-path-v1"}
@@ -23,8 +24,9 @@ def test_deleted_wechat_slot_does_not_generate_qidian_presence():
     assert data["wechat:synthetic-wx"]["channel"] == "wechat"
 
 
-def test_retained_slot_with_changed_uid_does_not_publish_old_identity():
+def test_retained_slot_with_changed_uid_does_not_publish_old_identity(store):
     host = InstitutionCollectorHost.__new__(InstitutionCollectorHost)
+    host.settings = CollectorReportingSettings(store, None)
     host.retention_errors = {}
     host.rows = lambda: [{"id": "wx07", "channel": "wechat", "self_uid": "new-uid"}]
     host.config = {"contract": "its-relay-path-v1"}

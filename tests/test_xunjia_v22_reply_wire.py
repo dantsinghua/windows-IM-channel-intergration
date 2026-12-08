@@ -549,7 +549,8 @@ def relay_port():
         binding = protocol.Binding("synthetic-owner", account_uid, "synthetic-wb", b"a" * 16, b"b" * 32, **kw)
         loop = asyncio.new_event_loop()
         loops.append(loop)
-        port = native_port.QTradeNativePort(binding=binding, store=store, bus=None, loop=loop, legacy_inbox_disabled=lambda: True)
+        account = next(row for row in store.list_accounts(channel=channel) if row["self_uid"] == account_uid)
+        port = native_port.QTradeNativePort(binding=binding, store=store, bus=None, loop=loop, legacy_inbox_disabled=lambda: True, identity_epoch=store.native_identity(account["id"]).get("epoch", 0))
         port.normalized = []
         real = port.normalize_native_message
 

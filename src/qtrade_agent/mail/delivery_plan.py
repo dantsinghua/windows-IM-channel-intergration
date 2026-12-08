@@ -114,13 +114,25 @@ def media_facts(c, items):
         row = c.execute('SELECT * FROM media WHERE id=?', (item['media_id'],)).fetchone()
         if row is None or row['status'] != 'ready':
             continue
-        facts.append(dict(index=index, native_ref={k: item[k] for k in ('ref','file','url','wa_path') if item.get(k)},
-                          sha256=row['sha256'], size=row['size'], mime=row['mime'], media_id=row['id']))
+        origin = {}
+        if row['origin_json']:
+            try:
+                parsed = json.loads(row['origin_json'])
+                if isinstance(parsed, dict):
+                    origin = parsed
+            except (TypeError, ValueError):
+                origin = {}
+        quality = item.get('quality') or origin.get('quality')
+        fact = dict(index=index, native_ref={k: item[k] for k in ('ref','file','url','wa_path') if item.get(k)},
+                    sha256=row['sha256'], size=row['size'], mime=row['mime'], media_id=row['id'])
+        if quality in ('original', 'hd', 'thumb'):
+            fact['quality'] = quality
+        facts.append(fact)
     return facts
 
 
 def media_version(facts):
-    return digest([{k: v for k, v in f.items() if k != 'media_id'} for f in facts])
+    return digest([{k: v for k, v in f.items() if k not in ('media_id', 'quality')} for f in facts])
 
 
 def _template(c, cfg, route):

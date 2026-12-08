@@ -27,7 +27,7 @@ def audit_count(lab, key):
                           (lab.ledger.scope, key)).fetchone()[0]
 
 
-async def test_host_tick_repairs_late_proof_releases_same_peer_and_leaves_others_live(pair):
+async def test_late_proof_repairs_original_while_independent_out_does_not_hold_new_commands(pair):
     lab, device = pair
     device.readback = False
     first = lab.command("late", lifetime=300)
@@ -36,12 +36,12 @@ async def test_host_tick_repairs_late_proof_releases_same_peer_and_leaves_others
     assert lab.receipts("late")[-1][1]["status"] == "unknown"
     assert device.taps == [(PEER, BODY)]
     ack_id = device.native_id
-    # First query predates late proof. Unclassified echo holds subsequent auto
-    # sends for this peer only. The other peer stays eligible.
+    # First query predates late proof. A separate same-text message belongs
+    # to neither the pending command nor the following commands.
     lab.enqueue("query", first)
     await lab.host.run_once()
     lab.bridge.publish_native(dict(event_id="unclassified", peer_id=PEER, direction="out", text=BODY,
-                              ext_msg_id=ack_id, occurred_at=device.native_seconds))
+                              ext_msg_id="qd:external", occurred_at=device.native_seconds))
     lab.enqueue("command", lab.command("same-peer", lifetime=300))
     lab.enqueue("command", lab.command("different-peer", peer=OTHER, lifetime=300))
     dispatches = []
@@ -50,8 +50,10 @@ async def test_host_tick_repairs_late_proof_releases_same_peer_and_leaves_others
         return lab.confirmed(cmd)
     lab.bridge.native_send = confirmed
     await lab.host.run_once()
-    assert dispatches == ["different-peer"]
-    assert not lab.receipts("same-peer")
+    assert sorted(dispatches) == ["different-peer", "same-peer"]
+    assert lab.receipts("same-peer")[-1][1]["status"] == "sent"
+    assert lab.ledger.command_for_native("qd:external", PEER) is None
+    assert lab.receipts("late")[-1][1]["status"] == "unknown"
     count = audit_count(lab, "late")
     for _ in range(4):
         await lab.host.run_once()
@@ -65,7 +67,7 @@ async def test_host_tick_repairs_late_proof_releases_same_peer_and_leaves_others
         lab.clock.now += 3
         await lab.host.run_once()
     assert device.taps == [(PEER, BODY)]
-    assert dispatches == ["different-peer", "same-peer"]
+    assert sorted(dispatches) == ["different-peer", "same-peer"]
     receipts = [v for _, v in lab.receipts("late") if v["status"] == "sent"]
     assert len(receipts) == 1
     assert (receipts[0]["native_id"], receipts[0]["executed_at"]) == (ack_id, device.native_seconds)

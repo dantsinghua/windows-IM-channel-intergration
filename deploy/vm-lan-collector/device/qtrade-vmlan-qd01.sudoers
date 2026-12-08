@@ -1,0 +1,1 @@
+qtrade-vmlan ALL=(root) NOPASSWD: /usr/local/libexec/qtrade-vmlan-qd01-inspect ""

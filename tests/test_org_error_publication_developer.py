@@ -84,9 +84,10 @@ def test_failed_upload_is_not_stamped_as_published(setup):
     assert s.packets() == []
 
 
-def test_metadata_keeps_request_pending_until_real_success_then_clears_error(setup):
+def test_metadata_keeps_request_pending_until_real_success_then_clears_error(setup, leased_collector):
     s = setup
     host = object.__new__(InstitutionCollectorHost)
+    leased_collector(host)
     host.publisher, host.clock, host.errors = s.publisher, lambda: s.now[0], {}
     host.rows = lambda: [{'id': 'synthetic-slot', 'self_uid': '123456789', 'channel': 'qidian'}]
     host.online = lambda *args: True
@@ -107,9 +108,10 @@ def test_metadata_keeps_request_pending_until_real_success_then_clears_error(set
     assert s.packets()[-1]['payload']['state'] == 'ready'
 
 
-def test_provider_exception_publishes_generic_error_without_private_text(setup):
+def test_provider_exception_publishes_generic_error_without_private_text(setup, leased_collector):
     s = setup
     host = object.__new__(InstitutionCollectorHost)
+    leased_collector(host)
     host.publisher, host.clock, host.errors = s.publisher, lambda: s.now[0], {}
     host.rows = lambda: [{'id': 'synthetic-slot', 'self_uid': '123456789', 'channel': 'qidian'}]
     host.online = lambda *args: True

@@ -16,7 +16,7 @@ NOW=1800000000
 
 
 @pytest.fixture
-def endpoints(tmp_path):
+def endpoints(tmp_path, leased_collector):
     queues=defaultdict(list)
     class Client:
         def __init__(self,path):self.path=path;self.queue_identity=('synthetic-relay',path)
@@ -33,6 +33,10 @@ def endpoints(tmp_path):
     service=InstitutionTransport(local,Client(paths['uplink_path']),Client(paths['downlink_path']),
         tmp_path/'service.db',role='service',institution_owner=keys.owner_id,clock=lambda:NOW)
     service.online_guard=lambda:True
+    from types import SimpleNamespace
+    owner = SimpleNamespace(root=tmp_path, keys=keys, workbench=wire.workbench_id)
+    generation = leased_collector(owner)
+    collector.readiness_guard = collector.publication_guard = lambda: owner.active and owner._lease is generation
     return keys,collector,service,paths,queues
 
 
@@ -45,7 +49,7 @@ def publish_event(collector):
 
 def command(service):
     binding=service.binding
-    return {'owner_user_id':binding.owner_user_id,'account_uid':binding.account_uid,
+    return {"kind": "send_text", "op": "send_text", "account_epoch": 0, 'owner_user_id':binding.owner_user_id,'account_uid':binding.account_uid,
         'workbench_id':binding.workbench_id,'channel':'wechat','command_id':'authorized-command',
         'peer_id':'synthetic-peer','control_version':1,'text':'synthetic authorized reply',
         'content_hash':digest('immutable-authority'),'expires_at':NOW+120,'transport':'oss',

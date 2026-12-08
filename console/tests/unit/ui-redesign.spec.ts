@@ -179,10 +179,12 @@ describe('首页以账号为主体且不虚构监控数字', () => {
 
   it('接口返回一页消息不能被显示为累计收发总数', async () => {
     vi.mocked(messagesApi.list).mockResolvedValue({ items: [msg('fixture-one')], nextCursor: 'more-records' })
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 404 }))
     const page = mountPage(DashPage)
     await flushPromises()
     const summary = page.get('[aria-label="运行摘要"]').findAll('a').find((link) => link.attributes('href') === '#/msg')!
     expect(summary.get('strong').text()).not.toMatch(/^1\s*条$/)
+    expect(summary.get('strong').text()).toContain('—')
     expect(summary.text()).toMatch(/尚未提供|未知|已加载|当前/)
   })
 

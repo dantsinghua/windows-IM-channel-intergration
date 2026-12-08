@@ -86,7 +86,8 @@ def register(app, prefix, agent, cfg, caps, caps_version, _principal):
             total = agent.store.con.execute("SELECT COUNT(*) FROM accounts WHERE deleted_ms IS NULL").fetchone()[0]
             disks, _ = await _deployment_disk_snapshot(agent)
             disk_free_mb = min((d["free_mb"] for d in disks if "data" in (d.get("roles") or [])), default=None)   # 02 #72/B-35:数据盘，不取其它应用卷的最小值
-            return {"ok": True, "agent": {"version": AGENT_VERSION, "api_version": cfg.api.api_version, "uptime_s": agent.health.uptime_s(),
+            full_poll = getattr(agent, "qidian_full_poll", None)
+            return {"ok": True, **({"qidian_full_poll": full_poll.status()} if full_poll is not None else {}), "agent": {"version": AGENT_VERSION, "api_version": cfg.api.api_version, "uptime_s": agent.health.uptime_s(),
                                           "db_mb": db_mb, "wal_mb": wal_mb},
                     "dockerd": agent.health.dockerd_ok,
                     "winagent": {"online": agent.health.winagent_online, "version": agent.health.winagent_version, "user_agent": agent.health.user_agent_online},

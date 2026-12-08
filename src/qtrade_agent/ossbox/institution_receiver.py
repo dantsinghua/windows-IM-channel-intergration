@@ -13,10 +13,11 @@ from relay.protocol import EnvelopeExpired, ProtocolError, canonical, digest
 from server.file_gateway_transport import CollectorNotReady, FileGatewayTransport, publication_network_error
 from server.institution_transport import InstitutionTransport
 from server.receiver_ledger import ContextShapeError, ReceiverLedger, account_lock
+from .account_claims import ClaimLivenessMixin
 from .institution_recovery import CommandRecovery
 
 
-class QidianTransport(InstitutionTransport):
+class QidianTransport(ClaimLivenessMixin, InstitutionTransport):
     def _poll_pending(self, limit, control_intake):
         if not control_intake:
             return super()._poll_pending(limit, control_intake)
@@ -66,7 +67,8 @@ class QidianTransport(InstitutionTransport):
     def poll(self, limit=50, *, control_intake=False, allow_pending_intake=False):
         if not control_intake:
             return super().poll(limit, control_intake=False, allow_pending_intake=allow_pending_intake)
-        rows = FileGatewayTransport.poll(self, limit, control_intake=True)
+        with self._control_poll_scope():
+            rows = FileGatewayTransport.poll(self, limit, control_intake=True)
         business = []
         for row in rows:
             self._require_ready()
@@ -166,7 +168,18 @@ class QidianTransport(InstitutionTransport):
 _staging = ContextVar("qidian_staged_out", default=None)
 
 
-class QidianReceiverLedger(ReceiverLedger):
+class ClaimAwareReceiverLedger(ReceiverLedger):
+    def session_reset(self, payload, **kwargs):
+        from relay.protocol import validate_session_reset
+
+        validate_session_reset(payload, self.binding)
+        check = getattr(self, "context_permitted", None)
+        if callable(check) and not check(payload.get("context_id")):
+            raise ProtocolError("SESSION_RESET_CONTEXT_RETIRED")
+        return super().session_reset(payload, **kwargs)
+
+
+class QidianReceiverLedger(ClaimAwareReceiverLedger):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         with self._db() as db:
@@ -281,7 +294,7 @@ class QidianReceiverLedger(ReceiverLedger):
                 else:
                     data.pop("role", None)
                 data["source_command_id"] = original
-        token = _staging.set(data)
+        token = _staging.set((self, data))
         try:
             return super().stage_out(data, wait_seconds)
         finally:
@@ -301,45 +314,90 @@ class QidianReceiverLedger(ReceiverLedger):
     def frozen_out(self, event_id):
         return self.outbound_fact(super().frozen_out(event_id))
 
+    def _peer_commands(self, db, peer):
+        staged = _staging.get()
+        if staged and staged[0] is self and staged[1]["peer_id"] == peer:
+            # During stage_out the SDK uses this list only to infer native event attribution.
+            return ()
+        return super()._peer_commands(db, peer)
+
     def _manual_barrier(self, db, peer, event_id):
-        old = db.execute("SELECT data FROM rx_deferred WHERE scope=? AND event_id=?", (self.scope, event_id)).fetchone()
-        event = _staging.get()
-        if event is not None:
+        staged = _staging.get()
+        if staged and staged[0] is self and staged[1]["event_id"] == event_id:
+            event = staged[1]
             native = event.get("ext_msg_id") or event.get("source_message_id")
             original = self._bound_command(db, native, peer)
             if original:
                 # SDK.stage_out serializes this very dictionary after this hook,
-                # inside the same BEGIN IMMEDIATE as the manual-fence decision.
+                # inside the same BEGIN IMMEDIATE as the mapping check.
                 event["source_command_id"] = original
-                return
-        if (event and event.get("historical") is True) or (old and json.loads(old["data"]).get("historical") is True):
+            # A native out alone does not request a platform takeover.
             return
         return super()._manual_barrier(db, peer, event_id)
+
+    def _inferred_fence(self, db, event_id):
+        row = db.execute("""SELECT d.peer_id,e.fence_id,e.version,d.data,o.fingerprint
+            FROM rx_event_fence e JOIN rx_deferred d USING(scope,event_id)
+            JOIN rx_replica_owner o USING(scope,event_id)
+            WHERE e.scope=? AND e.event_id=? AND o.owner=?""",
+            (self.scope, event_id, self.binding.owner_user_id)).fetchone()
+        if row:
+            peer, fence, version, body, fingerprint = row
+            fact = json.loads(body)
+            if (fact.get("direction") == "out" and fact.get("peer_id") == peer
+                    and fact.get("event_id") == event_id and not fact.get("source_command_id")
+                    and fingerprint == digest({k: v for k, v in fact.items() if k != "source_command_id"})
+                    and fence == "manual-" + digest([self.scope, peer, event_id])):
+                return peer, fence, version
+
+    def _retire_inferred_fences(self, db):
+        # Preserve the original event-to-fence audit and control watermark shared with cancels.
+        rows = db.execute("""SELECT f.peer_id,f.fence_id,f.version,e.event_id
+            FROM rx_manual_fence f JOIN rx_event_fence e USING(scope,fence_id,version)
+            WHERE f.scope=?""", (self.scope,)).fetchall()
+        for peer, fence, version, event_id in rows:
+            if self._inferred_fence(db, event_id) == (peer, fence, version):
+                db.execute("""DELETE FROM rx_manual_fence
+                    WHERE scope=? AND peer_id=? AND fence_id=? AND version=?""",
+                    (self.scope, peer, fence, version))
+
+    def event_control(self, event_id):
+        control = super().event_control(event_id)
+        saved = getattr(self, "_transport_event_control", None)
+        if control and saved is not None:
+            with self._db() as db:
+                if self._inferred_fence(db, event_id):
+                    # The transport returns its immutable first-publication metadata,
+                    # or {} when this event has never entered its outbound journal.
+                    return saved(event_id)
+        return control
 
     def deferred_ready(self):
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
+            if not getattr(self, "_external_fences_checked", False):
+                self._retire_inferred_fences(db)
             ready = []
             for row in db.execute("SELECT * FROM rx_deferred WHERE scope=? AND state!='published' ORDER BY rowid", (self.scope,)):
                 source = "event:"+row["event_id"]
                 data = json.loads(row["data"])
-                if self._replicas.blocked(db, source, self.clock()) or self._replicas.media_missing(db, source, data):
-                    continue
+                retained = (not self._replicas.blocked(db, source, self.clock())
+                            and not self._replicas.media_missing(db, source, data))
                 if row["state"] == "waiting":
+                    # Previously unclassified facts can be published independently of old commands.
                     native = data.get("ext_msg_id") or data.get("source_message_id")
-                    mapped = self._bound_command(db, native, row["peer_id"])
+                    mapped = self._bound_command(db, native, row["peer_id"]) if retained else None
                     if mapped:
                         data["source_command_id"] = mapped
-                    elif any(r["status"] in ("pending","unknown") for r,_ in self._peer_commands(db,row["peer_id"])):
-                        continue
-                    else:
-                        self._manual_barrier(db,row["peer_id"],row["event_id"])
                     db.execute("UPDATE rx_deferred SET data=?,state='ready' WHERE scope=? AND event_id=?",
-                               (canonical(data).decode(), self.scope, row["event_id"]))
+                               (canonical(data).decode() if mapped else row["data"], self.scope, row["event_id"]))
+                if not retained:
+                    continue
                 # The frozen event keeps the raw hint for collision checks. The
                 # published role follows the accepted receiver assignment.
                 ready.append(self.outbound_fact(data))
-            return ready
+        self._external_fences_checked = True
+        return ready
 
 
 class QidianCollectorBridge(CommandRecovery, CollectorBridge):
@@ -347,3 +405,4 @@ class QidianCollectorBridge(CommandRecovery, CollectorBridge):
         super().__init__(**kwargs)
         read = self.native_reconcile
         self.ledger.action_conflict = lambda command: read(command).get("evidence") == "qidian-native-action-conflict"
+        self.ledger._transport_event_control = self.adapters["oss"].store.event_control

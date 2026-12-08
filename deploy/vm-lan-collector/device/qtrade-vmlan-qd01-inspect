@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+[ "$#" -eq 0 ] || exit 2
+exec /usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent /usr/bin/docker \
+    --config /nonexistent --host unix:///var/run/docker.sock container inspect --format \
+'{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Image}},"running":{{json .State.Running}},"started":{{json .State.StartedAt}},"station":{{json (index .Config.Labels "com.qtrade.station")}},"slot":{{json (index .Config.Labels "com.qtrade.slot")}},"ports":{{json (index .NetworkSettings.Ports "5555/tcp")}},"mount":{{range .Mounts}}{{if eq .Destination "/data"}}[{{json .Type}},{{json .Source}},{{json .RW}}]{{end}}{{end}}}' \
+    0b33e5ea01bed4c1d957105bd910abb850dc293d58ee4b7e456c2e2c48fa10d5

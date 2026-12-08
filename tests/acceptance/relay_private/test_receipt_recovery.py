@@ -193,16 +193,55 @@ async def test_requeue_of_uploaded_receipt_is_insert_only(lab):
     assert [item[0] for item in lab.receipts("repeat")] == [identity]
 
 
-async def test_first_download_expired_or_unverifiable_is_quarantined(lab):
-    lab.enqueue("command", lab.command("expired", lifetime=10))
+async def test_first_download_authenticated_expiry_is_settled_without_execution(lab):
+    # 02 R6-123: authenticated expiry is settled on its original route, not discarded.
+    command = lab.command("expired", lifetime=10)
+    lab.enqueue("command", command)
+    original = lab.tx.inbound.uploaded[-1].content
     lab.clock.now += 11
-    lab.tx.inbound.upload("invalid.bin", b"synthetic unauthenticated input")
-    lab.bridge.native_send = lab.confirmed
+    lab.bridge.native_send = lambda _: pytest.fail("expired command reached the device")
+    lab.bridge.run_once()
+    receipts = lab.receipts("expired")
+    assert len(receipts) == 1
+    identity, outcome = receipts[0]
+    assert outcome["status"] == "failed"
+    assert outcome["evidence"] == "command-expired-before-execution"
+    for field in ("command_id", "account_uid", "peer_id", "content_hash"):
+        assert outcome[field] == command[field]
+    wire = next(lab.codec.unpack_owned(item.content, allow_expired=True)
+                for item in lab.tx.outbound.uploaded
+                if lab.codec.unpack_owned(item.content, allow_expired=True)["message_id"] == identity)
+    assert wire["control_version"] == command["control_version"]
+    assert wire["owner_user_id"] == command["owner_user_id"]
+    assert wire["workbench_id"] == command["workbench_id"]
+    assert "native_id" not in outcome and "executed_at" not in outcome
+    assert lab.counts == {}
+    assert not lab.tx.delivery_diagnostics()["download_issues"]
+    # A restart and replay must preserve the durable negative receipt and never dispatch.
+    await lab.reopen()
+    lab.bridge.native_send = lambda _: pytest.fail("expired replay reached the device")
+    lab.tx.inbound.upload("expired-replay.bin", original)
+    lab.bridge.run_once()
+    assert lab.receipts("expired") == [(identity, outcome)]
+    assert lab.counts == {}
+
+
+@pytest.mark.parametrize("invalid", ["malformed", "tampered-expired"])
+async def test_first_download_unverifiable_is_quarantined_without_receipt(lab, invalid):
+    lab.enqueue("command", lab.command("untrusted", lifetime=10))
+    original = lab.tx.inbound.files.popleft().content
+    lab.clock.now += 11
+    blob = (b"synthetic unauthenticated input" if invalid == "malformed"
+            else original[:-1] + bytes([original[-1] ^ 1]))
+    lab.tx.inbound.upload("invalid.bin", blob)
+    lab.bridge.native_send = lambda _: pytest.fail("unverifiable input reached the device")
     lab.bridge.run_once()
     assert lab.counts == {}
-    assert not lab.receipts("expired")
+    assert not lab.receipts("untrusted")
     issues = lab.tx.delivery_diagnostics()["download_issues"]
-    assert sum(item["state"] == "QUARANTINED" for item in issues) == 2
+    assert len(issues) == 1
+    assert issues[0]["state"] == "QUARANTINED"
+    assert issues[0]["code"] == "FILE_QUEUE_ENVELOPE_REJECTED"
 
 
 @pytest.mark.parametrize("settled", ["sent", "unknown", "cancelled"])

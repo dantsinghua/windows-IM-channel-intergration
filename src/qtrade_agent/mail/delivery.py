@@ -99,12 +99,25 @@ def obligation_in_tx(store, c, mid, plan, now, *, original=False, fact=None):
     day_seq = 1 + c.execute("SELECT COUNT(*) FROM mail_delivery_obligation WHERE account_id=? AND native_session_id=? "
                             "AND first_seen_ms>=? AND first_seen_ms<? AND state NOT IN ('SUPPRESSED','EXPIRED')",
                             (row['account_id'], session['native_id'], day_start, day_start+DAY)).fetchone()[0]
+    image_kind = ''
+    if row['type'] == 'image' and not row['revoked']:
+        if media:
+            qualities = [f.get('quality') for f in media if f.get('quality')]
+            if 'thumb' in qualities:
+                image_kind = '缩略图'
+            elif qualities and all(q == 'hd' for q in qualities):
+                image_kind = '高清图'
+            else:
+                image_kind = '原图'
+        elif not (payload.get('text') or '').strip():
+            image_kind = '缩略图'
     ctx = dict(account_id=row['account_id'], account_name=account.get('self_nick') or row['account_id'],
         channel=row['channel'], session_id=row['session_id'], session_name=session['name'], sender_kind=session['kind'],
         sender_id=row['sender_id'], sender_name=row['sender_name'], ts=payload['ts'], ts_cn=payload['ts'],
         msg_type='image' if row['type']=='image' else 'text', msg_type_cn=row['type'], text=payload['text'], summary=(payload['text'] or '')[:80],
         message_id=mid, ext_msg_id=row['ext_msg_id'], fingerprint=row['fingerprint'],
         media_count=len(payload['media']), attachments='、'.join('attachment-'+str(f['index']+1) for f in media),
+        image_kind=image_kind,
         seq=1, seq_total=1, day_seq=day_seq, dir=row['dir'], revoked='是' if row['revoked'] else '否',
         capture_text='开' if capture else '关', template_version=template_version)
     values = dict(zip(IDENTITY, identity))

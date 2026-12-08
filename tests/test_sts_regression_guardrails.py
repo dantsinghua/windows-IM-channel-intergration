@@ -88,14 +88,10 @@ async def test_qidian_readback_failure_returns_without_send_or_body_diagnostics(
     install_static_navigation(adb, peer_uid='10001')
     if readback is None:
         shell = adb.shell
-        returned = 0
-    
+
         async def missing_editor(serial, command):
-            nonlocal returned
             output = await shell(serial, command)
-            if adb.typed and command == "input keyevent 4":
-                returned += 1
-            if returned >= 2 and output.lstrip().startswith("<"):
+            if adb.typed and command.startswith("uiautomator dump") and output.lstrip().startswith("<"):
                 tree = ET.fromstring(output)
                 for parent in tree.iter():
                     for child in list(parent):
@@ -103,7 +99,7 @@ async def test_qidian_readback_failure_returns_without_send_or_body_diagnostics(
                             parent.remove(child)
                 return ET.tostring(tree, encoding="unicode")
             return output
-    
+
         adb.shell = missing_editor
     with caplog.at_level(logging.DEBUG, logger="qtrade_agent.adapters.qidian.ui"):
         result = await getattr(ui, entrypoint)(acct(), "10001", intended)

@@ -29,6 +29,9 @@ log = logging.getLogger("qtrade.healthloop")
 H05_STEADY_INTERVAL_S = 60          # 04 H05 字面:稳态 60 s
 WATCH_STATES = ("starting", "login_required", "logging_in", "running", "degraded", "error")
 H06_STATES = ("login_required", "logging_in", "running", "degraded")
+ADB_BUDGET_KEY = "recovery.adb.16000"
+ADB_BUDGET_SUBJECT = "adb:16000"
+ADB_BUDGET_ALERT = "ADB_SELFHEAL_EXHAUSTED"
 
 
 @dataclass
@@ -50,6 +53,7 @@ class HealthLoop(ContainerChecks):
         self.cfg = cfg
         self._clock = clock
         self._adb_probe_lock = asyncio.Lock()
+        self._replayed_adb_budget_alert: Optional[bool] = None
         self.restart: dict[str, RestartState] = {}
         self.h06_fail_streak: dict[str, int] = runtime.h06_fail_streak      # 04 owner 的内存态计数,与 runtime 共享同一 dict
         self.last: dict[str, dict[str, Any]] = {"H04": {}, "H05": {}, "H06": {}, "WECHAT": {}}
@@ -202,6 +206,7 @@ class HealthLoop(ContainerChecks):
 
     async def _check_adb_once(self) -> None:
         now = self._clock()
+        self._refresh_adb_budget_alert(now)
         rows = [r for r in self._watched(H06_STATES) if r["channel"] == "qidian" and not self._accounts.busy(r["id"])]
         if not rows:
             return
@@ -239,6 +244,26 @@ class HealthLoop(ContainerChecks):
             if await self._runtime._adb.connect(serial):
                 await self._runtime.ensure_root(current)
 
+    def _refresh_adb_budget_alert(self, now: int) -> None:
+        if self._replayed_adb_budget_alert is None:
+            # A connected console may still have the preceding process's last alert.
+            row = self._store.con.execute(
+                """SELECT json_extract(payload_json,'$.state') FROM events_outbox
+                   WHERE target='ws' AND event='alert' AND json_extract(payload_json,'$.code')=?
+                     AND json_extract(payload_json,'$.subject')=? ORDER BY seq DESC LIMIT 1""",
+                (ADB_BUDGET_ALERT, ADB_BUDGET_SUBJECT)).fetchone()
+            self._replayed_adb_budget_alert = bool(row and row[0] == "firing")
+        if self._replayed_adb_budget_alert or self._alerts.is_firing(ADB_BUDGET_ALERT, ADB_BUDGET_SUBJECT):
+            if self._store.recovery_attempt_available(ADB_BUDGET_KEY, now_ms=now, maximum=self.cfg.health.adb_selfheal_max_per_hour):
+                self._clear_adb_budget_alert()
+
+    def _clear_adb_budget_alert(self) -> None:
+        if self._replayed_adb_budget_alert:
+            self._alerts.settle(ADB_BUDGET_ALERT, subject=ADB_BUDGET_SUBJECT)
+            self._replayed_adb_budget_alert = False
+        else:
+            self._alerts.resolve(ADB_BUDGET_ALERT, subject=ADB_BUDGET_SUBJECT)
+
     @staticmethod
     def _adb_row_active(row) -> bool:
         return bool(row and row.get("channel") == "qidian" and row.get("host") == "wsl"
@@ -249,7 +274,8 @@ class HealthLoop(ContainerChecks):
         """A daemon reset affects every serial, so every participant must consent."""
         if not self.cfg.health.adb_selfheal_enabled:
             return False
-        participants = [r for r in self._store.list_accounts(channel="qidian")
+        all_qidian = [r for r in self._store.list_accounts(channel="qidian") if not r.get("deleted_ms")]
+        participants = [r for r in all_qidian
                         if r.get("enabled") and r.get("desired_state") == "running"]
         if not participants or any(not self._adb_row_active(r) or not r.get("auto_recover")
                                    or self._accounts.busy(r["id"]) or self._health.is_rooting(r["id"])
@@ -257,17 +283,19 @@ class HealthLoop(ContainerChecks):
             return False
         serials = {self._serial(r) for r in participants}
         expected = {"127.0.0.1:" + str(16000 + int(r["seq"])) for r in participants}
-        if serials != expected or set(devices) - serials:
+        owned_serials = ({self._serial(r) for r in all_qidian}
+                         | {"127.0.0.1:" + str(16000 + int(r["seq"])) for r in all_qidian if r.get("seq")})
+        if serials != expected or set(devices) - owned_serials:
             log.warning("ADB shared recovery deferred: unowned or unexpected serial")
             return False
         budget = self._store.reserve_recovery_attempt(
-            "recovery.adb.16000", now_ms=self._clock(), maximum=self.cfg.health.adb_selfheal_max_per_hour)
+            ADB_BUDGET_KEY, now_ms=self._clock(), maximum=self.cfg.health.adb_selfheal_max_per_hour)
         if not budget["allowed"]:
             if budget["reason"] in ("recovery_budget_exhausted", "recovery_budget_invalid"):
-                self._alerts.firing("ADB_SELFHEAL_EXHAUSTED", subject="adb:16000", severity="warn",
+                self._alerts.firing(ADB_BUDGET_ALERT, subject=ADB_BUDGET_SUBJECT, severity="warn",
                                     evidence=budget, hint_actions=["open_logs"])
             return False
-        self._alerts.resolve("ADB_SELFHEAL_EXHAUSTED", subject="adb:16000")
+        self._clear_adb_budget_alert()
         trace = ulid(self._clock())
         log.warning("ADB shared recovery attempt=%d trace_id=%s participants=%d", budget["attempts"], trace, len(participants))
         reason = "OK"

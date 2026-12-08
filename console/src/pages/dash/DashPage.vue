@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useLocalMetrics } from '@/composables/useLocalMetrics'
 import { useResourcesStore } from '@/stores/resources'
 import { useAccountsStore } from '@/stores/accounts'
 import { useEventsStore } from '@/stores/events'
 import { messagesApi } from '@/api/client'
+import { ApiFailure } from '@/api/http'
 import { dash as T } from '@/testids'
 import { ACCOUNT_STATES, CHANNEL_TEXT, type Channel } from '@/i18n/zh-CN/codes'
 import type { Account } from '@/api/types'
@@ -15,13 +16,23 @@ const resources = useResourcesStore()
 const { snapshot: localMetrics, loading: localLoading, unavailable: localUnavailable } = useLocalMetrics()
 const hostMemory = computed(() => localMetrics.value?.memory.available ? localMetrics.value.memory : null)
 const clientStorage = computed(() => localMetrics.value?.storage.available ? localMetrics.value.storage : null)
+const diskSize = computed(() => {
+  const bytes = clientStorage.value?.bytes
+  if (bytes == null || !Number.isSafeInteger(bytes) || bytes < 0) return null
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
+  let amount = bytes, unit = 0
+  while (amount >= 1024 && unit < units.length - 1) { amount /= 1024; unit++ }
+  return { value: unit ? amount.toFixed(2) : String(amount), unit: units[unit] }
+})
 function localGb(bytes?: number | null): string { return bytes == null || !Number.isFinite(bytes) ? '—' : (bytes / 1024 ** 3).toFixed(2) }
-const storageNote = computed(() => clientStorage.value ? '客户端目录占用' : localLoading.value ? '正在读取目录大小' : localUnavailable.value ? '请在桌面客户端查看' : '目录大小暂不可用')
+const storageNote = computed(() => diskSize.value ? '客户端目录占用' : localLoading.value ? '正在读取目录大小' : localUnavailable.value ? '请在桌面客户端查看' : '目录大小暂不可用')
 const accounts = useAccountsStore()
 const events = useEventsStore()
 const order: Channel[] = ['qidian','wechat','qq']
 const messageCount = ref<number | null>(null)
-const messageError = ref(false)
+const messageNote = ref('正在读取统计')
+let messageTimer: ReturnType<typeof setInterval>
+let counting = false
 const metrics = computed(() => resources.metrics)
 function gb(n?: number | null): string { return n == null || !Number.isFinite(n) ? '—' : (n / 1024).toFixed(2) }
 function percent(n?: number | null): string { return n == null || !Number.isFinite(n) ? '—' : n.toFixed(1) }
@@ -29,20 +40,35 @@ function budget(ch: Channel): string { return gb(accounts.byChannel[ch].reduce((
 function accountMemory(a: Account): string { const row = metrics.value?.ours.accounts.find(x => x.id === a.id); const value = row?.rss_mb ?? row?.current_mb; return value == null ? `预算 ${gb(a.quota_mb)} GB` : `已用 ${gb(value)} GB` }
 const activeCount = computed(() => order.reduce((n, ch) => n + accounts.byChannel[ch].filter(a => a.state === 'running' || a.state === 'degraded').length, 0))
 const visibleCount = computed(() => order.reduce((n, ch) => n + accounts.byChannel[ch].length, 0))
-onMounted(async () => {
+async function refreshMessageCount() {
+  if (counting) return
+  counting = true
+  try {
+    const { total, received, sent } = await messagesApi.stats()
+    if (![total, received, sent].every(n => Number.isSafeInteger(n) && n >= 0) || received + sent !== total)
+      throw new Error('Invalid message counts')
+    messageCount.value = total
+    messageNote.value = `保留期内 · 收 ${received} / 发 ${sent}`
+  } catch (error) {
+    messageCount.value = null
+    messageNote.value = error instanceof ApiFailure && error.status === 404 ? '当前采集端未提供统计' : '当前消息统计读取失败'
+  } finally { counting = false }
+}
+onMounted(() => {
   void accounts.loadFirst()
-  try { const r = await messagesApi.list({ limit: 1 }); messageCount.value = r.items.length }
-  catch { messageError.value = true }
+  void refreshMessageCount()
+  messageTimer = setInterval(refreshMessageCount, 30_000)
 })
+onUnmounted(() => clearInterval(messageTimer))
 </script>
 <template>
   <div class="qt-page dashboard">
     <header class="qt-page-heading"><div><span class="qt-eyebrow">机器人采集终端</span><h1>机器人采集终端</h1><p>所有账号，一处掌握。</p></div><div class="heading-tools"><span class="update-time"><QtIcon name="clock" :size="14" />{{ resources.lastAt ? `更新于 ${new Date(resources.lastAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}` : '等待首次采样' }}</span><a class="add-account" href="#/acct/new"><QtIcon name="plus" :size="16" />添加账号</a></div></header>
     <section class="metrics-strip qt-glass" aria-label="运行摘要">
       <a href="#/res" class="metric" :data-testid="T.resMem"><span class="metric-label"><QtIcon name="memory" :size="16" />总内存</span><strong>{{ localGb(hostMemory?.totalBytes) }}<small>GB</small></strong><span class="metric-note">{{ hostMemory ? `本机已用 ${localGb(hostMemory.usedBytes)} GB` : localLoading ? '正在读取本机内存' : localUnavailable ? '请在桌面客户端查看' : '本机内存暂不可用' }}</span><span class="metric-line purple" /></a>
-      <div class="metric storage-metric" :data-testid="T.resDisk"><div class="metric-label"><QtIcon name="res" :size="16" /><a href="#/res">硬盘容量</a><a class="cleanup-link" href="#/res?section=cleanup" :data-testid="T.cleanup" aria-label="清理磁盘：前往日常清理" title="前往日常清理">清理<QtIcon name="chevron" :size="11" /></a></div><a href="#/res" class="metric-body" aria-label="查看客户端目录占用"><strong>{{ localGb(clientStorage?.bytes) }}<small>GB</small></strong><span class="metric-note">{{ storageNote }}</span><span class="metric-line gold" /></a></div>
+      <div class="metric storage-metric" :data-testid="T.resDisk"><div class="metric-label"><QtIcon name="res" :size="16" /><a href="#/res">硬盘容量</a><a class="cleanup-link" href="#/res?section=cleanup" :data-testid="T.cleanup" aria-label="清理磁盘：前往日常清理" title="前往日常清理">清理<QtIcon name="chevron" :size="11" /></a></div><a href="#/res" class="metric-body" aria-label="查看客户端目录占用"><strong>{{ diskSize?.value ?? '—' }}<small v-if="diskSize">{{ diskSize.unit }}</small></strong><span class="metric-note">{{ storageNote }}</span><span class="metric-line gold" /></a></div>
       <a href="#/res" class="metric"><span class="metric-label"><QtIcon name="cpu" :size="16" />CPU 占用</span><strong>{{ percent(metrics?.hardware?.cpu?.load_pct) }}<small>%</small></strong><span class="metric-note">WSL · {{ metrics?.hardware?.cpu?.logical_cores ?? '—' }} 逻辑核</span><span class="metric-line purple" /></a>
-      <a href="#/msg" class="metric"><span class="metric-label"><QtIcon name="msg" :size="16" />累计收发消息</span><strong>—<small>条</small></strong><span class="metric-note">{{ messageError ? '查询暂不可用' : messageCount === 0 ? '暂无消息记录' : '查看历史 · 总量尚未提供' }}</span><span class="metric-line gold" /></a>
+      <a href="#/msg" class="metric"><span class="metric-label"><QtIcon name="msg" :size="16" />累计收发消息</span><strong>{{ messageCount ?? '—' }}<small>条</small></strong><span class="metric-note">{{ messageNote }}</span><span class="metric-line gold" /></a>
       <a href="#/log?tab=alerts" class="metric"><span class="metric-label"><QtIcon name="bell" :size="16" />当前活动告警</span><strong>{{ events.firing.length }}<small>项</small></strong><span class="metric-note">查看日志与告警</span><span class="metric-line purple" /></a>
     </section>
     <p v-if="resources.metricsError" class="sample-warning">采样更新失败{{ metrics ? '，显示上次数据' : '' }}：{{ resources.metricsError }}</p>

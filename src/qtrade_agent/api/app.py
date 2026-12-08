@@ -278,6 +278,13 @@ def register_message_queries(app, _principal, agent):
         nxt = _next_cursor(rows, limit, ts_key="last_msg_ms")
         return {"ok": True, "data": [session_view(r) for r in rows if p.allows_account(r["account_id"])], "next_cursor": nxt}
 
+    @app.get(f"{API_PREFIX}/stats/messages")
+    def message_stats(request: Request):
+        p = _principal(request, "read")
+        counts = agent.store.read_snapshot(agent.store.message_stats,
+                                           allowed_accounts=None if "*" in p.allow_accounts else p.allow_accounts)
+        return {"ok": True, "data": counts}
+
     @app.get(f"{API_PREFIX}/messages")
     def list_messages(request: Request, account_id: Optional[str] = None, session_id: Optional[str] = None, dir: Optional[str] = None,
                             type: Optional[str] = None, state: Optional[str] = None, since: Optional[str] = None, until: Optional[str] = None,

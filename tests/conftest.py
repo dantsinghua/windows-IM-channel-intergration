@@ -194,3 +194,43 @@ def jbody(resp):
     """
     body = resp.json()
     return {k: v for k, v in body.items() if k != "trace_id"} if isinstance(body, dict) else body
+
+
+@pytest.fixture
+def leased_collector(tmp_path):
+    """Run a single internal step under the same directory lock used by start()."""
+    import asyncio
+    from contextlib import ExitStack
+    from relay.gateway_paths import InstitutionKeys
+    from server.receiver_ledger import account_lock
+
+    with ExitStack() as stack:
+        def acquire(host):
+            if not hasattr(host, "root"):
+                host.root = tmp_path
+                host.keys = InstitutionKeys("test", "test-owner", b"s" * 32, b"a" * 32)
+                host.workbench = "test-workbench"
+            lock = account_lock(host.root / "collector-worker", host.keys.binding(host.workbench, "directory"), blocking=False)
+            stack.enter_context(lock)
+            stack.callback(setattr, host, "_lease", None)
+            stack.callback(setattr, host, "active", False)
+            host._lease = lock
+            host.active = True
+            if not hasattr(host, "_accounts_lock"):
+                host._accounts_lock = asyncio.Lock()
+            return lock
+
+        yield acquire
+
+
+@pytest.fixture
+def registered_host(leased_collector):
+    """Stage a bound account for a single journal or transport step."""
+    def register(owner, row):
+        if owner._lease is None:
+            leased_collector(owner)
+        host = owner._make_host(row)
+        owner.hosts[row["id"], str(row["self_uid"])] = host
+        host._replay()
+        return host
+    return register

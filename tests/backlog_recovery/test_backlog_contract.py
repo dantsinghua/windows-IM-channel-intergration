@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from qtrade_agent.ossbox.xunjia_v22 import XunjiaV22Host
+from qtrade_agent.store import Store
 from relay.collector_bridge import CollectorBridge
 from relay.protocol import Binding, Codec, ProtocolError, digest, envelope, result
 from relay.qtrade_native_port import QTradeNativePort
@@ -60,7 +61,8 @@ def command(b, clock):
                 command_id='cmd-001', peer_id='wxpeer-cGVlcg', text='synthetic reply',
                 content_hash=hashlib.sha256(b'synthetic reply').hexdigest(),
                 control_version=1, context_id='context-001', transport='oss',
-                business_version='2.2', source_watermark=0, expires_at=clock()+10000)
+                business_version='2.2', account_epoch=0, kind='send_text', op='send_text',
+                source_watermark=0, expires_at=clock()+10000)
 
 
 def transport(tmp_path, *, role='service', institution=False):
@@ -99,6 +101,8 @@ def host_env(tmp_path):
     env = transport(tmp_path, role='collector', institution=True)
     env.loop = asyncio.new_event_loop()
     env.bus, env.journal = Bus(), Journal()
+    source = Store(":memory:").open()
+    env.journal.con = source.con
     def provider(event):
         return {'media': [{**m, 'state': 'pending'} for m in event['media']],
                 'attachments': [], 'media_state': 'pending'}
@@ -118,6 +122,7 @@ def host_env(tmp_path):
     reopen()
     yield env
     env.loop.close()
+    source.close()
 
 
 def observe(env, *, native='native-image', image=True, direction='out'):

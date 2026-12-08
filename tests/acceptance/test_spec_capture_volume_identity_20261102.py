@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from qtrade_agent.ossbox.capture import WechatCaptureCoordinator
+from _capture_test_host import open_capture_coordinator
 from qtrade_agent.store import Store
 from relay.file_gateway import GatewayAuth
 from relay.gateway_paths import InstitutionKeys
@@ -34,7 +34,7 @@ def test_retained_owner_uses_persistent_filesystem_identity_across_reopen(tmp_pa
                            client=queues.client, clock=lambda: clock[0], media_provider=None,
                            rows=lambda: store.list_accounts(channel="wechat"), online=lambda *args: True)
     try:
-        coordinator = WechatCaptureCoordinator(host, grant_path=str(path))
+        coordinator = open_capture_coordinator(host, grant_path=str(path))
         coordinator.tick()
         assert coordinator.error is None
         producer = coordinator.producers[g.grant_id]
@@ -73,7 +73,7 @@ def test_retained_owner_uses_persistent_filesystem_identity_across_reopen(tmp_pa
         monkeypatch.setattr(os, "statvfs", observe_filesystem)
         store = Store(str(store_path), clock=lambda: int(clock[0] * 1000)).open()
         host.store = store
-        coordinator = WechatCaptureCoordinator(host, grant_path=str(path))
+        coordinator = open_capture_coordinator(host, grant_path=str(path))
         uploaded_before = list(queues.uploads)
         coordinator.tick()
         with sqlite3.connect(producer.path) as db:

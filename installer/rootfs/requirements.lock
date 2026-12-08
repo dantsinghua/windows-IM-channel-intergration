@@ -605,5 +605,5 @@ websockets==17.1 \
     --hash=sha256:fb88076df585b69c5761c387c0081aa87d7b9eb1b205a6535ca4777e25650d81 \
     --hash=sha256:fd8f47dbf2e8adb15c847215f83436de3fdb120b51fdae0fbbdf69fd97a3ad80 \
     --hash=sha256:ff3e2ba7a9f0a110b0555452e9b5a03a34e11662544e01beea15f144b48ba7b7
-xunjia-collector-runtime==2.2.22 \
-    --hash=sha256:885372086ab4cd643c56f7cf397aa955e107be3bf6049fb70bb2e807cbeec508
+xunjia-collector-runtime==2.2.32 \
+    --hash=sha256:cfda669badef1499e0bfde5246016de97c8b3095b2a81f08fa0b7c6f0506b125

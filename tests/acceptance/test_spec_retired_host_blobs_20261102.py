@@ -26,7 +26,8 @@ def test_daily_cleanup_erases_authenticated_download_without_reopening_transport
 
     binding = local.transport.binding
     now = local.now[0]
-    command = {"owner_user_id": binding.owner_user_id, "account_uid": binding.account_uid,
+    command = {"kind": "send_text", "op": "send_text", "account_epoch": local.store.native_identity("qd90").get("epoch", 0),
+        "owner_user_id": binding.owner_user_id, "account_uid": binding.account_uid,
         "workbench_id": binding.workbench_id, "command_id": "synthetic-retired-command",
         "peer_id": "synthetic-peer", "control_version": 1,
         "content_hash": "a" * 64, "text": BODY, "created_at": now,

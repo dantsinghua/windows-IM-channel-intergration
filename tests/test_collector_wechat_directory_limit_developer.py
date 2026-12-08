@@ -75,7 +75,7 @@ def test_more_than_100_native_sessions_include_the_real_filehelper_record_at_the
 
 
 @pytest.mark.parametrize('native_count', [5000, 5001])
-def test_limit_reached_retains_exact_previous_publication_timestamp_and_pending_sync(store, tmp_path, native_count):
+def test_limit_reached_retains_exact_previous_publication_timestamp_and_pending_sync(store, tmp_path, native_count, leased_collector):
     async def run():
         edge = NativeHTTP(sessions(1, include_filehelper=True))
         app = app_for(store, edge)
@@ -93,7 +93,7 @@ def test_limit_reached_retains_exact_previous_publication_timestamp_and_pending_
             organization_provider=lambda _: pytest.fail('WeChat metadata must not read Qidian organization'),
             client_factory=Client, clock=lambda: now[0])
         app.xunjia_v22_host = host
-        host.active = True
+        leased_collector(host)
         try:
             await asyncio.to_thread(host.metadata_once)
             previous_uploads = list(uploaded)

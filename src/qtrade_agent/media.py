@@ -69,12 +69,14 @@ class Fetched:
     reason: str = ""
     declared_size: Optional[int] = None
     retryable: bool = False
+    quality: Optional[str] = None
 
 
-def _fetched_bytes(data: bytes, max_bytes: int) -> Fetched:
+def _fetched_bytes(data: bytes, max_bytes: int, *, quality: Optional[str] = None) -> Fetched:
     if len(data) > max_bytes:
         return Fetched(False, reason="oversize", declared_size=len(data))
-    return Fetched(True, data=data, declared_size=len(data))
+    valid_quality = quality if quality in ("original", "hd", "thumb") else None
+    return Fetched(True, data=data, declared_size=len(data), quality=valid_quality)
 
 
 class MediaFetchError(RuntimeError):
@@ -111,6 +113,7 @@ class Downloader(Protocol):
 class FakeDownloader:
     """测试用:``blobs[ref_key] = bytes`` 命中即成功;``fail`` 里的键一律失败。**不出网。**"""
     blobs: dict[str, bytes] = field(default_factory=dict)
+    qualities: dict[str, str] = field(default_factory=dict)
     fail: set[str] = field(default_factory=set)
     calls: list[dict[str, Any]] = field(default_factory=list)
 
@@ -122,7 +125,7 @@ class FakeDownloader:
         blob = self.blobs.get(key)
         if blob is None:
             return Fetched(False, reason="not_found")
-        return _fetched_bytes(blob, max_bytes)
+        return _fetched_bytes(blob, max_bytes, quality=self.qualities.get(key))
 
 
 class UrllibDownloader:
@@ -133,10 +136,12 @@ class UrllibDownloader:
     """
 
     def __init__(self, *, honor_env_proxy: bool = False, wa_raw: Optional[Callable[[str], Any]] = None,
+                 wa_media: Optional[Callable[[str], Any]] = None,
                  timeout_s: float = 30.0, user_agent: str = "qtrade-agent"):
         handlers = [] if honor_env_proxy else [urllib.request.ProxyHandler({})]
         self._opener = urllib.request.build_opener(*handlers)
         self._wa_raw = wa_raw
+        self._wa_media = wa_media
         self._timeout_s = timeout_s
         self._ua = user_agent
 
@@ -154,16 +159,18 @@ class UrllibDownloader:
                     or any(ord(ch) < 32 or ch in "/%?#:" for ch in key)
                     or any(part in ("", ".", "..") for part in key.split("\\"))):
                 return Fetched(False, reason="invalid_winagent_ref")
-            if self._wa_raw is None:
+            loader = self._wa_media or self._wa_raw
+            if loader is None:
                 return Fetched(False, reason="winagent_not_wired")
             try:
-                data = await self._wa_raw(wa_path)
+                res = await loader(wa_path)
             except MediaFetchError as error:
                 return Fetched(False, reason=error.reason, retryable=error.retryable)
             except Exception as e:                       # 会话代理不在线 / chatlog 挂
                 transient = isinstance(e, (OSError, TimeoutError)) or getattr(e, "reason", None) == "unreachable"
                 return Fetched(False, reason="winagent:" + type(e).__name__, retryable=transient)
-            return _fetched_bytes(data, max_bytes)
+            data, quality = res if isinstance(res, tuple) else (res, None)
+            return _fetched_bytes(data, max_bytes, quality=quality)
         url = ref.get("url")
         if not url:
             return Fetched(False, reason="no_ref")

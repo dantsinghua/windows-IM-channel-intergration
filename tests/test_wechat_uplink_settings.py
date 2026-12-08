@@ -97,9 +97,9 @@ def collector(local, rig3, tmp_path, endpoints):
     )
 
 
-def test_api_controls_existing_account_transport_and_preserves_pending_event(local, rig3, collector, endpoints):
+def test_api_controls_existing_account_transport_and_preserves_pending_event(local, rig3, collector, endpoints, registered_host):
     _, _, service, paths, queues = endpoints
-    host = collector._make_host(rig3.store.get_account("wx01"))
+    host = registered_host(collector, rig3.store.get_account('wx01'))
     active_transport = host.bridge.adapters["oss"]
     uplink = queues[paths["uplink_path"]]
     status(local.put(url("wx01"), headers=headers("operator"), json={"enabled": False}), "wx01", False)
@@ -114,20 +114,20 @@ def test_api_controls_existing_account_transport_and_preserves_pending_event(loc
     assert service.codec.unpack(packet)["payload"]["ext_msg_id"] == "native-42"
 
 
-def test_slot_takeover_cannot_release_another_accounts_held_packets(local, rig3, collector, endpoints):
+def test_slot_takeover_cannot_release_another_accounts_held_packets(local, rig3, collector, endpoints, registered_host):
     _, _, service, paths, queues = endpoints
     store = rig3.store
     store.upsert_api_client(app_id="original", name="original", level="admin",
                             token="synthetic-original", allow_accounts=["wx01"])
     store.pool_set("windows", slot_holder="wx01")
-    original = collector._make_host(store.get_account("wx01")).bridge.adapters["oss"]
+    original = registered_host(collector, store.get_account('wx01')).bridge.adapters["oss"]
     status(local.put(url("wx01"), headers=headers("original"), json={"enabled": False}), "wx01", False)
     assert publish_event(original) == 1
     assert store.wechat_slot_release_holder("wx01") == 1
     store.set_account_state("wx01", "stopped")
     store.set_account_state("wx02", "running", self_uid="shared-native")
     store.pool_set("windows", slot_holder="wx02")
-    replacement = collector._make_host(store.get_account("wx02")).bridge.adapters["oss"]
+    replacement = registered_host(collector, store.get_account('wx02')).bridge.adapters["oss"]
 
     status(local.get(url("wx02"), headers=headers("other")), "wx02", False)
     assert replacement.flush_events() == 0

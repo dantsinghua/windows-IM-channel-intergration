@@ -736,6 +736,11 @@ const server = createServer(async (req, res) => {
     const page = takePage(res, url, state.sessions, (x) => tsMs(x.last_msg_at))
     return page && okPage(res, page)
   }
+  if (p === '/stats/messages' && m === 'GET') {
+    const total = state.messages.length
+    const received = state.messages.reduce((count, msg) => count + Number(msg.dir === 'in'), 0)
+    return ok(res, { total, received, sent: total - received })
+  }
   if (p === '/messages') {
     const q = url.searchParams
     let rows = state.messages

@@ -156,6 +156,47 @@ def test_async_202_and_wechat_confirm_false_400(rig):
     assert r.status_code == 400 and r.json()["error"]["reason"] == "wechat_confirm_required"
 
 
+@pytest.mark.parametrize("account,op,requested,expected", [
+    ("qd01", "send", None, 60),
+    ("qd01", "send", 10_000, 25),
+    ("qd01", "send", 90_000, 60),
+    ("qq03", "send", None, 35),
+    ("qd01", "get_state", None, 45),
+])
+def test_api_send_result_deadline(rig, monkeypatch, account, op, requested, expected):
+    client, agent = rig["client"], rig["agent"]
+    rig["store"].ensure_account("qq03", "qq", state="running", self_uid="770000001")
+    wait_for = asyncio.wait_for
+    budgets = {}
+
+    async def observe_wait(awaitable, timeout):
+        # 记录异步指令真正交给事件循环的等待秒数，继续执行真实的超时与结果处理。
+        if asyncio.isfuture(awaitable):
+            budgets.setdefault(asyncio.current_task().get_name(), []).append(timeout)
+        return await wait_for(awaitable, timeout=timeout)
+
+    monkeypatch.setattr(asyncio, "wait_for", observe_wait)
+    if account == "qq03":
+        from qtrade_agent.models import CommandResult
+        monkeypatch.setitem(agent.bus.adapters, "qq", SimpleNamespace(
+            capabilities={"send_text"}, send=AsyncMock(return_value=CommandResult(False, "NOT_READY", ""))
+        ))
+    body = {"async": True, "idempotency_key": "deadline-test"}
+    if requested is not None:
+        body["timeout_ms"] = requested
+    if op == "send":
+        body.update(session=PEER, text="synthetic deadline")
+        endpoint = "send"
+    else:
+        body.update(op=op, args={})
+        endpoint = "commands"
+    response = client.post(f"/api/v1/accounts/{account}/{endpoint}", headers=H(), json=body)
+    assert response.status_code == 202
+    trace = response.json()["trace_id"]
+    client.portal.call(agent.bus.wait_quiescent)
+    assert budgets[f"api-async:{trace}"] == [expected]
+
+
 def _seed_messages(st, t0: int):
     for i, (text, dir_) in enumerate([("1Y 1.70 报价", "in"), ("收到", "out"), ("2Y 1.80 报价", "in"), ("嗯", "in")]):
         st.ingest(Message(account_id="qd01", channel="qidian", session=Session("qd01", PEER, "private", PEER), dir=dir_, type="text", text=text,

@@ -1,4 +1,5 @@
 from contextlib import closing, contextmanager
+from functools import partial
 
 
 class CaptureCoordination:
@@ -159,6 +160,10 @@ class CaptureCoordination:
         except (OSError, ValueError, TypeError):
             return False
 
+    def _io_authorized(self, grant):
+        return (self._host_lease is not None and self.authorized(grant)
+                and self.host.capture is self and self.host._running(self._host_lease))
+
     def _account_id(self, grant):
         rows = [r for r in self.host.rows() if r["channel"] == "wechat" and str(r["self_uid"]) == grant.account_uid
                 and r["state"] in ("running", "degraded")]
@@ -221,10 +226,15 @@ class CaptureCoordination:
                         self.host.client(paths["capture_up"]), root/"publication.sqlite3", role="collector",
                         institution_owner=self.host.keys.owner_id, clock=self.host.clock,
                         resolve_gate=lambda g=grant: self._uplink_gate(g))
+                    authorized = partial(self._io_authorized, grant)
+                    # The SDK keeps collector I/O paused until a live host
+                    # supplies authority. The producer also checks account
+                    # availability and the publication switch for message data.
+                    adapter.readiness_guard = adapter.publication_guard = authorized
                     producer = capture.WechatCaptureProducer(store=self.host.store, grant=grant, adapter=adapter,
                         root=root, media_provider=self.host.media_provider, clock=self.host.clock,
                         online_guard=lambda g=grant: self._online(g), refresher=self.refresher,
-                        authorized_guard=lambda g=grant: self.authorized(g))
+                        authorized_guard=authorized)
                     if fresh:
                         cleanup_enabled = self._register_owner(grant, root)
                     self.producers[identity] = producer

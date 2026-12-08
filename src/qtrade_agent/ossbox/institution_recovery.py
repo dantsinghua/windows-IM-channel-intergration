@@ -224,7 +224,7 @@ class CommandRecovery:
                         outcome = self.ledger.cancel(command)
                         if outcome["status"] == "unknown":
                             outcome = self.ledger.reconcile(command, self.native_reconcile)
-                    if outcome.get("evidence") == "native-echo-classification-held":
+                    if outcome.get("evidence") in ("native-echo-classification-held", "local-control-awaiting-application"):
                         continue
                     if outcome.get("evidence") == "qidian-native-action-conflict":
                         raise receiver.ProtocolError("NATIVE_ACTION_MAPPING_CONFLICT")
@@ -237,7 +237,13 @@ class CommandRecovery:
                 progress["processed"] += 1
             except receiver.CollectorNotReady:
                 raise
-            except receiver.ProtocolError:
+            except receiver.ProtocolError as exc:
+                if str(exc) == "SESSION_RESET_CONTEXT_RETIRED":
+                    self._require_ready()
+                    self.ledger.mark_source(source, fingerprint, reason="SESSION_RESET_CONTEXT_RETIRED")
+                    self._require_ready()
+                    adapter.ack(token, reason="SESSION_RESET_CONTEXT_RETIRED")
+                    continue
                 errors.append("COMMAND_OR_RECEIPT_IDENTITY_CONFLICT")
             except Exception:
                 errors.append("COMMAND_OR_RECEIPT_PERSISTENCE_UNAVAILABLE")

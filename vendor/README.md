@@ -1,5 +1,9 @@
 # Collector runtime
 
+## 2026-12-02 机构采集协议 2.2.32
+
+当前构建钉住 `xunjia_collector_runtime-2.2.32-py3-none-any.whl`，SHA-256 为 `cfda669badef1499e0bfde5246016de97c8b3095b2a81f08fa0b7c6f0506b125`。版本、wheel 实物、requirements.in、requirements.lock 与 wheels.expected 共同核验。维护方交付的 18 份模块摘要及 wheel RECORD 已复核；下文为历史版本记录。
+
 ## 2026-11-19本地定稿：atomic-v4 2.2.22已集成并切换，158待验
 
 安琳，正式SDK为 `xunjia_collector_runtime-2.2.22-py3-none-any.whl`，**81,788 bytes**，SHA256 **`885372086ab4cd643c56f7cf397aa955e107be3bf6049fb70bb2e807cbeec508`**，本席本次重算一致。atomic-v4源码/新包/独立runtime门已PASS；独立compat外36/内131、backlog48、host/retention/lifecycle53分别PASS，原131安全断言未改；主仓集成后31回归通过，不累计重叠用例。

@@ -77,9 +77,11 @@ class WechatPoller:
         return int(cur.value_int or 0) if cur else 0
 
     def account_seq(self, account_id: str) -> int:
-        """全量轮的 ``since_seq`` = 该账号所有会话水位的最大值(依据 06 §2.9.2「seq 单调、不复用」)。"""
+        """全量轮的 ``since_seq`` = 已完成全量轮水位(受 per-talker 最大值约束),不受单会话 ``only_sessions`` 快读跨跳污染。"""
         rows = self.store.cursors_list(account_id, CURSOR_PREFIX)
-        return max((int(c.value_int or 0) for c in rows), default=0)
+        talker_max = max((int(c.value_int or 0) for c in rows), default=0)
+        full = self.store.cursor_get(account_id, "chatlog_seq_full")
+        return talker_max if full is None else min(int(full.value_int or 0), talker_max)
 
     # ------------------------------------------------------------------ 一轮
     async def poll(self, acct: WechatAccountView, only_sessions: Optional[list[str]] = None) -> int:
@@ -113,7 +115,7 @@ class WechatPoller:
                            or current.get("desired_state") != before.get("desired_state")):
                 return 0
             try:
-                result = await self._ingest(acct, rows, epoch=epoch)
+                result = await self._ingest(acct, rows, epoch=epoch, full_round=only_sessions is None)
             except WeChatCallFailed as error:
                 self._read_failed(acct.id, error, now)
                 return 0
@@ -128,7 +130,8 @@ class WechatPoller:
             self.alerts.resolve("WECHAT_READ_RETRY_EXHAUSTED", subject="account:" + acct.id, account_id=acct.id)
             return result
 
-    async def _ingest(self, acct: WechatAccountView, rows: list[dict[str, Any]], *, epoch: int) -> int:
+    async def _ingest(self, acct: WechatAccountView, rows: list[dict[str, Any]], *, epoch: int,
+                      full_round: bool = True) -> int:
         """Validate identities first and commit every session watermark in one batch."""
         by_talker: dict[str, list[tuple[int, dict[str, Any]]]] = {}
         for r in rows:
@@ -144,9 +147,12 @@ class WechatPoller:
                 detail = {"error": {"reason": "wechat_read_invalid_response"}}
                 raise WeChatCallFailed(503, detail, "/wa/v1/wechat/read") from None
             by_talker.setdefault(talker, []).append((seq, r))
+        prior_full = self.account_seq(acct.id)
         updates = []
         messages = []
         skipped = 0
+        batch_max_seq = prior_full
+        batch_last_ts = 0
         for talker, group in by_talker.items():
             group.sort(key=lambda pair: pair[0])
             previous = self.store.cursor_get(acct.id, CURSOR_PREFIX + talker)
@@ -161,10 +167,20 @@ class WechatPoller:
                 messages.append(message)
                 last_ts = message.ts_ms
             watermark = max(int(previous.value_int or 0) if previous else 0, group[-1][0])
+            batch_max_seq = max(batch_max_seq, watermark)
+            batch_last_ts = max(batch_last_ts, last_ts)
             updates.append(CursorUpdate(acct.id, CURSOR_PREFIX + talker, watermark,
                                         _cursor_value(last_ts, watermark), native_account_uid=acct.self_uid))
         if not updates:
             return 0
+        if full_round:
+            updates.append(CursorUpdate(acct.id, "chatlog_seq_full", batch_max_seq,
+                                        _cursor_value(batch_last_ts, batch_max_seq),
+                                        native_account_uid=acct.self_uid))
+        elif self.store.cursor_get(acct.id, "chatlog_seq_full") is None:
+            updates.append(CursorUpdate(acct.id, "chatlog_seq_full", prior_full,
+                                        _cursor_value(0, prior_full),
+                                        native_account_uid=acct.self_uid))
         if skipped:
             log.warning("WeChat malformed message rows account=%s count=%d", acct.id, skipped)
         results = await self.events.ingest_batch_async(messages, updates[0] if len(updates) == 1 else tuple(updates),

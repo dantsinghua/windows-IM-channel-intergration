@@ -177,8 +177,8 @@ def test_package_shared_runtime_is_declared_and_vendored():
     project = tomllib.loads((SOURCE / "pyproject.toml").read_text())["project"]
     deps = {canonicalize_name(Requirement(dep).name): Requirement(dep) for dep in project["dependencies"]}
     assert "xunjia-collector-runtime" in deps, "SHARED runtime is absent from wheel dependency metadata"
-    assert str(deps["xunjia-collector-runtime"].specifier) == "==2.2.22"
-    assert (SOURCE / "vendor/xunjia_collector_runtime-2.2.22-py3-none-any.whl").is_file()
+    assert str(deps["xunjia-collector-runtime"].specifier) == "==2.2.32"
+    assert (SOURCE / "vendor/xunjia_collector_runtime-2.2.32-py3-none-any.whl").is_file()
 
 
 def test_package_clean_wheels_import_shared_runtime(tmp_path):

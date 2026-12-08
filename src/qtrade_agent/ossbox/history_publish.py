@@ -116,7 +116,9 @@ class NativeHistoryPublisher:
     def status(self):
         with self.db() as db:
             pending = db.execute('SELECT reason,count(*) n FROM history_retry GROUP BY reason').fetchall()
-        return {**self.stats, 'retention_days': 7, 'source': 'qidian_main_database', 'unresolved_media': [dict(r) for r in pending]}
+        source = ('managed_qidian_private_export' if getattr(self.reader.source, 'history_source', None)
+                  == 'managed_qidian_private_export' else 'qidian_main_database')
+        return {**self.stats, 'retention_days': 7, 'source': source, 'unresolved_media': [dict(r) for r in pending]}
 
     def _publish_media(self, items):
         from relay.gateway_paths import CONTRACT, CHUNK_BYTES

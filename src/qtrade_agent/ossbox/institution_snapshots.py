@@ -4,6 +4,7 @@ import re
 import sqlite3
 import threading
 import time
+from .account_claims import AccountClaims
 
 def publication_error(exc):
     """Expose fixed error codes/status, never upstream bodies or credentials."""
@@ -33,6 +34,7 @@ class SnapshotPublisher:
             if "generation" not in columns:
                 db.execute("ALTER TABLE sync_request ADD COLUMN generation INTEGER NOT NULL DEFAULT 0")
         self.path.chmod(0o600)
+        self.claims=AccountClaims(self)
     @contextmanager
     def db(self):
         db=sqlite3.connect(self.path,timeout=10); db.row_factory=sqlite3.Row

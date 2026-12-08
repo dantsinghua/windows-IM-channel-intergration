@@ -1461,12 +1461,21 @@ class WeChatSession:
         return {"messages": msgs, "next_seq": msgs[-1]["seq"] if msgs else since_seq,
                 "lookback_overlap_s": self._cfg.lookback_overlap_s}
 
-    async def media(self, key: str) -> bytes:
-        """#40:代理 chatlog ``/image/<key>``(同源限制与 20MB 上限由后端实现负责)。"""
+    async def media_resource(self, key: str) -> tuple[bytes, str]:
+        """#40:代理 chatlog ``/image/<key>`` 并返回 ``(字节, 质量等级)``(``original`` / ``hd``)。"""
         try:
-            return await self._wx.media(key)
+            fn = getattr(self._wx, "media_resource", None)
+            instance_dict = getattr(self._wx, "__dict__", {})
+            if callable(fn) and not ("media" in instance_dict and "media_resource" not in instance_dict):
+                return await fn(key)
+            return await self._wx.media(key), "original"
         except FileNotFoundError as e:
             raise WaError(TARGET_NOT_FOUND, f"媒体 {key} 不存在", reason="media_not_found") from e
+
+    async def media(self, key: str) -> bytes:
+        """#40:代理 chatlog ``/image/<key>``(同源限制与 20MB 上限由后端实现负责)。"""
+        data, _ = await self.media_resource(key)
+        return data
 
     async def sessions(self, *, keyword: Optional[str] = None, limit: int = 100) -> list[dict[str, Any]]:
         async with self._reading():

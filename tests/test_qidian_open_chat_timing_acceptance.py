@@ -173,8 +173,7 @@ async def test_navigation_subspans_are_ordered_inside_the_original_parent_withou
     children = assert_nested(events, NAVIGATION)
     assert children[0]["outcome"] == "navigate" and children[-2]["outcome"] == "verified"
     assert adb.typed == ['10001', body]
-    assert adb.taps == ["search", "search-focus", "result", "enter", "settings", "profile", "back", "back", "focus",
-                         "settings", "profile", "back", "back", "send"]
+    assert adb.taps == ["search", "search-focus", "result", "enter", "settings", "profile", "back", "back", "focus", "send"]
     assert not any("sqlite3" in cmd or "select" in cmd.lower() for cmd in adb.cmds)
 
 

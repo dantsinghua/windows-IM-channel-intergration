@@ -1,4 +1,4 @@
-"""B5/B6 frozen 2.2.22 wheel acceptance; no product/service/build mutations."""
+"""B5/B6 frozen 2.2.32 wheel acceptance; no product/service/build mutations."""
 from __future__ import annotations
 
 import ast
@@ -29,50 +29,52 @@ from packaging.utils import canonicalize_name
 
 REPO = Path(__file__).resolve().parents[2]
 SOURCE = Path(os.environ.get("QT_COMPAT_SOURCE", REPO))
-FROZEN_ACCEPTANCE = REPO / "tests" / "fixtures" / "runtime-2.2.22-acceptance.zip"
-VERSION = "2.2.22"
+FROZEN_ACCEPTANCE = REPO / "tests" / "fixtures" / "runtime-2.2.32-acceptance.zip"
+VERSION = "2.2.32"
+WHEEL_SHA256 = "cfda669badef1499e0bfde5246016de97c8b3095b2a81f08fa0b7c6f0506b125"
 WHEEL_NAME = f"xunjia_collector_runtime-{VERSION}-py3-none-any.whl"
 DIST_INFO = f"xunjia_collector_runtime-{VERSION}.dist-info"
 SOURCE_HASHES = {
     "relay/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "relay/protocol.py": "0c99ce63bbb3d4ff9fa4aa180751aee4df09e7e3e08942087154e35c436a6341",
-    "relay/collector_bridge.py": "ff7ecc54802b57dc19d4b7baeb1318e5e8af107e94c1389c2297d9844f868466",
-    "relay/site_egress.py": "5f8234f9e0f917f9aed226fdce49c229a9cec7fdd36ea11e4305b5863020bf00",
-    "relay/qtrade_native_port.py": "176ccb894ba7af259ea62760e1b08d85bdd51a26883df2cd940b72a2cd7e9bea",
+    "relay/protocol.py": "31f4f7c58ec49b9cbddc123d146f6525f990082bd266e5dee79f71b0f6039534",
+    "relay/collector_bridge.py": "03c7108e6f810037643fb9cf6f7a25d0ee82351508817bc3242d538bdb365462",
+    "relay/site_egress.py": "739a41f8c5f688efa90943b6a49569844d2cc4d620caf487c3168eb0291b780c",
+    "relay/qtrade_native_port.py": "d7292788a41248fcf3bc5fd0afdb028810dcae98b6063ec42f31a78e2290b230",
     "server/__init__.py": "511397f2dd426c5b5e90c38faafa1c2bd431edcdf1ed352fe104f5d1edde5bec",
-    "server/receiver_ledger.py": "4512641e9c020ef2422f68d2c4021b58562b2814819cef688a8e2e71ac04f535",
-    "server/transports.py": "ce5dc6eeb3f8252285fe32454ddcff7f394b1684716281e294fbe389e454e2d1",
-    "relay/file_gateway.py": "132caed9b531fadbe7df5f9cdad18062e6a348876b3f1fd6186a4958f795979e",
-    "server/file_gateway_transport.py": "93cfeab2c0d2942e603c688ad62559ff775b8439689b8d63d9e69da12eef728c",
-    "relay/file_gateway_connection.py": "29933a07e0059f12e5701f02bf2382620944521d3d05038ca09a2c39fa050401",
-    "relay/gateway_paths.py": "51c3cec786f9e69518d653c2f5775437e716ec23a691ec4cfffb305a44fcbe71",
-    "relay/institution_codec.py": "7aae147ca3047657236e180cf24689fd4a764cabc5d7dc1d488c822d5e4a35bf",
-    "relay/institution_directory.py": "c5642ba9b2435f3aa6c50643576112f090949835ba4c8723a5eec0cac3539489",
-    "relay/institution_archive.py": "2436489949cb1128834e5610695191ff41d510a74803d00bcdca0280814076b9",
-    "server/institution_transport.py": "28872c7270c5c8beae7844810cd867065015675926f089853a969da04eae55ad",
-    "relay/wechat_capture.py": "4e21e3525f25258e5e4bdbcacc9fe96bf2fab5ef856db95df518dbca0cd664a9",
-    "server/wechat_capture_transport.py": "fed2608c1ac355788c0efa4136dbd49b97f14db993864850759fd2d844c5826a"
+    "server/receiver_ledger.py": "d0ca7b8980dd691ed4ff4def0ac7732d6a8e4d82216f1184ab830bbcc42cecfb",
+    "server/transports.py": "8bd4c4777c0fe4ad7e2da8e9a6791b8f0bb2c6a51a89d415b476e76f9e29c64f",
+    "relay/file_gateway.py": "f54968527ce7e7745cb316c475266b8380acfebd05c10407f4934a9fa0bd3118",
+    "server/file_gateway_transport.py": "609a82560464dfa36649cfdbb589a65686d311e24b8aeeedc3443b03f480d56c",
+    "relay/file_gateway_connection.py": "5addf0c1454c5c9079af73604c24d91feb2e399acc24dc48e59c74ca387c8ead",
+    "relay/gateway_paths.py": "e69a4c5175129f3cd139639e2a26b124ddaaf173ea0cf343b2740898621daef7",
+    "relay/institution_codec.py": "b87bbe9c68db6e220ed91d8ecfb93d582025b266550dbbe7635e455fafc959d3",
+    "relay/institution_directory.py": "7f28fd820c2ae5f6a736fa9f75e95faf364bd54e8d774710ced13cd6334e70e5",
+    "relay/institution_archive.py": "acc2d9cb37c5f99af4384a82d83c9f2c032c3ba79336098c7b6e5914b6592a7a",
+    "server/institution_transport.py": "a7c6cff3991e9ece67eae15f595b1648a24892d88e2ee0f51779b29f350f5a88",
+    "relay/wechat_capture.py": "61adf113fe520fa6366fc854533213ff0ccdf2f4b79c643a5c52387abac2bf76",
+    "server/wechat_capture_transport.py": "4a81cce6ffc2edc39aad566b0f806ffd726a82907795c1c2c8ff49f2ab8c1050"
 }
 TEST_HASHES = {
-    "tests/conftest.py": "47a8d1a3d54b82ab71c3886aad00a757c38b81c1a71f3b06d806b434080fac77",
-    "tests/cutover/test_manifest_recovery_20261102.py": "6bd4e08b2a3c776e07d33302442759b56062399d338f81a4b74a0414c89c0968",
-    "tests/cutover/test_manifest_recovery_depth_20261102.py": "701b808ef5b463f75d3da24f78b9a674b076b6d12e3da18ff1c21827b0a243eb",
-    "tests/cutover/test_institution_path_contract.py": "230f609e60eb6a0787d18c9beee6c005d3d714e98bb8e40e2f28bbfaed99c41e",
+    "tests/conftest.py": "ca057f9b6bbffa8b4cf550918a34ecd51045ff30a603c1800883cef68ec24705",
     "tests/cutover/file_gateway_fakes.py": "0495e3281e7e6cddb11fa9b201aef5d24d9d6cafc34c1f6b25b8ca0dee6e163b",
-    "tests/cutover/test_collector_replica_retention_20261102.py": "7d5c3c77140e47fafbd66b3509bbf4064f03dc13e3fd096889e3511dea819f83",
-    "tests/cutover/test_collector_replica_retention_boundaries_20261102.py": "e8b8a09a70f3b88df7468ff9a467a5e3c668ab099b6c39ecae5e4038dd0a4c96",
-    "tests/cutover/test_replica_legacy_path_20261102.py": "bffa5597727a773a8fe92375533adfa0661baaac145c58da54658b580f6eadba",
-    "tests/cutover/test_replica_live_pending_20261102.py": "096d20da98b0cea8e2e18a5886d874460fbed25a12de835b59dd0675cad94302",
-    "tests/cutover/test_replica_keyless_retention_20261102.py": "4e90fc8acf41f581ec123984ca05aba21d00d06608643841cadd28fc84c9ea47",
-    "tests/cutover/test_replica_keyless_boundaries_20261102.py": "4fa6a4d495588aa6292a77038274c73dfc888e45eb3ef2c0abc2497b5032ce6a",
-    "tests/cutover/test_replica_keyless_provenance_20261102.py": "ef4905cd0cafa6b4eed59c156a9b4fc10ead67836eb09a78c6a0c6dfbfaa58c7",
-    "tests/cutover/test_retained_deadline_registration_20261103.py": "c33170d200eee286e77d1c2ee9725e0a18cedcff314c0e3695bf993c02288625",
-    "tests/cutover/test_replica_media_references_20261103.py": "b766b8c3b3db8c49955fe42e6dcff62384acbef9933235e13a1579d676822227",
-    "tests/cutover/test_replica_media_recovery_boundaries_20261103.py": "860a98f29d0dd893bf020e20971e019631746044419ddde9ec10f106cf567248",
-    "tests/cutover/test_replica_media_retry_progress_20261103.py": "828fb540ee4ec10773e3afe106e03440a831a5812699bc698fb9401cfe6f209b",
     "tests/cutover/fixtures/media_218/generate.py": "91c9c789c27ec6ceeaa94930cd2b4de7f92e2c2b7131ec09ecca2676dfea2eb3",
     "tests/cutover/fixtures/media_218/ledger.sql": "454b972810e499517411a61cbf586d6d3e42fda98845fb23184c5da91c40b03f",
-    "tests/cutover/fixtures/media_218/manifest.json": "e69706bf305bd1c76fb6d2a03d66f559480d588c56eaf718d125a02b97506901"
+    "tests/cutover/fixtures/media_218/manifest.json": "e69706bf305bd1c76fb6d2a03d66f559480d588c56eaf718d125a02b97506901",
+    "tests/cutover/test_collector_replica_retention_20261102.py": "09e9c11351f454a4a868b5ff6b72e96c8bacc16af676fe3da7427b0803c572c3",
+    "tests/cutover/test_collector_replica_retention_boundaries_20261102.py": "9e72457f63e3877992569dce1d30e7022245a46bb3ef4c6e14434f1a8efadcbf",
+    "tests/cutover/test_institution_path_contract.py": "144db27232cbd07e20a2ec5bfbcedf56ad24fd911576a2c814903fc54e995ae8",
+    "tests/cutover/test_manifest_recovery_20261102.py": "2e047ac48a970a322dd7bc9195985eb2254d36c127cef9e92647b11630a4eac3",
+    "tests/cutover/test_manifest_recovery_depth_20261102.py": "701b808ef5b463f75d3da24f78b9a674b076b6d12e3da18ff1c21827b0a243eb",
+    "tests/cutover/test_replica_keyless_boundaries_20261102.py": "4fa6a4d495588aa6292a77038274c73dfc888e45eb3ef2c0abc2497b5032ce6a",
+    "tests/cutover/test_replica_keyless_provenance_20261102.py": "ef4905cd0cafa6b4eed59c156a9b4fc10ead67836eb09a78c6a0c6dfbfaa58c7",
+    "tests/cutover/test_replica_keyless_retention_20261102.py": "4e90fc8acf41f581ec123984ca05aba21d00d06608643841cadd28fc84c9ea47",
+    "tests/cutover/test_replica_legacy_path_20261102.py": "bffa5597727a773a8fe92375533adfa0661baaac145c58da54658b580f6eadba",
+    "tests/cutover/test_replica_live_pending_20261102.py": "096d20da98b0cea8e2e18a5886d874460fbed25a12de835b59dd0675cad94302",
+    "tests/cutover/test_replica_media_recovery_boundaries_20261103.py": "860a98f29d0dd893bf020e20971e019631746044419ddde9ec10f106cf567248",
+    "tests/cutover/test_replica_media_references_20261103.py": "87c2ebff0408db1ed03366946c0f2775da1156a8c5302057eb705434bc374bbe",
+    "tests/cutover/test_replica_media_retry_progress_20261103.py": "828fb540ee4ec10773e3afe106e03440a831a5812699bc698fb9401cfe6f209b",
+    "tests/cutover/test_retained_deadline_registration_20261103.py": "c33170d200eee286e77d1c2ee9725e0a18cedcff314c0e3695bf993c02288625",
+    "tests/tls_material.py": "14fabe7e24f46162e53d5c6be1a0aff2359c24cfd7df3677f226474d81df294a"
 }
 EXPECTED_COUNTS = {
     "test_manifest_recovery_20261102.py": 21,
@@ -150,6 +152,7 @@ def test_runtime_pin_and_vendor_are_one_exact_release():
     assert project["tool"]["uv"]["sources"]["xunjia-collector-runtime"] == {"path": f"vendor/{WHEEL_NAME}"}
     assert sorted(p.name for p in (SOURCE / "vendor").glob("xunjia*collector*runtime*.whl")) == [WHEEL_NAME]
     assert _wheel().stat().st_size < 200_000
+    assert sha256(_wheel().read_bytes()) == WHEEL_SHA256
 
 
 @pytest.mark.parametrize("name", ["requirements.in", "requirements.lock", "wheels.expected"])
@@ -217,7 +220,7 @@ def test_acceptance_rejects_tampered_wheel_copy(case):
         members[f"{DIST_INFO}/RECORD"] = output.getvalue().encode()
         check = _assert_record
     else:
-        members["server/_collector_build.py"] = members["server/_collector_build.py"].replace(b"2.2.22", b"2.2.21")
+        members["server/_collector_build.py"] = members["server/_collector_build.py"].replace(VERSION.encode(), b"0.0.0")
         check = _build_literals
     with pytest.raises(AssertionError):
         check(members)
@@ -266,8 +269,8 @@ def _verified_spawn_target(target, args, kwargs, wheel, report):
 
 
 def _staged_fixture_path(staged, name):
-    """Preserve cutover fixture paths; the shared root conftest stays at the root."""
-    relative = Path("conftest.py") if name == "tests/conftest.py" else Path(name).relative_to("tests/cutover")
+    """Keep upstream imports and fixture-relative data paths intact."""
+    relative = Path(name)
     assert not relative.is_absolute() and ".." not in relative.parts
     return staged / relative
 
@@ -308,7 +311,7 @@ def _wheel_probe():
     _forbid_network()
     assert not any(name in sys.modules for name in ("relay", "server"))
     before = _assert_runtime_origin(wheel)
-    sys.path.insert(1, str(staged))
+    sys.path[1:1] = [str(staged), str(staged / "tests/cutover")]
     child_reports = []
     original_start = multiprocessing.context.SpawnProcess.start
 
@@ -340,7 +343,7 @@ def _wheel_probe():
 
     result = Results()
     assert set(EXPECTED_COUNTS) <= {Path(name).name for name in TEST_HASHES}, "Missing frozen behavior test input"
-    targets = [str(staged / name) for name in EXPECTED_COUNTS]
+    targets = [str(staged / "tests/cutover" / name) for name in EXPECTED_COUNTS]
     multiprocessing.context.SpawnProcess.start = start_with_origin_audit
     try:
         rc = pytest.main(["-q", "-s", "--tb=short", "-c", str(staged / "pytest.ini"),
@@ -355,7 +358,7 @@ def _wheel_probe():
     assert len(child_reports) == 1, "Boundary gate must actually spawn its fresh business process"
     child = json.loads(child_reports[0].read_text())
     assert child["pid"] != os.getpid() and child["ppid"] == os.getpid()
-    assert child["target"] == "test_collector_replica_retention_boundaries_20261102._stale_process"
+    assert child["target"] == "tests.cutover.test_collector_replica_retention_boundaries_20261102._stale_process"
     assert child["version"] == VERSION
     assert child["origins_before"] == child["origins_after"] == before
     print("B6_WHEEL_CHILD_ORIGINS=" + json.dumps(child, sort_keys=True))
@@ -371,7 +374,7 @@ def _strict_path_probe():
     kind, scenario = sys.argv[5:7]
     _forbid_network()
     before_origins = _assert_runtime_origin(wheel)
-    sys.path.insert(1, str(staged))
+    sys.path[1:1] = [str(staged), str(staged / "tests/cutover")]
     from relay.protocol import ProtocolError
     from test_collector_replica_retention_20261102 import local, event, START
     from test_collector_replica_retention_boundaries_20261102 import receiver, reopened, scope, snapshot
@@ -436,6 +439,8 @@ def _run_isolated_wheel_probe(tmp_path, mode, *extra):
         target = _staged_fixture_path(staged, name)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(raw)
+    for package in ("tests", "tests/cutover"):
+        (staged / package / "__init__.py").touch()
     (staged / "pytest.ini").write_text("[pytest]\n")
     # Hostile package candidates also prove ordinary site-packages cannot win.
     shadow = tmp_path / "old-site-packages"

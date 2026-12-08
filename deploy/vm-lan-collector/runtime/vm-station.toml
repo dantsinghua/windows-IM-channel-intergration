@@ -1,0 +1,8 @@
+[station]
+workbench_id = "e59c16c052ac45ad98442e3215354393"
+workbench_name = "VM-LAN企点采集站"
+institution_id = "9f698db2bf1e46ee7eeb79edfd34ae1f"
+expected_uid = "3007378246"
+base_url = "https://its-relay.yingmi.cn"
+capacity_file = "/var/lib/qtrade/external-calibration-20261206.json"
+ui_gate_dir = "/run/qtrade-vmlan-ui"

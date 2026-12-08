@@ -1,0 +1,20 @@
+[Unit]
+Description=Connect the VM-LAN Qidian device after boot
+Requires=qtrade-vmlan-qd01-redroid.service qtrade-vmlan-qd01-adb.service
+After=qtrade-vmlan-qd01-redroid.service qtrade-vmlan-qd01-adb.service
+PartOf=qtrade-vmlan-qd01-redroid.service qtrade-vmlan-qd01-adb.service
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+PrivateDevices=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+RemainAfterExit=yes
+TimeoutStartSec=255
+ExecStart=/usr/local/libexec/qtrade-vmlan-qd01-device-ready
+
+[Install]
+WantedBy=qtrade-vmlan-qd01-redroid.service

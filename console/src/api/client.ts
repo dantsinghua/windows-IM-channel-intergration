@@ -169,6 +169,7 @@ export const messagesApi = {
   patchSession: (accountId: string, sessionId: string, body: Pick<SessionRow, 'muted' | 'capture_text' | 'retention_days'> & { media_policy?: string | null }) => request<SessionRow>(`/accounts/${accountId}/sessions/${sessionId}`, { method: 'PATCH', body }),
 
   list: (q: MessageQuery) => requestList<Message>('/messages', { query: q as Record<string, unknown> }),
+  stats: () => request<{ total: number; received: number; sent: number }>('/stats/messages', { signal: AbortSignal.timeout(15_000) }),
   get: (id: string) => request<Message>(`/messages/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(15_000) }),
   /** #55 取媒体一律按 sha256,`ref` 只用于显示 */
   media: (sha256: string, options: { signal?: AbortSignal } = {}) =>

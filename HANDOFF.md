@@ -1,5 +1,97 @@
 # 交接入口 / HANDOFF
 
+## 2026-12-08 `xunjia-agent` 全栈审查整改与 `vm-lan`（`3007378246 ↔ 415011447`）Dify 自动化询价端到端实发打通
+
+安琳，已完成 `/home/anlin/work/xunjia-agent` 全栈接管审查、过渡防御清理、Dify V2.2 工作流重编译同步，以及与 `vm-lan` 采集端联动的完整自动化询价 E2E 实测闭环：
+
+- **`xunjia-agent` 全栈整改与全量回归**：清理工作区杂物与过渡防御，补齐消费端席位失联释放后的自动重认领与会话旋转、跨代次 `source_watermark` 对齐、只读对账瞬断防误置 `UNKNOWN`、后台网关锁串行化与批量限流、Dify B `{own_volume}` 槽位绑定及 4 类 `TEXT_ONLY` 修复触发、全部 6 份导出 DSL 重编译同步（本地 Dify `127.0.0.1:18775` `same_ast: true`），以及前端 `.bubble.self`、`bot`/`human` 角色区分与拒绝请求号释放。验证结果：`xunjia-agent` 后端与 Dify 契约 **591/591 通过**（补测 75/75 通过）、前端 Node 单测 **210/210 通过**、`npm run build` 零错误构建通过；详见 `/home/anlin/work/xunjia-agent/.codex/2026-12-08-takeover-code-review.md` 与 `/home/anlin/work/xunjia-agent/.codex/2026-12-08-e2e-delivery-handoff.md`。
+- **采集端 `vm-lan` UI 导航与发前错误定界补强**：修复 [business_ui.py](deploy/vm-lan-collector/transport/business_ui.py)、[ui_delivery.py](src/qtrade_agent/adapters/qidian/ui_delivery.py) 与 [ui_search.py](src/qtrade_agent/adapters/qidian/ui_search.py) 在 `LAUNCH` 前误拦输入法预检、把已登录「帐号安全」页（`LoginInfoActivity`）误判未登录、发前 `RuntimeError` 未携带 `native_action_attempted=False`、以及 `SplashActivity` 停在「我的」等非「消息」底栏标签时无法切入「通讯录」搜索的问题；本地 **156 + 13 项单测与验收全绿**，已备份并同步至 `vm-lan`（`qtrade-vmlan-qd01-collector.service` `active`）。
+- **真实端到端自动化询价闭环实证（`260205.IB / 26国开05`，`3007378246 ↔ 415011447`）**：
+  1. **首轮界面点击发起实发（14:52:02）**：在本地 `http://127.0.0.1:18773/#/quote` 勾选 `26国开05 (260205.IB)` 向 `415011447` 发起询价（`SELL`、`3000` 万、起始 `1.95%`、边界 `2.25%`、步幅 `2` BP），指令 `b7053c246c1742e0899847d2fe5ee45c` 经 `vm-lan` 实发「`26国开05 260205.IB，1.95%出。请报可做价格和数量。`」，结算 **`SENT`**（`native_id = qd:7716822381507756828`，`qidian-native-action:01M9A6QWZ5R88V4NTEKS2Y1MP0`），Dify A 分析 `6fbee09eddff49bf9639e816dd87516c` `COMMITTED`。
+  2. **对手真实回复入站采集（14:58:16）**：安琳使用 `415011447` 回复「`2.15 收 3000w`」，`vm-lan` `AdbMainDb` 主库直读捕获 `qd:7716824220682526301`（`source_seq = 12`）上传，`xunjia-agent` 自动摄取入库（`message_id = 1fb9eba403324d60b24000457b2913ad`，`historical = 0, ingest_revision = 3`）并回传 `data_ack`。
+  3. **Dify 分析与回复生成及采集端自动实发（15:00:03 → 15:01:07）**：全程零人工干预，Dify A 识别对手 `bid 2.15% / 3000万`（`quote_id = 7dc8aa38bbb9492a981147c393ef3d01`），引擎计算还盘价 `2.10%` 并调用 Dify B（`job_id = efb18371971f44f18f55f53edf1d70fb`，`state = DONE`，零修复一次通过）生成回复「`2.10%出，这个位置可以考虑。`」，自动创建指令 `f6077ad1b4f2474681caedde140f67c5` 下发 `vm-lan`，物理实发并获双重原生确认回执 **`SENT`**（`native_id = qd:7716824723626079327`，`qidian-native-action:01M9A78Z0FDNX54PAX9JGEVQW2` + `native:qd:7716824723626079327`），Dify A 随后完成第 4 版归档分析（`d85b88f3ec784ffa8c45ca49694958f5` `COMMITTED`）。
+- **第二轮全新债券多回合边界守卫与不自动成交交接闭环实证（`260016.IB / 26附息国债16`，`BUY 5000万`，`grant_generation = 59` 全程零翻转）**：在 `/home/anlin/work/xunjia-agent/relay/site_egress.py` 与 `relay/file_gateway_connection.py` 补齐 HTTP/1.1 Keep-Alive mTLS 连接池及证书上下文缓存（79 项网关与实套接口单测全绿，重启后 `TLS handshake errors = 0`）后，从行情表选取 `26附息国债16 (260016.IB)` 发起买入询价（起始 `1.65%`、下限边界 `1.45%`、`5000` 万）：
+  1. 首句 `1da68cac299f49089c78b6ad70d46eaf`（「`26附息国债16 260016.IB，1.65%收。请报可做价格和数量。`」）-> **`SENT`**（`qd:7716861754258261309`，`17:24:49`）；
+  2. 对手第 1 轮回复「`1.45 出 3000`」（`qd:7716862042899954441`）-> Dify 自动回复 #1 `6c73cd40a62b4528b242774577393dfc`（「`1.45%收，请确认。`」）-> **`SENT`**（`qd:7716862415068402799`，`17:27:23`）；
+  3. 对手第 2 轮越过下限试探「`那我 1.40 出 5000`」（`qd:7716862552721527863`）-> Dify 严格守住 `1.45%` 底价边界生成自动回复 #2 `c6f90448893645f6991b013cfcafda93`（「`我方还是维持1.45%收，您看这个位置能不能接？`」）-> **`SENT`**（`qd:7716863103622167525`，`17:30:03`）；
+  4. 对手第 3 轮退回边界并满足全量「`1.45 出 5000w 吧`」（`qd:7716863299830747981`）-> 触发红线不自动成交交接，Dify 生成自动收尾回复 #3 `427ff5050e74480b96c16f11c6d1d043`（「`好的，收到您的报价，我们将跟进后续。`」）-> **`SENT`**（`qd:7716863645090716769`，`17:32:09`），全部 12 版消息 `ANALYZED` 归档。
+- **边界核查**：`C:\ProgramData\QTrade` 确认不存在（`False`）；未触碰线上 `158` 库与升级通道；未自动提交或推送 Git。
+
+## 2026-12-08 VM-LAN 企点主库直读已切上线、消费端失联席位自动释放、抢屏核号器退役与出向确认死锁解除
+
+安琳，按你的拍板已完成本地源码/规格修改、独立验收回归与远端 `vm-lan`（`anlin-dev`）线上实测验证：
+
+- **消费端失联超时自动释放席位已上线并实测生效**：针对停运消费端实例（如 12 月 6 日残留的 `holder_id='vm-lan-e2e'`）无心跳且无接收确认却永久锁死 `account_claim` 席位的缺陷，已在 [account_claims.py](src/qtrade_agent/ossbox/account_claims.py)、[institution_sync.py](src/qtrade_agent/ossbox/institution_sync.py)、[institution.py](src/qtrade_agent/ossbox/institution.py)、[institution_receiver.py](src/qtrade_agent/ossbox/institution_receiver.py)、[institution_recovery.py](src/qtrade_agent/ossbox/institution_recovery.py) 与 [wechat_transport.py](src/qtrade_agent/ossbox/wechat_transport.py) 实现消费端存活性租约（跟踪席位轮询心跳、同上下文下行动作与 `data_ack` 接收确认，兼容单消费端静默期 `30 s` `context_ready` 存活探测，满 `60 s` 无心跳且无接收确认、采集端控制轮询正常且原生发送空闲时自动退休旧 `context_id`、递增 `generation` 并释放为 `free`），同步规格 [02 领取与恢复](docs/02-后端与本地数据库设计.md#qidian-relay-claim) 并记录保护矩阵 [2026-12-08-claim-lease-auto-release.md](.codex/2026-12-08-claim-lease-auto-release.md)。独立验收新建 [test_collector_claim_lease_expiry.py](tests/acceptance/test_collector_claim_lease_expiry.py)（12 项正反例）连同既有套件 **123/123 全部通过**。部署至 `vm-lan`（`MainPID=14316`，备份于 `/home/dantsinghua/.local/state/qtrade-cutover-20261208-backup/claim-lease-pre/`）后**零人工改库**，61 秒自然届满自动输出 `Released stale account claim on qidian:3007378246 (holder=vm-lan-e2e, generation=1 -> 2)`，`3007378246` 已释放为 `free (generation=2)` 并已通过目录同步下发给 `158 / u10001`。
+- **远端 `vm-lan` 主库直读实测状态**：切换前备份位于 `/home/dantsinghua/.local/state/qtrade-cutover-20261208-backup/`（原符号链接 `303df1f890334c9e`）。设备 `127.0.0.1:16001` 已按 `06 §2.9.5` 提权至 `UID 0`（`adb_user=root`），`/usr/local/libexec/qtrade-vmlan-qd01-device-ready` 已同步；`/etc/qtrade/vm-station.toml` 已移除无效的 `[station.managed_message_source]` 空快照配置；现役版本切至 `/opt/qtrade/agent/local-core/20261208-adbroot/source`（保持现役库 schema 5）与 `/opt/qtrade/agent/releases/20261208-adbroot`（已退役 `idle/` 后台抢屏点击器，改为静默 `Last_Login.xml` + 进程 + 主库可读性核号）。对手 `415011447` 新发消息（`_id=27`, `qd:7716726970728148128`）已在 5.5 秒内经 `qidian_db` 直读入库并于 12.8 秒内上传至 `its-relay.yingmi.cn`（`qtrade-7890949ff...`）。
+- **企点私聊发送与出向确认修复**：[ui_private.py](src/qtrade_agent/adapters/qidian/ui_private.py)、[ui_delivery.py](src/qtrade_agent/adapters/qidian/ui_delivery.py)、[adapter.py](src/qtrade_agent/adapters/qidian/adapter.py)、[command_execute.py](src/qtrade_agent/bus/command_execute.py)、[commands.py](src/qtrade_agent/store/commands.py) 与 [message_merging.py](src/qtrade_agent/store/message_merging.py) 已解除无私有原子钩子时的 `qidian_action` 空表死锁（受核点击 `QTRADE_TAP_OK` 记录点击窗口并与 `AdbMainDb` 读回的唯一 `qd:<uniseq>` 自动绑定确认 `SENT`，同时修复整秒截断跨秒失败与 `no-write-ticket` 草稿误清缺陷），并消除搜索名片进聊天后的重复二次核卡；规格 [06 §2.12.1/§2.12.2](docs/06-邮件摆渡与消息存取.md#qidian-private-target) 与 [02 领取与恢复](docs/02-后端与本地数据库设计.md#qidian-relay-claim) 已同步。
+- **本批验证**：`docs/check-truth-tables.py` exit 0；企点私聊发送与网关回执套件 **115/115 通过**；退役 `idle/` 后的 `deploy/vm-lan-collector` 全套 **42 项及 23 项子用例通过**；连同前批共累计跑过 **623 项回归零失败**；`C:\ProgramData\QTrade` 确认不存在；未自动提交或推送 Git。其余全栈 P0～P3 待修项见 [2026-12-08 接管与全面代码审查报告](.codex/2026-12-08-takeover-code-review.md)。
+
+## 2026-12-08 全栈接管、Codex 会话续接、过度防御清理与全量代码审查
+
+安琳，已完整接管仓库并回溯 56 个 QTrade 相关 Codex 历史会话（含主线程 `01a21b84-61e6-70d1-b332-7d7fb4dc5ab6` 截至 12 月 7 日 01:54 的全部 141 轮指令），核清下节「受管空源待发布 r2」实为 Codex 漏配 `adb root`（`adbd` 停留在 `UID 2000` 致 `AdbMainDb` 报 `EACCES`）且将 `external_slot.py` 的 `root=deny` 自锁后，虚构出的无生产方空快照死胡同。
+
+按 [配置变更保护机制](.codex/CONFIG_CHANGE_GUARD.md) 完成原字节备份后，已在本地清理该批过度防御与自锁代码：补齐 [qtrade-vmlan-qd01-device-ready](deploy/vm-lan-screen/device/qtrade-vmlan-qd01-device-ready) 与 [external_slot.py](deploy/vm-lan-collector/device/external_slot.py) 的 `adb root` 提权并移除每条 ADB 读取前后的双重 `sudo docker inspect`；清理 4 个未接通生产方的 `managed_export_*` / `managed_message_source.py` 模块及接线；修复 `ossbox/institution_recovery.py` 对 `2.2.32` `local-control-awaiting-application` 的误核销、`account_purge.py` `vault_removed` 恒 `False`、`retention.py` 单事务 4 重目录校验、`account_claims.py` `/mnt/` 权限误拒、`healthloop.py` 停用企点槽位锁死 H06 自愈、`bus.py` 微信幂等三表重查、`win/wechat.py` `NoSuchProcess` 误判权限拒绝，以及源码树残留的 `NUL`、空格目录与 `winagent/src/**/.omc` 杂物；保留安琳 `U#100` 指定隐藏 `POOL_CALIBRATION_DRIFT` 提示的改动。
+
+本轮验证：`docs/check-truth-tables.py` exit 0；Agent 核心/验收/总线/机构双端两批共 411 项通过，WinAgent 34 项通过，VM-LAN 采集站 21 项及 30 项子用例通过（合计 466 项零失败）；`C:\ProgramData\QTrade` 确认不存在；未触碰现役进程、远端 `vm-lan` 或 Git 提交。全栈 P0～P3 缺陷审查（共 45 项具体问题与行号）及打通 `vm-lan` 企点 `3007378246 ↔ 415011447` 自动收发闭环的下一步方案详见 [2026-12-08 接管与全面代码审查报告](.codex/2026-12-08-takeover-code-review.md)。
+
+## 2026-12-07 VM-LAN 企点受管空源，待首次全量读取
+
+安琳，01:51:41（北京时间）现场核对，采集进程 PID 9281，已接受修订 r1，业务行数 0，来源检查点 `last=0`。当时 `qidian_full_poll.registered=false`、`state=unobserved`、`last_read_success_ms=null`、`bootstrap_ms=null`，持久库中当前账号的 `qidian_bootstrap` 记录为 0 条。
+
+发布者保持 r1 为空，等待正常调度在同一空源完成全量读取。留存当轮 `state=ok`、`last_read_success_ms` 与当前账号的 `bootstrap_ms` 均有值的证据后，才由获授权的生产者发布含首条真实新增来信的 r2。若提前发布，首次全量读取可能把该行作为历史起点跳过。空表此时没有逐会话行游标属正常。由现役调度自然建立基线，全程无需手写游标或占用设备屏幕。后续验收见[部署说明](deploy/vm-lan-collector/README.md#接入单会话受管导出)。
+
+## 2026-12-03 Codex 额度中断后的企点续接
+
+安琳，已定位并接手 `work:0.0` / `01a21b84-61e6-70d1-b332-7d7fb4dc5ab6`。最后切换实际已于 01:26:27 +08:00 完成；本轮复查 PID `37528`、清单 `795898e478c3a02a8551a6611bbfb5f7ac6790b6db7b25a322dcd21dbc95fa63`、协议 2.2.32、schema 5，企点在线，245 项运行文件一致。下节 PID 35601 是旧快照。
+
+补齐过期命令与坏签名的独立验收口径后，企点相关回归 159 项通过，两端 HTTP 隔离联测 1 项通过。两笔新指令各提交一次，重投不增加点击，外部同文出向不再接管或阻断。生产 Python、vendor wheel、进程、原指令及数据库均未修改。未提交或推送。
+
+现场门户从本机 Windows 和 WSL 均直连超时；预留测试标记尚未在采集账本出现，不能宣称真实送达或擅自补发。安琳仍为唯一现场点击方，微信联合验收保持暂停。详见 [续接报告与复跑证据](docs/reviews/2026-12-03-codex-continuation.md)。
+
+## 2026-12-03 企点账号独占与正式联验
+
+安琳，现役采集端清单为 `d17e35c8fa3d31fe76e71eb6497733e848dd51eb9f342cdbc60437b29121e00e`，PID 35601，协议 2.2.32，schema 5，原企点账号 qd92 正常。本地用两个独立消费后端通过真实 HTTP 测试账号 11、22。A 占用 11 后，B 的可选列表只剩 22；两端并发领取同一账号时，一端成功、另一端被拒。运行证据见 `~/.local/state/qtrade-account-pick-u63z7w4b/activation-result.json`，账号占用验收见 `/tmp/qtrade-claim-accept-4HOvBTwb/`。
+
+原账号接续材料已备，尚未取得 158 新版现场领取账号和实际发送企点消息的回证。微信联验暂停。数字企点一次提交与待核规则见 [02 领取与恢复](docs/02-后端与本地数据库设计.md#qidian-relay-claim)。
+
+## 2026-12-02 晚间本机首页与 ADB 告警
+
+安琳，本地采集端已加载清单 `84372a511fcb784e5d654b5f98a77aa5f188680a39bc3d55496d00b62139d041`，PID 41702，协议 2.2.32，schema 5，两个账号工作进程在线。Windows Electron 首页实测固定客户端目录 2,009,963 字节，显示 1.92 MB。消息中心保留期内的采样为 4,443 条，其中接收 4,133 条、发送 310 条，接口与本地数据库计数相符。
+
+独立核对共享 ADB 告警，激活后仅记录一次 `resolved`（22:57:15），原恢复预算与容器 PID 均保持原值。运行和桌面复核记录见 `~/.local/state/qtrade-live-dashalert-vd7ilhg5/activation-result.json`、`desktop-final.json` 和 `live-metrics-postcheck.json`。
+
+控制台已发布 `POOL_CALIBRATION_DRIFT` 提示过滤并通过实际 Electron 验收。实时连接时首页显示 0 项告警，打开抽屉显示空状态，刷新后仍为 0 项，验收结束已恢复原界面。此次只切换渲染端，采集后端 PID 保持 41702，资源遥测与资源页主动校准保留。合并后的控制台通过 756 项单元测试和 51 项浏览器验收。发布及验收记录见 `~/.local/state/qtrade-live-dashalert-vd7ilhg5/no-drift/`。
+
+## 2026-12-02 晚间询价 158 与企点现场记录
+
+安琳，158 的询价监控已显示 20:56:45 和 21:12:09 两条来自对手 QQ 415011447 的企点入站消息，状态均为 `ANALYZED`，相应上行事件已收到 ACK。21:32:35 采集端另收到并处理了来自 158 的 `sync_contacts` 下行控制指令。今晚尚无 158 主动发送企点聊天消息并取得物理设备回执的验收记录。
+
+158 已升级至 `b3b8dc9e`。原账号绑定回读为 `binding_version=1`、`renewal_pending=true`，现场上下文版本 `1793036474079107` 低于物理采集端 `1795884387741534`，双向聊天验收仍待完成。对历史命令 `e772…4cae` 已匹配到原签名 `cancelled` 回执，现场账本未经人工改判。现场核对见 `/tmp/xunjia-qtrade-qd-coordination.json`、`/tmp/qtrade-wx-backfill-local-yr5jx4hr/qd-live-transfer-acks.json` 和 `/tmp/qtrade-wx-backfill-local-yr5jx4hr/wsldroid-context-fieldpair.json`。
+
+## 2026-12-02 采集端 2.2.32 及 ITS 双向联验
+
+安琳，正式文件网关采集 API 已从运行中的 2.2.22 切至 2.2.32，并补入微信群采授权随宿主代次失效的修正。本次回读 PID 51370、运行清单 `cd3fc0afb2b0ff2c281631da4e06eb11ed89ec61bf78c41e3e8980679e742330`，现役仍为 schema 5，保留企点 60 秒等待。1.0.10 Windows 安装包仍含旧协议。隔离握手、轮包验收和生命周期回归与实际双向业务分别记账。
+
+南银本地与 Greydan 优先验收。正式授权的工作台、账号和群 ID 已核对。经授权单独重载了本地 8000 服务，PID 从 64900 切至 43012，运行版本为 `njcb-local-20261202-cf85b08a5060`。Windows Edge 直连 8000 和经 5175 代理读取运行身份均返回 HTTP 200、`READY`、`database_ready=true`。新接收模式接口在未登录时返回 401，南银维护端登录后返回 200，当前 `mode=active_mode=mail`、`role=unconfigured`。沿用原 `.env`，IMAP、解析和 BI 线程已启动。正式 ITS 消费尚未启用。切换与 Windows 验证见 `~/.local/state/njcb-8000-local-20261202/switch-result.json` 和 `/tmp/qtrade-wx-backfill-local-yr5jx4hr/windows-njcb-8000.json`。
+
+20:12 只读查询正式控制队列，心跳、申请、授予三项待领数均为 0。队列读数无法确定南银 158 是否在线。20:48，wx07 的正式群采租约仍为 0，qd92 的私聊条件提交能力仍为 `unavailable`。尚无南银 158 的交还凭证及两端可恢复的共同历史边界。正式业务积压保留，Greydan 真实双向收发待验。协调记录见 `/tmp/njcb-qtrade-greydan-coordination.json`。
+
+20:40，南银旧测试造数脚本误重启未挂持久卷的本地 GreenMail 容器。重启前未保留逐信清单，丢失的历史测试邮件数量无法确定。此次重启未影响行内邮箱。
+
+询价 158 安装器于 19:12:56 完成 `b5e71ef5` 升级，健康检查返回 `ready`。站点诊断归档 SHA-256 为 `f7d148c0812dbe3394a5e8826a316b74ae84fb365fac57970d032568c0ccb808`。20:02:22 再查升级后的两个已知账本域，新激活、新挑战、确认投递或重试计数均为 0。同期群采租约仍未就绪，qd92 仍报告私聊条件提交不可用。只读记录见 `/tmp/qtrade-wx-backfill-local-yr5jx4hr/field-context-check.json`。现场路径为 158/u10001 经 172.26.64.36:50443、正式 ITS-relay 至企点 3007378246，对端为人工 QQ 415011447。本地旧询价 owner 已退役。qd92 的 ADB 服务恢复后，16092 为 `device`，原生账号在线，qd92、wx07 两个工作进程均已回读。qd92 真实数字私聊条件提交能力仍为 `private_atomic_commit=unavailable`。匹配现役清单与 schema 5 的观察器返回 `OWNER_RECORD_MISSING`，历史命令待对账，现场往返待验。运行与交接依据见 `~/.local/state/qtrade-live-2232-capture-spjtxeji/`、`/tmp/xunjia-qtrade-qd-coordination.json` 和 `/tmp/qtrade-greydan-coordinator-report.json`。
+
+隔离企点联测分别让事件和首份签名 `SENT` 回执先到。两种顺序中，首份回执均带有与原生动作证明一致的 `executed_at`，命令、账号、收件人及原生消息 ID 均匹配。证据见 `/tmp/xj-qd-first-receipt-order.tUBvuUyL/evidence/`。
+
+本机工作树有两项尚未部署的候选修复。微信定点补读遇到缺证据的请求时，将其保留待重试，后续有证据的请求可先完成。原请求补齐证据后也能恢复，重启去重等相关 57 项通过。另一项修复在本地附件内容校验失败时保留待发事件并阻止上传，临时取件失败仍可发布注明附件待补的事件。两类故障的独立对照均通过。证据见 `/tmp/qtrade-backfill-fair-kuJP3V/` 和 `/tmp/qtrade-integrity-qa-escx2465/`。
+
+最终候选冻结清单 SHA-256 为 `f522580401f47aa0c70c10d78a455fdca68c65cd77f270996a3e700f46e020c0`。根目录 Agent 单进程全量共 4,985 项，4,975 项通过、6 项断言失败、4 项因邮件测试磁盘空间前置检查报错，跳过 0 项。南银最终候选隔离联测 1 项通过，110 次回环 mTLS 请求覆盖一次出站及独立入站消息的 ODS 入库与 ACK。询价最终候选隔离联测 9 项通过。全量与两端联测证据分别见 `/tmp/qtrade-wx-backfill-local-yr5jx4hr/final.xml`、`/tmp/njcb-frozen2232-mtls-bOO21c/verified-joint.json` 和 `/tmp/xj-finalfreeze-2232-joint.cWXVlyXC/summary.json`。
+
+## 2026-12-02 企点单账号发送结果等待上限
+
+安琳，#29 和等价的 #28 企点发送操作现在默认等待最终结果 60 秒，含原生确认窗口，显式请求也以 60 秒封顶。HTTP 同步等待达到 P-10 阈值后仍返回 `202`，原 trace 可继续查询。合成设备实际延迟 46 秒的验收中，HTTP 在 25.01 秒受理、46.24 秒读到 `DELIVERED`，仅执行一次发送。
+
+经授权，仅将这项改动回移至现役采集 API 并重载，运行清单 SHA-256 为 `fccd11db99d7f774d77e8a1161512f14eb51d35069e6bc7e99416cb226a11b44`。验收时 qd92、wx07 运行，qq97 已停止，现役库 schema 5。变更依据见 [配置变更保护机制](.codex/CONFIG_CHANGE_GUARD.md)；本机原件、回退快照和激活记录在 `~/.local/state/qd-api-60s-t3xo42b_/`。1.0.10 候选包的签收记录见下节，该包生成于本次变更之前。
+
 ## 2026-12-01 R6-126 全量回归与 1.0.10 内部候选
 
 安琳，本轮覆盖全部 21 项 HIGH，正式合同、验证入口及逐项反例见 [交付验收对照](docs/reviews/2026-12-01-delivery-acceptance.md)。根目录 Agent 单进程全量 4,948 项通过，零跳过，历史约 97% 处的 SIGSEGV 未复现，原生根因仍未确证。Windows 原生 WinAgent 2,286 项通过。控制台 750 项单测、44 项浏览器端到端、类型检查及构建通过，另以实际控制台 API 客户端向隔离 Agent 验证 CSV 授权与时间边界。安装器 Windows Python 342 项通过，22 个 Linux 条件用例已用同一份载荷在 WSL 覆盖。Pester 全量 1,337 项通过，实际内嵌归档另通过四种 Windows 代码页。历史版未记实际账号清单的全局导出，受限令牌需重新导出。

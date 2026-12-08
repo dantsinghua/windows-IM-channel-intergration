@@ -7,9 +7,10 @@ import os
 from contextlib import closing, contextmanager
 from pathlib import Path
 import sqlite3
+import threading
 
 from relay.protocol import ProtocolError, digest, token
-from server.receiver_ledger import _ReplicaIdentity, account_lock
+from server.receiver_ledger import ReplicaIdentity, account_lock
 from server.transports import register_retained_deadlines, register_retained_media_refs, scrub_retained_replicas
 from ..retention import DAY_MS, effective_message_days, shared_deadline_seconds, retention_upper_cap
 from .capture import _capture_path_identity
@@ -94,24 +95,37 @@ class HostOwner(RetainedReplicaCleanup):
         self.record = record
         self.cleanup_cap = cleanup_cap
         self.root = self.data_dir / record["relative_root"]
+        self._local = threading.local()
+
+    def _ensure_validated(self):
+        if getattr(self._local, "depth", 0) == 0:
+            self.validate()
 
     @contextmanager
     def lock(self):
-        self.validate()
+        self._ensure_validated()
         r = self.record
-        identity = _ReplicaIdentity(r["owner_user_id"], r["workbench_id"], r["native_uid"], r["channel"])
+        identity = ReplicaIdentity(r["owner_user_id"], r["workbench_id"], r["native_uid"], r["channel"])
         with account_lock(self.root / "host.sqlite3", identity):
-            self.validate()
-            yield
+            self._local.depth = getattr(self._local, "depth", 0) + 1
+            try:
+                if self._local.depth == 1:
+                    self.validate()
+                yield
+            finally:
+                self._local.depth -= 1
 
     @contextmanager
     def db(self):
-        self.validate()
-        db = sqlite3.connect((self.root / "host.sqlite3").as_uri() + "?mode=rw", uri=True, timeout=5)
-        db.row_factory = sqlite3.Row
-        with closing(db), db:
-            yield db
-            self.validate()
+        self._ensure_validated()
+        self._local.depth = getattr(self._local, "depth", 0) + 1
+        try:
+            db = sqlite3.connect((self.root / "host.sqlite3").as_uri() + "?mode=rw", uri=True, timeout=5)
+            db.row_factory = sqlite3.Row
+            with closing(db), db:
+                yield db
+        finally:
+            self._local.depth -= 1
 
     def prepare(self):
         with self.db() as db:

@@ -76,6 +76,99 @@ class CommandRecords:
                 AND n.ext_msg_id=a.native_id WHERE c.account_id=? AND c.identity_epoch=?
             ORDER BY a.rowid DESC LIMIT ?""", (account_id,epoch,limit))]
 
+    def record_qidian_tap(self, trace_id, tapped_at):
+        """Record a focus-checked native UI tap when no private atomic commit hook is installed."""
+        if type(tapped_at) not in (int, float) or not math.isfinite(tapped_at) or tapped_at <= 0:
+            raise ValueError("invalid_qidian_tap_receipt")
+        with self._tx() as c:
+            original = c.execute(
+                "SELECT c.account_id, c.identity_epoch, c.started_ms, p.session_id, p.text_hash "
+                "FROM commands c JOIN messages p ON p.trace_id=c.trace_id "
+                "WHERE c.trace_id=? AND c.op='send_text' AND c.origin_actor GLOB ? "
+                "AND p.account_id=c.account_id AND p.identity_epoch=c.identity_epoch "
+                "AND p.dir='out' AND p.ext_msg_id IS NULL",
+                (trace_id, QIDIAN_CLAIM + "*"),
+            ).fetchone()
+            if not original or original["started_ms"] is None or not original["text_hash"]:
+                raise ValueError("unknown_qidian_action_trace")
+            record = {
+                "trace_id": trace_id,
+                "account_id": original["account_id"],
+                "session_id": original["session_id"],
+                "identity_epoch": int(original["identity_epoch"]),
+                "started_ms": int(original["started_ms"]),
+                "tapped_at": float(tapped_at),
+                "text_hash": original["text_hash"],
+                "status": "pending",
+            }
+            c.execute(
+                "INSERT OR REPLACE INTO settings(key, value_json, updated_ms, updated_by) VALUES(?,?,?,?)",
+                ("qidian.tap." + trace_id, json.dumps(record, ensure_ascii=False), self._clock(), "system:qidian_tap"),
+            )
+            self._reconcile_qidian_taps(c, original["account_id"], original["session_id"], int(original["identity_epoch"]))
+
+    def _qidian_tap_window_ms(self, tap: dict[str, Any]) -> tuple[int, int]:
+        low = max((int(tap["started_ms"]) // 1000) * 1000, (int(tap["tapped_at"]) - 2) * 1000)
+        span_s = max(15, int(getattr(self, "out_merge_window_ms", 60_000)) // 1000)
+        high = (int(tap["tapped_at"]) + span_s + 1) * 1000
+        return low, high
+
+    def _reconcile_qidian_taps(self, c, account_id: str, session_id: str, epoch: int) -> None:
+        tap_rows = c.execute("SELECT key, value_json FROM settings WHERE key LIKE 'qidian.tap.%'").fetchall()
+        pending: list[tuple[str, dict[str, Any]]] = []
+        for row in tap_rows:
+            try:
+                data = json.loads(row["value_json"])
+            except (TypeError, ValueError):
+                continue
+            if (isinstance(data, dict) and data.get("status") == "pending"
+                    and data.get("account_id") == account_id and data.get("session_id") == session_id
+                    and data.get("identity_epoch") == epoch and isinstance(data.get("trace_id"), str)):
+                if c.execute("SELECT 1 FROM qidian_action WHERE trace_id=?", (data["trace_id"],)).fetchone():
+                    continue
+                pending.append((row["key"], data))
+        if not pending:
+            return
+        natives = c.execute(
+            """SELECT id, ext_msg_id, ts_ms, text_hash FROM messages n
+               WHERE n.account_id=? AND n.session_id=? AND n.identity_epoch=?
+                 AND n.channel='qidian' AND n.source='qidian_db' AND n.dedup_kind='native'
+                 AND n.dir='out' AND n.type='text' AND n.is_self=1 AND n.trace_id IS NULL
+                 AND n.ext_msg_id IS NOT NULL
+                 AND NOT EXISTS (
+                     SELECT 1 FROM qidian_action b JOIN commands t ON t.trace_id=b.trace_id
+                     WHERE b.native_id=n.ext_msg_id AND t.account_id=n.account_id AND t.identity_epoch=n.identity_epoch
+                 )""",
+            (account_id, session_id, epoch),
+        ).fetchall()
+        if not natives:
+            return
+        for key, tap in pending:
+            low, high = self._qidian_tap_window_ms(tap)
+            matching_natives = [
+                n for n in natives
+                if n["text_hash"] == tap.get("text_hash") and low <= n["ts_ms"] < high
+            ]
+            if len(matching_natives) != 1:
+                continue
+            cand = matching_natives[0]
+            competing_taps = [
+                other for _, other in pending
+                if other.get("text_hash") == cand["text_hash"]
+                and self._qidian_tap_window_ms(other)[0] <= cand["ts_ms"] < self._qidian_tap_window_ms(other)[1]
+            ]
+            if len(competing_taps) != 1:
+                continue
+            occurred_at = int(cand["ts_ms"] // 1000)
+            c.execute("INSERT OR IGNORE INTO qidian_action VALUES(?,?,?)",
+                      (tap["trace_id"], cand["ext_msg_id"], occurred_at))
+            c.execute(
+                "UPDATE settings SET value_json=?, updated_ms=? WHERE key=?",
+                (json.dumps({**tap, "status": "confirmed", "ext_msg_id": cand["ext_msg_id"]}, ensure_ascii=False),
+                 self._clock(), key),
+            )
+            self._update_qidian_placeholders(c, account_id, epoch, cand["ext_msg_id"])
+
     def record_qidian_action(self, trace_id, native_id, occurred_at):
         """Trusted action receipt. Never expose this interface to HTTP, mail or a poller."""
         if (not isinstance(native_id, str) or not native_id or len(native_id) > 512 or "\0" in native_id
@@ -121,8 +214,8 @@ class CommandRecords:
               AND n.dir='out' AND n.type='text' AND n.text_hash=p.text_hash AND n.source='qidian_db'
               AND n.channel='qidian' AND n.dedup_kind='native' AND n.is_self=1 AND n.trace_id IS NULL
               AND c.started_ms IS NOT NULL AND n.ts_ms >= (c.started_ms / 1000)*1000
-              AND n.ts_ms >= CAST(a.occurred_at AS INTEGER)*1000
-              AND n.ts_ms < (CAST(a.occurred_at AS INTEGER)+1)*1000
+              AND n.ts_ms >= (CAST(a.occurred_at AS INTEGER)-2)*1000
+              AND n.ts_ms < (CAST(a.occurred_at AS INTEGER)+15)*1000
               AND (SELECT count(*) FROM qidian_action WHERE trace_id=c.trace_id)=1
               AND (SELECT count(*) FROM qidian_action b JOIN commands t ON t.trace_id=b.trace_id
                    WHERE b.native_id=a.native_id AND t.account_id=c.account_id AND t.identity_epoch=c.identity_epoch)=1

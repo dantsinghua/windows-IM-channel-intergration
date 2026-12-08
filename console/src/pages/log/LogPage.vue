@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { log as T } from '@/testids'
 import { useAuditStore, type AuditKind } from '@/stores/audit'
@@ -11,10 +11,17 @@ import PageState from '@/components/PageState.vue'
 import QtIcon from '@/components/QtIcon.vue'
 import { localDateTimeToIso, isoToLocalDateTime } from '@/utils/datetime'
 const route = useRoute()
+const router = useRouter()
 const store = useAuditStore()
 const accounts = useAccountsStore()
 const events = useEventsStore()
-const activeTab = ref<AuditKind|'alerts'>(route.query.tab === 'alerts' ? 'alerts' : 'system')
+const activeTab = computed<AuditKind|'alerts'>({
+  get: () => {
+    const tab = route.query.tab ?? route.query.kind
+    return tab === 'alerts' || tab === 'command' ? tab : 'system'
+  },
+  set: tab => { void router.replace({ query: { ...route.query, tab } }) },
+})
 const keyword = ref('')
 const severity = ref<string>()
 const traceOpen = ref(false)
@@ -40,10 +47,12 @@ async function exportCsv(): Promise<void> {
   try { await window.qt.files.saveAs(`audit-${store.kind}-${Date.now()}.csv`,'text/csv',lines.join('\n')) }
   catch (e) { message.error(e instanceof Error ? e.message : '日志导出未完成，请重试') }
 }
-function applyRoute(): void { if(typeof route.query.account_id==='string')store.filter.account_id=route.query.account_id;if(route.query.kind==='system'||route.query.kind==='command')activeTab.value=route.query.kind;if(route.query.tab==='alerts')activeTab.value='alerts' }
+function applyRoute(): void {
+  if (typeof route.query.account_id === 'string') store.filter.account_id = route.query.account_id
+  else if (route.query.tab === 'system') delete store.filter.account_id
+}
 watch(activeTab,async tab=>{if(tab!=='alerts'){store.kind=tab;await store.load()}})
 watch(()=>route.query.account_id,async()=>{applyRoute();await search()})
-watch(()=>route.query.tab,()=>{if(route.query.tab==='alerts')activeTab.value='alerts'})
 onMounted(async()=>{applyRoute();if(!accounts.items.length)void accounts.load();store.kind=activeTab.value==='alerts'?'system':activeTab.value;await store.load();if(typeof route.query.trace_id==='string')await openTrace(route.query.trace_id)})
 </script>
 <template>

@@ -123,7 +123,9 @@ class MessageMerging:
         # ④ 真新行(含「非本系统发出的我方消息」:dir=out、trace_id NULL、state=DELIVERED)
         mid = self._insert_message(c, msg, now)
         if msg.channel == "qidian" and msg.dir == "out" and msg.self:
-            self._update_qidian_placeholders(c, msg.account_id, self._identity_epoch(msg.account_id), msg.ext_msg_id)
+            epoch = self._identity_epoch(msg.account_id)
+            self._reconcile_qidian_taps(c, msg.account_id, msg.session_id, epoch)
+            self._update_qidian_placeholders(c, msg.account_id, epoch, msg.ext_msg_id)
         return IngestResult(True, False, mid)
 
     # ------------------------------------------------------------------ 出向行状态

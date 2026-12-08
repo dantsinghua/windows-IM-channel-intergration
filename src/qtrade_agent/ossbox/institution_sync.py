@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+import re
 from .institution_snapshots import SnapshotPublisher, publication_error
 
 async def _wait_for_wake(event, timeout):
@@ -25,25 +26,95 @@ class InstitutionAccountSync:
         native=self.presence.get((aid,uid),{})
         confirmed=(self.presence_provider is None or (native.get("state")=="online" and 0<=self.clock()-native.get("confirmed_at",0)<60))
         return bool(confirmed and self.active and len(rows)==1 and rows[0]["id"]==aid and rows[0]["state"] in ("running","degraded"))
-    def _sync_request(self,uid,data,*,channel="qidian"):
+    def _sync_request(self,lease,pair,host,data):
         from relay.gateway_paths import CONTRACT
         from relay.protocol import ProtocolError
+        def require_owner():
+            if not self._running(lease) or self.hosts.get(pair) is not host or not host._active:
+                raise ProtocolError("CONTEXT_ACCOUNT_NOT_READY")
+        require_owner()
+        uid=pair[1];channel=host.ledger.binding.channel
         p=data["payload"]
-        if p.get("contract")==CONTRACT and p.get("op")=="activate_context":
-            host=next((h for pair,h in self.hosts.items() if pair[1]==uid and h.ledger.binding.channel==channel),None)
-            if host is None:raise ProtocolError("CONTEXT_ACCOUNT_NOT_READY")
+        if p.get("contract") != CONTRACT:
+            raise ProtocolError("COLLECTOR_SYNC_REQUEST_UNSUPPORTED")
+        op=p.get("op")
+        claims=getattr(getattr(self, "publisher", None), "claims", None)
+        if op=="sync_account_claims":
+            from relay.protocol import token
+            from server.receiver_ledger import ContextShapeError
+            from .claim_wire import claim_reply_path
+            try:
+                consumer=token(p.get("consumer_id"));request_id=token(p.get("request_id"))
+                holder=p.get("holder_id")
+                if not isinstance(holder,str) or not holder or not holder.isprintable() or len(holder)>160 or holder!=holder.strip():
+                    raise ValueError
+            except (TypeError, ValueError):
+                raise ContextShapeError("ACCOUNT_CLAIM_REQUEST_INVALID") from None
+            if claims is not None:
+                claims.touch_consumer(consumer,holder,now=self.clock())
+                if self.reconcile_claim_liveness():
+                    self.loop.call_soon_threadsafe(self._wake.set)
+            rows=self.directory_rows()
+            require_owner()
+            path=claim_reply_path(self.keys.institution_id,self.workbench,channel,uid,consumer)
+            self.publisher.publish("manifest",uid,"account_claim_directory",path,
+                {"consumer_id":consumer,"holder_id":holder,"request_id":request_id,"workbench_name":self.publisher.name,
+                 "accounts":rows},channel=channel)
+            return
+        if op in ("claim_account", "release_account"):
+            from .claim_wire import publish_claim_result
+            if claims is None:
+                raise ProtocolError("ACCOUNT_CLAIM_UNAVAILABLE")
+            release=op=="release_account"
+            claims.validate(p,self.clock(),release=release)
+            if not release:
+                claims.touch_consumer(p["consumer_id"],p["holder_id"],now=self.clock())
+                if self.reconcile_claim_liveness():
+                    self.loop.call_soon_threadsafe(self._wake.set)
+            if not release and not self.online(*pair):
+                result={k:p[k] for k in ("request_id","consumer_id","holder_id")}
+                result.update(status="conflict",reason="ACCOUNT_OFFLINE",generation=claims.public(claims.rows().get((channel,uid)))["generation"])
+            else:
+                result=claims.decide(channel,uid,p,host.ledger,release=release,
+                                     quiescent=getattr(getattr(host,"port",None),"quiescent",None))
+            self.loop.call_soon_threadsafe(self._wake.set)
+            require_owner()
+            if result["status"]!="granted":
+                publish_claim_result(self.publisher,channel=channel,uid=uid,payload=result)
+                return
+            p=result
+        if op in ("activate_context","claim_account"):
+            challenge=p.get("renewal_challenge")
+            if "renewal_challenge" in p and (not isinstance(challenge,str) or not re.fullmatch("[0-9a-f]{32}",challenge)):
+                from server.receiver_ledger import ContextShapeError
+                raise ContextShapeError("CONTEXT_RENEWAL_CHALLENGE_INVALID")
             adapter=host.bridge.adapters["oss"]
-            state=host.ledger.activate_context(p.get("context_id"),p.get("context_version"),
-                published_source_highwater=adapter.store.source_highwater)
+            highwater=adapter.store.source_highwater
+            require_owner()
+            if claims is None:
+                state=host.ledger.activate_context(p.get("context_id"),p.get("context_version"),published_source_highwater=highwater)
+            else:
+                state=claims.activate(channel,uid,host.ledger,p.get("context_id"),p.get("context_version"),highwater)
+            require_owner()
+            if challenge:state={**state,"renewal_challenge":challenge}
+            if op=="claim_account":
+                publish_claim_result(self.publisher,channel=channel,uid=uid,payload=result)
+                require_owner()
             adapter.publish_manifest({"contract":CONTRACT,"op":"context_ready",**state})
             organization = False
-        elif p.get("contract")==CONTRACT and p.get("op")=="sync_contacts" and type(p.get("organization",False)) is bool:
+        elif op=="sync_contacts" and type(p.get("organization",False)) is bool:
             organization = p.get("organization", False)
         else:
             raise ProtocolError("COLLECTOR_SYNC_REQUEST_UNSUPPORTED")
+        require_owner()
         self.publisher.request_sync(SnapshotPublisher.account_key(uid,channel),organization)
         self.loop.call_soon_threadsafe(self._contacts_wake.set)
     async def reconcile_accounts(self):
+        lease=self._lease
+        async with self._accounts_lock:
+            if self._running(lease):await self._reconcile_accounts(lease)
+
+    async def _reconcile_accounts(self,lease):
         rows=self.rows(); groups={}
         for row in rows:
             if row["state"] in ("running","degraded"):
@@ -60,43 +131,87 @@ class InstitutionAccountSync:
                 except Exception as exc:
                     self.errors[pair[0]]=type(exc).__name__;blocked.add((channel,pair[1]))
                     continue
+                if not self._running(lease):return
                 if self.hosts.get(pair) is host:
                     self.hosts.pop(pair);self.histories.pop(pair,None);self.errors.pop(pair[0],None)
                 else:blocked.add((channel,pair[1]))
         for pair,row in wanted.items():
+            if not self._running(lease):return
             if (pair in self.hosts or (row["channel"],pair[1]) in blocked
                     or (None,pair[1]) in blocked or not self.online(*pair)):continue
             try:
-                host=self._make_host(row); await host.start(); self.hosts[pair]=host
+                host=self._make_host(row)
+                self.hosts[pair]=host
+                try:await host.start()
+                except BaseException:
+                    await host.stop()
+                    self.hosts.pop(pair,None);self.histories.pop(pair,None)
+                    raise
+                if not self._running(lease):
+                    await host.stop()
+                    return
                 self.publisher.request_sync(SnapshotPublisher.account_key(pair[1],row["channel"]),False); self.errors.pop(pair[0],None)
             except Exception as exc:self.errors[pair[0]]=type(exc).__name__
     def directory_rows(self):
         from relay.gateway_paths import account_paths
         groups={}
         for row in self.rows():groups.setdefault((row["channel"],str(row["self_uid"])),[]).append(row)
+        claims=getattr(getattr(self,"publisher",None),"claims",None)
+        registered=claims.rows() if claims is not None else {}
         result=[]
         for (channel,uid),rows in sorted(groups.items()):
             active=[r for r in rows if r["state"] in ("running","degraded")]
             row=min(active or rows,key=lambda r:r["id"]);host=self.hosts.get((row["id"],uid))
             online=bool(len(active)==1 and self.online(row["id"],uid) and host and host._active and host._intake_ok)
-            result.append({"account_id":row["id"],"account_uid":uid,"channel":channel,
+            item={"account_id":row["id"],"account_uid":uid,"channel":channel,
                 "account_nick":row.get("self_nick") or row.get("label") or uid,"online":online,
                 "capabilities":["negotiation-v22-watermark","negotiation-v22-session-reset","negotiation-v22-fresh-context"] if online else [],
-                "paths":account_paths(self.workbench,uid,channel=channel)})
+                "paths":account_paths(self.workbench,uid,channel=channel)}
+            ledger=getattr(host,"ledger",None)
+            if claims is not None and (hasattr(ledger,"_db") or (channel,uid) in registered):
+                stored=registered.get((channel,uid))
+                physical=claims.current_context(ledger) if stored is None else None
+                item["claim"]=claims.public(stored,physical)
+                if online:item["capabilities"].append("negotiation-v22-account-claim")
+            result.append(item)
         return result
+    def reconcile_claim_liveness(self):
+        claims=getattr(getattr(self,"publisher",None),"claims",None)
+        if claims is None or not self.active:
+            return False
+        changed=False
+        for (aid,uid),host in list(self.hosts.items()):
+            if not host._active or not host._intake_ok or not self.online(aid,uid):
+                continue
+            channel=getattr(getattr(getattr(host,"ledger",None),"binding",None),"channel",None)
+            if channel not in ("qidian","wechat"):
+                continue
+            adapter=host.bridge.adapters.get("oss")
+            last_poll=getattr(adapter,"last_control_poll_at",None)
+            quiescent=getattr(getattr(host,"port",None),"quiescent",None)
+            if claims.check_or_expire(channel,uid,ledger=host.ledger,adapter=adapter,
+                                      quiescent=quiescent,last_poll_at=last_poll):
+                changed=True
+        return changed
     async def _presence_loop(self):
         from relay.gateway_paths import HEARTBEAT_SECONDS
         while self.active:
             changed=self._wake.is_set();self._wake.clear()
             try:
                 await self.reconcile_accounts()
+                if not self.active:return
+                if await asyncio.to_thread(self.reconcile_claim_liveness):
+                    changed=True
+                if not self.active:return
                 if changed or self.clock()-self.last_directory_at>=HEARTBEAT_SECONDS:
                     self.publisher.name=self.settings.view()["workbench_name"]
-                    await asyncio.to_thread(self.publisher.directory,self.directory_rows())
+                    await asyncio.to_thread(lambda:self.publisher.directory(self.directory_rows()))
                     self.last_directory_at=self.clock();self.errors.pop("directory",None)
             except Exception as exc:self.errors["directory"]=publication_error(exc)
             await _wait_for_wake(self._wake, 1)
     def metadata_once(self):
+        lease=self._lease
+        if not self._running(lease):return
         pending={r["uid"]:r for r in self.publisher.pending_sync()}
         rows=[r for r in self.rows() if self.online(r["id"],str(r["self_uid"]))]
         org_due=self.clock()-self.publisher.last("organization:organization")>=86400
@@ -104,16 +219,21 @@ class InstitutionAccountSync:
             uid=str(row["self_uid"]);channel=row["channel"];key=SnapshotPublisher.account_key(uid,channel);request=pending.get(key);need_org=bool(request and request["organization"])
             try:
                 if request or self.clock()-self.publisher.last("friends:"+key)>=10:
-                    self.publisher.friends(uid,self.friends_provider(row),channel=channel)
+                    contacts=self.friends_provider(row)
+                    if not self._running(lease):return
+                    self.publisher.friends(uid,contacts,channel=channel)
                 if channel=="qidian" and (org_due or need_org):
                     try:book=self.organization_provider(row)
                     except Exception as exc:book={"org_state":getattr(exc,"state","error"),"org_error":getattr(exc,"code",None)}
+                    if not self._running(lease):return
                     self.publisher.organization(book);org_due=False
+                if not self._running(lease):return
                 if request:self.publisher.complete_sync(key,request["requested"],request["generation"])
                 self.errors.pop("contacts:"+uid,None)
             except Exception as exc:self.errors["contacts:"+uid]=publication_error(exc)
     async def probe_presence_once(self):
-        if self.presence_provider is None:return
+        lease=self._lease
+        if self.presence_provider is None or not self._running(lease):return
         semaphore=asyncio.Semaphore(3)
         async def probe(row):
             pair=(row["id"],str(row["self_uid"]))
@@ -122,6 +242,7 @@ class InstitutionAccountSync:
             async with semaphore:
                 try:report=await asyncio.wait_for(self.presence_provider(row),18)
                 except Exception:report={"state":"unknown","code":"NATIVE_PRESENCE_UNAVAILABLE"}
+            if not self._running(lease):return
             old=self.presence.get(pair,{})
             if not isinstance(report,dict):report={"state":"unknown","code":"NATIVE_PRESENCE_INVALID"}
             state=report.get("state")
@@ -140,6 +261,7 @@ class InstitutionAccountSync:
                     old_host=self.hosts.get(pair)
                     if old_host is not None:
                         await old_host.stop()
+                        if not self._running(lease) or self.hosts.get(pair) is not old_host:return
                         port=getattr(old_host,"port",None)
                         if ((port is not None and not port.quiescent())
                                 or (self.bus is not None and not self.bus.account_quiescent(pair[0]))):
