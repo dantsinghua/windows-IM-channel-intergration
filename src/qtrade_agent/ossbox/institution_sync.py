@@ -313,6 +313,11 @@ class InstitutionAccountSync:
     async def _contacts_loop(self):
         while self.active:
             self._contacts_wake.clear()
-            try:await asyncio.to_thread(self.metadata_once)
-            except Exception as exc:self.errors["metadata"]=type(exc).__name__
+            try:
+                await asyncio.to_thread(self.metadata_once)
+            except Exception as exc:
+                self.errors["metadata"] = type(exc).__name__
+            else:
+                # 本轮读取已恢复。各账号的发布错误仍由各自的成功回执清除。
+                self.errors.pop("metadata", None)
             await _wait_for_wake(self._contacts_wake, 10)
