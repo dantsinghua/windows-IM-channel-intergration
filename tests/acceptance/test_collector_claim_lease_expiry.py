@@ -1392,6 +1392,14 @@ def test_wechat_channel_held_command_rescan_does_not_forge_liveness(tmp_path):
                 await host.run_once()
                 assert env.sent_commands["wx_synth_33"] == []
 
+                def read_claim():
+                    return env.collector.publisher.claims.rows()[("wechat", "wx_synth_33")]
+
+                held_row = read_claim()
+                assert held_row["consumer_id"] is not None
+                assert held_row["generation"] == 1
+                assert held_row["last_seen_at"] == clock()
+
                 # Subsequent ticks at +18s, +33s (probe), +48s, +64s repeatedly rescan that unacked held command.
                 # Rescanning local pending rows MUST NOT refresh last_seen_at; seat must expire at +64s.
                 for step in (16.0, 15.0):  # +18s, +33s
@@ -1411,12 +1419,29 @@ def test_wechat_channel_held_command_rescan_does_not_forge_liveness(tmp_path):
                 await host.run_once()
                 assert env.collector.reconcile_claim_liveness() is False
 
-                clock.advance(16.0)  # +64s (62s after last real arrival at +2s, 31s after probe at +33s)
+                # 第 59 秒仍属于原持有人，重扫旧指令不能续租。
+                clock.advance(13.0)
                 await host.run_once()
-                assert env.collector.reconcile_claim_liveness() is True
-                final_row = env.collector.publisher.claims.rows()[("wechat", "wx_synth_33")]
+                assert env.collector.reconcile_claim_liveness() is False
+                before_expiry = read_claim()
+                assert before_expiry["consumer_id"] == held_row["consumer_id"]
+                assert before_expiry["holder_id"] == held_row["holder_id"]
+                assert before_expiry["generation"] == 1
+                assert before_expiry["last_seen_at"] == held_row["last_seen_at"]
+                assert clock() - before_expiry["last_seen_at"] == 59.0
+
+                # 第 62 秒时探针已发出 31 秒，后台巡检和本次检查均可先释放。
+                clock.advance(3.0)
+                await host.run_once()
+                env.collector.reconcile_claim_liveness()
+                final_row = read_claim()
                 assert final_row["consumer_id"] is None
                 assert final_row["generation"] == 2
+                assert final_row["holder_id"] is None
+                assert env.collector.reconcile_claim_liveness() is False
+                rechecked = read_claim()
+                assert rechecked["consumer_id"] is None and rechecked["holder_id"] is None
+                assert rechecked["generation"] == 2
         finally:
             store.close()
 

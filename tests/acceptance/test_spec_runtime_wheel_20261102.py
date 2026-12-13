@@ -1,4 +1,4 @@
-"""B5/B6 frozen 2.2.32 wheel acceptance; no product/service/build mutations."""
+"""B5/B6 frozen 2.2.33 wheel acceptance; no product/service/build mutations."""
 from __future__ import annotations
 
 import ast
@@ -30,22 +30,22 @@ from packaging.utils import canonicalize_name
 REPO = Path(__file__).resolve().parents[2]
 SOURCE = Path(os.environ.get("QT_COMPAT_SOURCE", REPO))
 FROZEN_ACCEPTANCE = REPO / "tests" / "fixtures" / "runtime-2.2.32-acceptance.zip"
-VERSION = "2.2.32"
-WHEEL_SHA256 = "cfda669badef1499e0bfde5246016de97c8b3095b2a81f08fa0b7c6f0506b125"
+VERSION = "2.2.33"
+WHEEL_SHA256 = "60b949b31a08134815ce97a9b6a270f782c1f0d987c9efff9fb6404752ea2f98"
 WHEEL_NAME = f"xunjia_collector_runtime-{VERSION}-py3-none-any.whl"
 DIST_INFO = f"xunjia_collector_runtime-{VERSION}.dist-info"
 SOURCE_HASHES = {
     "relay/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "relay/protocol.py": "31f4f7c58ec49b9cbddc123d146f6525f990082bd266e5dee79f71b0f6039534",
     "relay/collector_bridge.py": "03c7108e6f810037643fb9cf6f7a25d0ee82351508817bc3242d538bdb365462",
-    "relay/site_egress.py": "739a41f8c5f688efa90943b6a49569844d2cc4d620caf487c3168eb0291b780c",
+    "relay/site_egress.py": "145f883bd41c0c68e2b7ea3c4bfa91a9814b7792a123b525254cf59292e5973e",
     "relay/qtrade_native_port.py": "d7292788a41248fcf3bc5fd0afdb028810dcae98b6063ec42f31a78e2290b230",
     "server/__init__.py": "511397f2dd426c5b5e90c38faafa1c2bd431edcdf1ed352fe104f5d1edde5bec",
     "server/receiver_ledger.py": "d0ca7b8980dd691ed4ff4def0ac7732d6a8e4d82216f1184ab830bbcc42cecfb",
     "server/transports.py": "8bd4c4777c0fe4ad7e2da8e9a6791b8f0bb2c6a51a89d415b476e76f9e29c64f",
     "relay/file_gateway.py": "f54968527ce7e7745cb316c475266b8380acfebd05c10407f4934a9fa0bd3118",
-    "server/file_gateway_transport.py": "609a82560464dfa36649cfdbb589a65686d311e24b8aeeedc3443b03f480d56c",
-    "relay/file_gateway_connection.py": "5addf0c1454c5c9079af73604c24d91feb2e399acc24dc48e59c74ca387c8ead",
+    "server/file_gateway_transport.py": "bb3d909b21bc36e253c4d077aa2ec6f159f2b74c0b519adc8b0a15a33366c8b2",
+    "relay/file_gateway_connection.py": "b9b38f66c97170264828228d5ca2dd1da06e890c16ced9a4596b4350d904891e",
     "relay/gateway_paths.py": "e69a4c5175129f3cd139639e2a26b124ddaaf173ea0cf343b2740898621daef7",
     "relay/institution_codec.py": "b87bbe9c68db6e220ed91d8ecfb93d582025b266550dbbe7635e455fafc959d3",
     "relay/institution_directory.py": "7f28fd820c2ae5f6a736fa9f75e95faf364bd54e8d774710ced13cd6334e70e5",

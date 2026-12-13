@@ -1,8 +1,12 @@
 # Collector runtime
 
+## 2026-12-13 机构采集协议 2.2.33
+
+当前构建使用 `xunjia_collector_runtime-2.2.33-py3-none-any.whl`，SHA-256 为 `60b949b31a08134815ce97a9b6a270f782c1f0d987c9efff9fb6404752ea2f98`。只读待领计数可以复用连接，上传和消费式下载各用新连接。离线安装输入、依赖锁和 wheel 清单按同一摘要核验。
+
 ## 2026-12-02 机构采集协议 2.2.32
 
-当前构建钉住 `xunjia_collector_runtime-2.2.32-py3-none-any.whl`，SHA-256 为 `cfda669badef1499e0bfde5246016de97c8b3095b2a81f08fa0b7c6f0506b125`。版本、wheel 实物、requirements.in、requirements.lock 与 wheels.expected 共同核验。维护方交付的 18 份模块摘要及 wheel RECORD 已复核；下文为历史版本记录。
+该版构建钉住 `xunjia_collector_runtime-2.2.32-py3-none-any.whl`，SHA-256 为 `cfda669badef1499e0bfde5246016de97c8b3095b2a81f08fa0b7c6f0506b125`。版本、wheel 实物、requirements.in、requirements.lock 与 wheels.expected 共同核验。维护方交付的 18 份模块摘要及 wheel RECORD 已复核；下文为历史版本记录。
 
 ## 2026-11-19本地定稿：atomic-v4 2.2.22已集成并切换，158待验
 

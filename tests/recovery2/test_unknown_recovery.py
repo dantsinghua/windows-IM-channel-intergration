@@ -1,10 +1,11 @@
 import copy
+import hashlib
 import json
 from types import SimpleNamespace
 
 import pytest
 
-from harness import (Gateway, command, host_env, observe, put_input, safety_inputs,
+from harness import (Gateway, command, host_env as host_env, observe, put_input, safety_inputs,
                      assert_received_but_not_executed)
 from relay.protocol import ProtocolError
 from relay.gateway_paths import CONTRACT
@@ -85,6 +86,16 @@ def test_nonempty_remote_fifo_never_replays_unknown_data(host_env):
         assert db.execute('SELECT acked FROM ip_delivery').fetchone()[0] == 0
         assert db.execute('SELECT COUNT(*) FROM tx_event_route WHERE uploaded=0').fetchone()[0] == 1
 
+def prepare_guarded_controls(env):
+    env.host._active = True
+    env.native_calls = []
+    def forbidden(cmd):
+        env.native_calls.append(cmd)
+        raise AssertionError('UNREADY_NATIVE_FORBIDDEN')
+    env.bridge.native_send = env.bridge.native_reconcile = forbidden
+    safety_inputs(env)
+
+
 @pytest.mark.parametrize('gate', ['intake', 'identity', 'replay', 'legacy', 'native_fact'])
 def test_unready_local_facts_keep_all_business_side_effects_zero(host_env, gate):
     env = host_env
@@ -94,24 +105,29 @@ def test_unready_local_facts_keep_all_business_side_effects_zero(host_env, gate)
         observe(env, image=False, direction='in')
         env.journal.native_identity = lambda account_id: {'epoch': 9, 'outbox_seq': 0}
     elif gate == 'replay':
-        env.host._replay_ready = False
+        # 每轮最多重放 200 条。前两轮结束时都必须还有实际积压。
+        with env.journal.con as db:
+            db.executemany(
+                "INSERT INTO events_outbox(event_id,target,event,ts_ms,payload_json) "
+                "VALUES(?, 'ws', 'account_state', ?, '{}')",
+                [(f"replay-{i}", i) for i in range(1, 402)],
+            )
     elif gate == 'legacy':
         env.host.legacy_inbox_disabled = lambda: False
     else:
         observe(env)
-        def unavailable(event):
-            raise OSError('SYNTHETIC_NATIVE_FACT_UNAVAILABLE')
-        env.provider = unavailable
-    env.host._active = True
-    env.native_calls = []
-    def forbidden(cmd):
-        env.native_calls.append(cmd)
-        raise AssertionError('UNREADY_NATIVE_FORBIDDEN')
-    env.bridge.native_send = env.bridge.native_reconcile = forbidden
-    safety_inputs(env)
+        original_provider = env.provider
+
+        def corrupted_media(event):
+            facts = original_provider(event)
+            facts["_media_blobs"] = {hashlib.sha256(b"expected").hexdigest(): b"corrupt"}
+            return facts
+
+        env.provider = corrupted_media
+    prepare_guarded_controls(env)
     for _ in range(2):
         tick(env)
-    assert_received_but_not_executed(env)
+        assert_received_but_not_executed(env)
     if gate == 'native_fact':
         # Frozen native events are still allowed; incomplete media must prevent
         # execution, reset, receipts and business ACKs, not erase canonical_out.
@@ -119,6 +135,54 @@ def test_unready_local_facts_keep_all_business_side_effects_zero(host_env, gate)
                    for _, blob in env.outgoing.uploads)
     else:
         assert env.outgoing.uploads == []
+    if gate == "replay":
+        with env.host._db() as db:
+            cursor = db.execute("SELECT value FROM host_meta WHERE key='replayed_seq'").fetchone()
+        assert int(cursor[0]) == 400
+        assert not env.host._replay_ready
+        tick(env)
+        with env.host._db() as db:
+            cursor = db.execute("SELECT value FROM host_meta WHERE key='replayed_seq'").fetchone()
+        assert int(cursor[0]) == 401
+        assert_recovered_controls(env)
+
+
+def assert_recovered_controls(env):
+    assert env.host._replay_ready
+    with env.adapter.store.db() as db:
+        sources = db.execute("SELECT kind, acked FROM tx_source ORDER BY kind").fetchall()
+        assert [tuple(row) for row in sources] == [
+            ("command", 1), ("manifest", 1), ("query", 1), ("session_reset", 1),
+        ]
+    with env.ledger._db() as db:
+        commands = db.execute("SELECT status FROM rx_command").fetchall()
+        assert [row[0] for row in commands] == ["cancelled"]
+        assert db.execute("SELECT COUNT(*) FROM rx_reset").fetchone()[0] == 0
+    assert env.bus.calls == env.native_calls == []
+
+
+@pytest.mark.parametrize("condition", ["empty_replay", "deferred_media"])
+def test_recovered_facts_keep_control_processing_idempotent(host_env, condition):
+    env = host_env
+    if condition == "empty_replay":
+        env.host._replay_ready = False
+    else:
+        observe(env)
+
+        def unavailable(event):
+            raise OSError("media temporarily unavailable")
+
+        env.provider = unavailable
+    prepare_guarded_controls(env)
+    for _ in range(2):
+        tick(env)
+        assert_recovered_controls(env)
+    if condition == "deferred_media":
+        with env.host._db() as db:
+            published, = db.execute("SELECT event_id FROM host_event WHERE published=1").fetchall()
+            queued, = db.execute("SELECT body FROM host_media WHERE checked_at>0 AND fingerprint=''").fetchall()
+        assert json.loads(queued[0])["event_id"] == published[0]
+
 
 def test_same_delivery_id_with_changed_data_cannot_retry(host_env):
     env = host_env

@@ -188,7 +188,9 @@ class AgentApp(AgentServices, AgentLifecycle, ApplicationJobs, AgentHealthChecks
         if row.get("channel") == "wechat":
             return {"contacts": self._xunjia_institution_friends(row), "org_state": "unreported"}
         from .adapters.qidian.contacts import list_private_contacts
-        if row.get("state") != "running" or not row.get("self_uid"):
+        # 界面定位表降级时，组织只读路径仍须核验实际账号、设备和数据源。
+        ui_fallback = row.get("state") == "degraded" and row.get("state_code") == "UI_UNEXPECTED"
+        if not row.get("self_uid") or (row.get("state") != "running" and not ui_fallback):
             raise RuntimeError("collector_contacts_account_not_running")
         identity = self._xunjia_org_source_identity(row)
         account = Account(id=row["id"], channel="qidian", state=row["state"], self_uid=row["self_uid"],

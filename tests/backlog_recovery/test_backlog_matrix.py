@@ -1,5 +1,6 @@
 """Independent counterexamples beyond the frozen minimal RED cases."""
 import asyncio
+import base64
 import copy
 import hashlib
 import json
@@ -13,7 +14,7 @@ from relay.gateway_paths import CONTRACT
 from relay.file_gateway import FileGatewayError
 from relay.protocol import ProtocolError, digest, envelope, result, session_reset_hash
 from server.file_gateway_transport import CollectorNotReady
-from test_backlog_contract import command, host_env, observe, transport
+from test_backlog_contract import command, host_env as host_env, observe, transport
 
 
 def tick(env):
@@ -160,8 +161,8 @@ def assert_received_but_not_executed(env):
     assert env.native_calls == [], 'receive-only must not invoke native send or reconcile'
 
 
-def assert_network_only_poll_progress(env):
-    """Network uncertainty permits authenticated intake; stale commands stay fenced."""
+def assert_control_progress(env):
+    """本地事实已入账时，检查控制包确认、旧命令取消及原生调用隔离。"""
     with env.adapter.store.db() as db:
         journal = db.execute('SELECT blob FROM fg_download WHERE blob IS NOT NULL').fetchall()
         decoded = [env.adapter.codec.unpack(bytes(row[0])) for row in journal]
@@ -179,14 +180,29 @@ def assert_network_only_poll_progress(env):
     assert env.bus.calls == env.native_calls == []
 
 
+def prepare_guarded_controls(env):
+    env.native_calls = []
+    def forbidden_native(cmd):
+        env.native_calls.append(cmd)
+        raise AssertionError('NATIVE_BOUNDARY_FORBIDDEN')
+    env.bridge.native_send = env.bridge.native_reconcile = forbidden_native
+    env.host._active = True
+    safety_inputs(env)
+
+
 @pytest.mark.parametrize('failure', ['media','publication','identity','intake'])
 def test_upstream_tick_distinguishes_network_uncertainty_from_local_not_ready(host_env, failure):
     env = host_env
     if failure == 'media':
         observe(env)
-        def unavailable(event):
-            raise OSError('SYNTHETIC_MEDIA_UNAVAILABLE')
-        env.provider = unavailable
+        original_provider = env.provider
+
+        def corrupted_media(event):
+            # 校验真实的内容摘要冲突。普通读取失败由独立的回补用例覆盖。
+            facts = original_provider(event)
+            facts["_media_blobs"] = {hashlib.sha256(b"expected").hexdigest(): b"corrupt"}
+            return facts
+        env.provider = corrupted_media
     elif failure == 'publication':
         observe(env, image=False, direction='in')
         env.outgoing.failure = True
@@ -198,19 +214,13 @@ def test_upstream_tick_distinguishes_network_uncertainty_from_local_not_ready(ho
             db.execute('UPDATE host_event SET body=?', (json.dumps(event),))
     else:
         env.host._intake_ok = False
-    env.native_calls = []
-    def forbidden_native(cmd):
-        env.native_calls.append(cmd)
-        raise AssertionError('NATIVE_BOUNDARY_FORBIDDEN')
-    env.bridge.native_send = env.bridge.native_reconcile = forbidden_native
-    env.host._active = True
-    safety_inputs(env)
+    prepare_guarded_controls(env)
     tick(env)
     if failure == 'publication':
-        assert_network_only_poll_progress(env)
+        assert_control_progress(env)
         env.adapter = env.reopen()
         env.reopen_host()
-        assert_network_only_poll_progress(env)
+        assert_control_progress(env)
         return
     assert_received_but_not_executed(env)
     env.adapter = env.reopen()
@@ -221,8 +231,7 @@ def test_upstream_tick_distinguishes_network_uncertainty_from_local_not_ready(ho
     with pytest.raises(CollectorNotReady, match='COLLECTOR_NOT_READY'):
         env.adapter.poll(limit=4, control_intake=True)
     assert_received_but_not_executed(env)
-    # Restore the synthetic dependency/fact and explicitly activate the manual
-    # worker before proving the original received bytes remain consumable.
+    # 身份冲突没有可信恢复凭据。单独改回事件内容不能解除持久阻断。
     if failure == 'media':
         env.provider = lambda event: {'media': [{**m, 'state': 'pending'} for m in event['media']],
                                       'attachments': [], 'media_state': 'pending'}
@@ -231,6 +240,15 @@ def test_upstream_tick_distinguishes_network_uncertainty_from_local_not_ready(ho
             db.execute('UPDATE host_event SET body=?', (json.dumps(valid_event),))
     env.host._active = True
     env.host._flush_native()
+    if failure == "identity":
+        with env.host._db() as db:
+            blocked = db.execute("SELECT value FROM host_meta WHERE key='intake.fault:blocked'").fetchone()
+        assert json.loads(blocked[0]) == "NATIVE_PENDING_IDENTITY_UNVERIFIED"
+        assert not env.host._publication_ready()
+        with pytest.raises(CollectorNotReady, match='COLLECTOR_NOT_READY'):
+            env.adapter.poll(limit=4, control_intake=True)
+        assert_received_but_not_executed(env)
+        return
     env.adapter.manifest_handler = lambda data: env.ledger.activate_context(
         data['payload']['context_id'], data['payload']['context_version'],
         published_source_highwater=env.adapter.store.source_highwater)
@@ -239,6 +257,69 @@ def test_upstream_tick_distinguishes_network_uncertainty_from_local_not_ready(ho
         k:v for k,v in env.expected_inputs.items() if k != 'manifest'}
     with env.ledger._db() as db:
         assert db.execute('SELECT context_id FROM rx_context').fetchone()[0] == 'new-context'
+
+
+@pytest.mark.parametrize("direction", ["in", "out"])
+def test_missing_media_keeps_fact_and_control_progress(host_env, direction):
+    """附件暂不可读时保留已核实的原生事件，回补成功后沿用原事件。"""
+    env = host_env
+    observe(env, direction=direction)
+    original_provider = env.provider
+
+    def unavailable(event):
+        raise OSError("media temporarily unavailable")
+
+    env.provider = unavailable
+    prepare_guarded_controls(env)
+    tick(env)
+    assert_control_progress(env)
+    assert env.host.progress["error"] == "NATIVE_PUBLICATION_PENDING"
+    with env.host._db() as db:
+        published = db.execute("SELECT event_id, published, body FROM host_event").fetchall()
+        pending = db.execute("SELECT event_id, fingerprint, checked_at FROM host_media").fetchall()
+    assert len(published) == len(pending) == 1
+    assert published[0]["event_id"] == pending[0]["event_id"]
+    assert published[0]["published"] == 1
+    assert pending[0]["checked_at"] > 0 and not pending[0]["fingerprint"]
+    if direction == "in":
+        assert json.loads(published[0]["body"])["media_state"] == "pending"
+
+    env.provider = original_provider
+    tick(env)
+    assert_control_progress(env)
+    with env.host._db() as db:
+        restored = db.execute("SELECT event_id, fingerprint, body FROM host_media").fetchone()
+        assert db.execute("SELECT COUNT(*) FROM host_event").fetchone()[0] == 1
+    assert restored["event_id"] == pending[0]["event_id"]
+    assert restored["fingerprint"]
+    assert json.loads(restored["body"])["media_state"] == "pending"
+
+    raw = b"synthetic attachment"
+    sha = hashlib.sha256(raw).hexdigest()
+
+    def ready(event):
+        item = dict(event["media"][0], state="ready", sha256=sha, size=len(raw))
+        attachment = {"name": "sample.bin", "size": len(raw), "sha256": sha,
+                      "content_base64": base64.b64encode(raw).decode("ascii")}
+        return {"media": [item], "attachments": [attachment], "media_state": "ready"}
+
+    env.provider = ready
+    tick(env)
+    tick(env)
+    assert_control_progress(env)
+    with env.host._db() as db:
+        assert db.execute("SELECT COUNT(*) FROM host_media").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM host_event").fetchone()[0] == 1
+    packets = [env.adapter.codec.unpack(blob) for _, blob in env.outgoing.uploads]
+    updates = [packet["payload"] for packet in packets if packet["kind"] == "manifest"
+               and packet["payload"].get("op") == "native_media"]
+    assert [(p["event_id"], p["media_state"]) for p in updates] == [
+        (pending[0]["event_id"], "pending"), (pending[0]["event_id"], "ready"),
+    ]
+    attachment, = updates[-1]["attachments"]
+    assert attachment["sha256"] == sha
+    assert base64.b64decode(attachment["content_base64"], validate=True) == raw
+
 
 
 def test_one_failed_image_does_not_silently_lose_later_text(host_env):
@@ -499,7 +580,7 @@ def test_unknown_publication_allows_ready_poll_without_original_event_replay(hos
     env.outgoing.failure = True
     safety_inputs(env)
     tick(env)
-    assert_network_only_poll_progress(env)
+    assert_control_progress(env)
     def event_uploads():
         return [(name, blob) for name, blob in env.outgoing.uploads
                 if env.adapter.codec.unpack(blob)['kind'] == 'event']
@@ -513,7 +594,7 @@ def test_unknown_publication_allows_ready_poll_without_original_event_replay(hos
     env.outgoing.failure = False
     for _ in range(3):
         tick(env)
-    assert_network_only_poll_progress(env)
+    assert_control_progress(env)
     assert event_uploads() == original_uploads, 'same-clock ticks must not replay the original UNKNOWN event'
     with env.adapter.store.db() as db:
         assert tuple(db.execute(
